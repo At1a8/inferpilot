@@ -4403,6 +4403,71 @@ const scenarios = [
     check(own.result.status === 'ready_for_review' && !own.result.component_issue && !filed(own), 'a root cause in the framework is fixed as before');
 
   }],
+  ['issue: a priority the experiments show otherwise than Triage graded it is the one the rest of the run goes by', async () => {
+    // sglang #46831: P1 at Triage as needing a flag; Diagnose ran it at the default and it aborted the same way.
+    const wps = [{ id: 'FIX1', goal: 'the reference path for the shapes that fail, HIP-only', kind: 'framework', files: ['python/sglang/a.py'], test: 't', depends_on: [] }];
+    const why = 'P0, the default configuration (§2): E5 aborts the same way at the default --mem-fraction-static 0.91';
+    const triage = (priority) => () => ({ priority, category: 'crash', action: 'reproduce', triage_path: `${RUN}/t.md`, reply_draft_path: `${RUN}/reply.md` });
+    const inAiter = (extra) => ({ verdict: 'fix_needed', root_cause: 'aiter: the fused MoE kernel reads past the last block', component: 'aiter',
+      component_issue_path: `${RUN}/component_issue.md`, summary: '--disable-aiter-moe avoids the path', work_packages: wps, ...extra });
+    const regrades = (r) => r.result.phases.filter((p) => p.phase === 'Diagnose' && p.verdict === 'priority');
+
+    // Up to P0: a component's defect gets its workaround, which only a P0 gets.
+    const up = await run({ mode: 'issue', task: 'i' }, { 'issue_triager:triage': triage('P1'),
+      'investigator:diagnose': () => inAiter({ priority: 'P0', priority_reason: why }) });
+    check(up.result.status === 'ready_for_review' && up.result.priority === 'P0' && up.keys.includes('implementer:implement'),
+      `a P1 the diagnosis shows at the default is a P0 and gets the workaround: ${up.result.status}, ${up.result.priority}`);
+    check(regrades(up).length === 1 && regrades(up)[0].summary === `P1 before Diagnose, P0 after it: ${why}`,
+      `the run record keeps both, with the reason: ${JSON.stringify(regrades(up))}`);
+    const impl = up.calls.find((c) => c.key === 'implementer:implement');
+    check(up.calls.find((c) => c.key === 'investigator:diagnose').ins.priority === 'P1' && impl && impl.ins.priority === 'P0',
+      'the diagnosis is asked with Triage\'s priority, and what comes after it gets the new one');
+    const reply = up.calls.find((c) => c.key === 'issue_triager:reply');
+    check(reply && reply.ins.phases.some((p) => p.phase === 'Diagnose' && p.verdict === 'priority'), 'the reply is written knowing the issue was regraded');
+    // The workaround exists only because of the raise: the PR says so, and the reviewer checks the reason.
+    for (const key of ['reviewer:review', 'pr_engineer:pr']) {
+      const c = up.calls.find((x) => x.key === key);
+      check(c && eqList(c.ins.priority_regrade, { from: 'P1', to: 'P0', reason: why }) && c.ins.component_issue,
+        `${key} is told the workaround rests on Diagnose's P0, with its reason: ${JSON.stringify(c && c.ins.priority_regrade)}`);
+    }
+
+    // Down from P0: no workaround then, as for any P1.
+    const narrower = 'P1, a specific configuration (§2): it fails only with --enable-dp-attention, which neither the defaults nor the recipe have';
+    const down = await run({ mode: 'issue', task: 'i' }, { 'issue_triager:triage': triage('P0'),
+      'investigator:diagnose': () => inAiter({ priority: 'P1', priority_reason: narrower }) });
+    check(down.result.status === 'diagnosed' && down.result.priority === 'P1' && !down.keys.includes('implementer:implement')
+      && down.result.phases.some((p) => p.phase === 'Diagnose' && p.verdict === 'component' && /the issue is P1/.test(p.summary)),
+      `a P0 the diagnosis shows only under a narrower configuration gets no workaround: ${down.result.status}, ${down.result.priority}`);
+
+    // A regrade without the rule and the experiment for it is not taken, and the record says so.
+    const bare = await run({ mode: 'issue', task: 'i' }, { 'issue_triager:triage': triage('P1'),
+      'investigator:diagnose': () => inAiter({ priority: 'P0', priority_reason: '  ' }) });
+    check(bare.result.status === 'diagnosed' && bare.result.priority === 'P1' && !bare.keys.includes('implementer:implement')
+      && regrades(bare).length === 1 && /without the rule and the experiment for it: the run stays P1/.test(regrades(bare)[0].summary)
+      && !bare.calls.find((c) => c.key === 'issue_triager:reply').ins.priority_regrade,
+      `a P0 returned without its reason leaves the issue P1: ${bare.result.status}, ${JSON.stringify(regrades(bare))}`);
+
+    // The priority before Diagnose is not always Triage's: an open fix PR that failed can have changed it already.
+    const pass = () => DEFAULTS['verify_engineer:verify']();
+    const failing = () => ({ ...pass(), all_pass: false, left_running: '',
+      failures: [{ gate: 'issue_repro', blocking: true, evidence: 'fails 3 of 3 with the PR applied' }] });
+    const twice = await run({ mode: 'issue', task: 'i', apply_prs: ['#40872'] }, {
+      'issue_triager:triage': () => ({ priority: 'P1', category: 'crash', action: 'push_existing_pr', existing_prs: ['#40872'],
+        priority_without_pr: 'P0', triage_path: `${RUN}/t.md`, reply_draft_path: `${RUN}/reply.md` }),
+      'verify_engineer:verify': (ins, n) => (n === 1 ? failing() : pass()),
+      'investigator:diagnose': () => inAiter({ priority: 'P1', priority_reason: narrower }) });
+    check(twice.result.status === 'diagnosed' && twice.result.priority === 'P1'
+      && regrades(twice).length === 1 && regrades(twice)[0].summary === `P0 before Diagnose, P1 after it: ${narrower}`,
+      `the record names the priority Diagnose changed, not Triage's: ${twice.result.status}, ${JSON.stringify(regrades(twice))}`);
+
+    // The same priority, or none: nothing to record.
+    for (const priority of ['P1', '', undefined]) {
+      const same = await run({ mode: 'issue', task: 'i' }, { 'issue_triager:triage': triage('P1'),
+        'investigator:diagnose': () => inAiter(priority === undefined ? {} : { priority, priority_reason: why }) });
+      check(same.result.status === 'diagnosed' && same.result.priority === 'P1' && !regrades(same).length,
+        `${JSON.stringify(priority)}: the priority stays as triaged, with no entry for it: ${same.result.status}, ${JSON.stringify(regrades(same))}`);
+    }
+  }],
   ['issue: a reproduction without a command stops before any change', async () => {
     const r = await run({ mode: 'issue', task: 'i' }, {
       'issue_triager:reproduce': () => ({ reproduced: true, repro_cmd: '  ', evidence: 'segfault 3/3' }),

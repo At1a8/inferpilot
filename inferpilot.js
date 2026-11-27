@@ -932,6 +932,10 @@ const SPINOFF = S({
 const DIAG = S({
   verdict: { type: 'string', enum: ['fix_needed', 'baseline_bug', 'not_amd_side', 'inconclusive'] },
   root_cause: str,
+  // only where an experiment shows the failure under a configuration issue_triage.md §2 grades otherwise than
+  // Triage did, with the rule and that experiment
+  priority: { type: 'string', enum: ['P0', 'P1', 'P2', ''] },
+  priority_reason: str,
   work_packages: WPS,
   known_issue: obj,
   summary: str,
@@ -3268,6 +3272,22 @@ async function runIssue() {
     return finish('blocked', 'Diagnose');
   }
   note('Diagnose', dg.verdict, dg.root_cause);
+  // Triage graded the configuration the report gave; the experiments can show the failure under one graded
+  // otherwise (sglang #46831: P1 for a flag, then the same abort at the default). The rest of the run, the
+  // workaround a component's defect gets included, goes by what they show. A regrade without its reason is not one.
+  // The priority before it may already be priority_without_pr's, not Triage's. The PR engineer and the reviewer
+  // get priority_regrade: a workaround it brings says why it exists, and its reason is checked.
+  const regrade = String(dg.priority || '').trim();
+  if (regrade && regrade !== C.priority) {
+    const why = String(dg.priority_reason || '').trim();
+    if (why) {
+      note('Diagnose', 'priority', `${C.priority} before Diagnose, ${regrade} after it: ${why}`);
+      C.priority_regrade = { from: C.priority, to: regrade, reason: why };
+      C.priority = R.priority = regrade;
+    } else {
+      note('Diagnose', 'priority', `${regrade} returned without the rule and the experiment for it: the run stays ${C.priority}`);
+    }
+  }
   // A component is recorded only with a diagnosis that establishes the root cause: one that is inconclusive, or
   // that puts the cause outside AMD code, names no component for a human to file an issue with.
   const noDraft = ['fix_needed', 'baseline_bug'].includes(dg.verdict) ? componentCause(dg, dg.summary) : '';
