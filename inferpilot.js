@@ -879,8 +879,8 @@ const SETUP = S({
   // goes on with it.
   import_rejected: str,
   // the moment Setup began (date -u +%Y%m%dT%H%M%SZ). A run without a clock names what this invocation writes by
-  // it, and holds the answer to say it where the run has such a thing to write (setup); one with a clock does
-  // not read it
+  // it, and stops at Setup without it where the run has such a thing to write (setup); one with a clock does
+  // not read it. Not among the fields an answer must have: see there
   started_utc: str,
 }, ['lock', 'run_dir', 'baseline_status', 'gpu_ids']);
 // workload_gap: the task's client does not run the scenarios the source measured its gain on; the run asks.
@@ -1742,14 +1742,16 @@ function askForFix(at) {
 async function setup(requireBaseline) {
   enter('Setup');
   // A run without a clock names what this invocation writes by the moment Setup began (clockMs). The fix of an
-  // issue or a ci task is checked on the latest main under that name (recheckOnMain), so the answer of such a
-  // run's Setup must say it.
+  // issue or a ci task is checked on the latest main under that name (recheckOnMain), so such a run does not go
+  // on unless its Setup says it. The answer is not held to it as a field it must have (SETUP): one without it
+  // would be discarded whole, its run directory with it, and the run would end with no report, and with the
+  // machine lock that Setup took still held. The run directory is kept first, and the moment looked for after.
   const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];
   // The caller's word on the model goes to Setup with the rest of the task: the run's record of its inputs has
   // it, and a retry is matched on it. Setup still says what it finds itself (below).
   if (BEFORE_A_FIX[MODE] && MODEL_WORD !== null) C.text_model = MODEL_WORD;
   const s = await call('director', 'setup', inputs({ require_baseline: requireBaseline, image: IMAGE_WANTED,
-    image_ok: IMAGE_OK }), needsStart ? { ...SETUP, required: [...SETUP.required, 'started_utc'] } : SETUP);
+    image_ok: IMAGE_OK }), SETUP);
   if (s && s.lock === 'skipped') return { ask: s.image || {} };
   if (s && s.lock === 'busy') {
     note('Setup', 'busy', `the machine is not free${s.notes ? `: ${s.notes}` : ''}`);
@@ -1792,8 +1794,10 @@ async function setup(requireBaseline) {
     note('Setup', 'text_model', `the task says that the model ${MODEL_WORD ? 'answers' : 'answers no'} text questions (text_model), and Setup `
       + `took it for one that ${setupSays ? 'answers them' : 'answers none'}: the task's word stands until Verify launches the model`);
   }
-  // Such a run does not go on with a moment that is none: the record that the check on main makes of the image
-  // would have no name of its own, and would be taken for an earlier invocation's, or an earlier one's for it.
+  // Such a run does not go on with a moment that is none, or without one: the record that the check on main
+  // makes of the image would have no name of its own, and would be taken for an earlier invocation's, or an
+  // earlier one's for it. It stops as a run whose Setup pinned no GPUs does: with its run directory, so that the
+  // report says why and frees the machine.
   if (needsStart) {
     RECHECK_ENV_ID = stampOf(s.started_utc);
     if (!RECHECK_ENV_ID) {

@@ -1030,8 +1030,9 @@ class RecheckOnMainTest(unittest.TestCase):
                 # a run without a clock (Claude Code's Workflow tool keeps it from a workflow) names it by Setup's start
                 ("const STARTED_MS = clockMs();", "the script reads a clock the Workflow tool refuses, and does not start there"),
                 ("const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];", "a run without a clock does not ask Setup when it began"),
-                ("image_ok: IMAGE_OK }), needsStart ? { ...SETUP, required: [...SETUP.required, 'started_utc'] } : SETUP);",
-                 "Setup's answer may leave the moment out where the record is named by it"),
+                # the moment is asked for after the run directory is kept, not as a field the answer must have
+                ("    image_ok: IMAGE_OK }), SETUP);\n  if (s && s.lock === 'skipped')",
+                 "an answer without the moment is discarded whole: no run directory, no report, and the lock Setup took stays"),
                 ("    RECHECK_ENV_ID = stampOf(s.started_utc);\n    if (!RECHECK_ENV_ID) {", "a record without a name of its own is taken for another invocation's"),
                 ("const envRecord = `${C.run_dir}/recheck_env.${RECHECK_ENV_ID}.txt`;", "the record is not this invocation's"),
                 ("RECHECK, label, ONE_SESSION);", "an answer that cannot be used is asked for again under what is left of the same limit"),

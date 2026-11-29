@@ -16,7 +16,8 @@ clock can start before your session does; on the call that finishes a gate, `inc
 `earlier_evidence`, what the call before left without a result. A run that has no clock gives the
 limit without the moment (Claude Code's Workflow tool keeps the clock from a workflow): read the time
 with your first command (`date -u`), and take as `deadline_utc` that time plus `time_limit_min`
-minutes, less one minute for the start of the call, which you did not see.
+minutes, less the start of the call, which you did not see: one minute, or half the limit where that
+is less.
 
 0. **A run longer than one tool call** (a server, a driver of several runs) starts detached and is
    waited for in this call (`env_hygiene.md`, *Servers*; with `container` set, launched, polled and

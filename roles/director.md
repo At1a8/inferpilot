@@ -292,7 +292,7 @@ Return:
 ```
 
 `started_utc` is the moment this call began: read it with your first command (`date -u
-+%Y%m%dT%H%M%SZ`) and give it in every answer, `busy` and `skipped` included. A run started through
++%Y%m%dT%H%M%SZ`) and give it in every answer that names a run directory. A run started through
 Claude Code's Workflow tool has no clock of its own, which that tool keeps from a workflow, and names
 what this invocation writes by yours: the record that the check of a fix on the latest main makes of
 the image (`RUN_DIR/recheck_env.<moment>.txt`), which a retry of the task in the same run directory

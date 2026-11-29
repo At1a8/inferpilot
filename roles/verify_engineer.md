@@ -58,8 +58,8 @@ after which InferPilot stops waiting and never reads the answer; 0: no limit) an
 `deadline_utc`, that moment: count from the deadline, not from when you started, since the call's
 clock can start before your session does. A run that has no clock gives the limit without the moment
 (Claude Code's Workflow tool keeps the clock from a workflow): read the time with your first command
-(`date -u`), and take as `deadline_utc` that time plus `time_limit_min` minutes, less one minute for
-the start of the call, which you did not see.
+(`date -u`), and take as `deadline_utc` that time plus `time_limit_min` minutes, less the start of the
+call, which you did not see: one minute, or half the limit where that is less.
 
 1. Launch the feature build and the baseline with the run's `server_script` as Setup did (the task's,
    InferPilot's template the user took, or the run's own launch script when the task has none; the

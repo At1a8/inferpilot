@@ -1591,7 +1591,8 @@ const scenarios = [
       check(limited.length >= 3 && new Set(limited.map((c) => c.key)).size >= 3 && limited.every((c) => !('deadline_utc' in c.ins)),
         `${mode}: every call with a limit is told the limit, and none a moment the run cannot read: ${
           limited.map((c) => `${c.key} ${c.ins.time_limit_min} ${c.ins.deadline_utc || '-'}`).join(', ')}`);
-      check(mustHave(r, 'director:setup').includes('started_utc'), `${mode}: Setup's answer must say when it began: ${mustHave(r, 'director:setup')}`);
+      // The moment is not a field the answer must have: an answer without it would be discarded whole (below).
+      check(!mustHave(r, 'director:setup').includes('started_utc'), `${mode}: Setup's answer is not discarded for the moment alone: ${mustHave(r, 'director:setup')}`);
       // The task again in the same run directory is another invocation, with a record of its own; the moment is
       // its date and time of day to the second, however Setup punctuated them.
       for (const said of ['2026-01-02T03:04:06Z', '2026-01-02 03:04:06', '2026-01-02T03:04:06.250+00:00', '20260102T030406Z']) {
@@ -1601,18 +1602,23 @@ const scenarios = [
         `${mode}: a later invocation, which began at ${said}, has another record: ${record(later, 'verify_engineer:recheck')}`);
       }
       // Without the moment the record would have no name of its own: the run stops before any work, and says why.
-      for (const said of ['', 'just now', '1767323045', '2026-01-02']) {
+      // So does one whose Setup left the moment out. Either has its run directory, which Setup made and took the
+      // machine's lock for: the report is called on it, which says why the run stopped and frees the machine.
+      for (const said of ['', 'just now', '1767323045', '2026-01-02', undefined]) {
         const bare = await run({ mode, task: 't' }, { ...silent, ...setupAt(said) }, tool);
         const why = bare.result.phases.filter((p) => p.phase === 'Setup' && p.verdict === 'fail').map((p) => p.summary).join(' ');
+        const shown = said === undefined ? 'nothing' : JSON.stringify(said);
         check(bare.result.status === 'blocked' && bare.result.stopped_at === 'Setup'
           && !bare.keys.some((k) => /^(implementer|verify_engineer|issue_triager|ci_guardian):/.test(k))
-          && why.includes(`Setup did not say when it began (started_utc: ${JSON.stringify(said)})`) && why.includes('this run has no clock'),
-        `${mode}: Setup that says ${JSON.stringify(said)} for the moment stops the run there: ${ended(bare)}, ${why}`);
+          && why.includes(`Setup did not say when it began (started_utc: ${JSON.stringify(said || '')})`) && why.includes('this run has no clock'),
+        `${mode}: Setup that says ${shown} for the moment stops the run there: ${ended(bare)}, ${why}`);
+        const setups = bare.calls.filter((c) => c.key === 'director:setup');
+        const report = bare.calls.find((c) => c.key === 'director:report');
+        check(setups.length === 1 && !!report && report.ins.run_dir === RUN && report.ins.status === 'blocked' && report.ins.stopped_at === 'Setup'
+          && report.ins.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes('Setup did not say when it began')),
+        `${mode}: and Setup's answer is kept with its run directory, not asked for again: the report, which frees the machine, is given the reason (${
+          shown}): ${setups.length} Setup, ${report ? `report on ${report.ins.run_dir}` : 'no report'}`);
       }
-      // An answer that leaves the moment out is not Setup's answer, as one without its run directory is not.
-      const unsaid = await run({ mode, task: 't' }, { ...silent, ...setupAt(undefined) }, tool);
-      check(unsaid.result.status === 'blocked' && unsaid.result.stopped_at === 'Setup' && unsaid.keys.every((k) => /^director:/.test(k)),
-        `${mode}: Setup that leaves the moment out stops the run there: ${ended(unsaid)}, ${unsaid.keys.join(', ')}`);
       // InferPilot's runner has a clock: the record is named by it, a limit comes with its moment, and Setup is
       // not held to say when it started, nor believed over the clock where it does.
       const runner = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, { ...silent, ...setupAt('just now') });
@@ -1680,7 +1686,7 @@ const scenarios = [
     const role = (name, ph) => phaseSection(readFileSync(path.join(INFERPILOT, 'roles', `${name}.md`), 'utf8'), ph).replace(/\s+/g, ' ');
     const alone = 'A run that has no clock gives the limit without the moment (Claude Code\'s Workflow tool keeps the clock from a workflow): '
       + 'read the time with your first command (`date -u`), and take as `deadline_utc` that time plus `time_limit_min` minutes, '
-      + 'less one minute for the start of the call, which you did not see.';
+      + 'less the start of the call, which you did not see: one minute, or half the limit where that is less.';
     for (const [name, ph] of [['verify_engineer', 'verify'], ['test_engineer', 'unit'], ['ci_guardian', 'classify']]) {
       check(role(name, ph).includes(alone), `roles/${name}.md PHASE=${ph} says how to count a limit that comes without its moment`);
     }
@@ -1688,7 +1694,7 @@ const scenarios = [
       'roles/verify_engineer.md PHASE=recheck points to it');
     const setupDoc = role('director', 'setup');
     check(setupDoc.includes('"started_utc": "<YYYYMMDDTHHMMSSZ>"')
-      && setupDoc.includes('`started_utc` is the moment this call began: read it with your first command (`date -u +%Y%m%dT%H%M%SZ`) and give it in every answer, `busy` and `skipped` included.')
+      && setupDoc.includes('`started_utc` is the moment this call began: read it with your first command (`date -u +%Y%m%dT%H%M%SZ`) and give it in every answer that names a run directory.')
       && setupDoc.includes('An issue or a ci run without a clock stops at Setup where the answer gives no date and time of day for it.'),
     'roles/director.md PHASE=setup says when Setup began, and what a run without a clock does with it');
   }],

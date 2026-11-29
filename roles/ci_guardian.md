@@ -14,7 +14,8 @@ Input: `task` (a Failure Tracker issue and cluster, a job URL, or a CI issue); `
 from this call's start, 0 when there is none) and `deadline_utc`, that moment. A run that has no clock
 gives the limit without the moment (Claude Code's Workflow tool keeps the clock from a workflow): read
 the time with your first command (`date -u`), and take as `deadline_utc` that time plus `time_limit_min`
-minutes, less one minute for the start of the call, which you did not see.
+minutes, less the start of the call, which you did not see: one minute, or half the limit where that is
+less.
 
 **Main first, on the lane's own image.** Once you have the failing tests (step 3), and before you
 classify anything, run them on main: the commit `origin/main` names after a `git fetch origin`. Where
