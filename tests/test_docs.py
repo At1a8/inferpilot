@@ -1025,7 +1025,14 @@ class RecheckOnMainTest(unittest.TestCase):
                 ("inputs({ extra_gates: extraGates, claim: claim || '', time_limit_min: minutes(timeoutFor('verify_engineer', 'recheck')),\n"
                  "      env_record: envRecord }),", "the check is not given the fix's gate, the number to restore, its limit or where to record the image"),
                 # the record of the image's packages is this invocation's, and the cleanup after the check is given the same one
-                ("const RECHECK_ENV_ID = Date.now().toString(36);", "a retry of the task in another container restores the old image's packages"),
+                ("let RECHECK_ENV_ID = STARTED_MS === null ? '' : STARTED_MS.toString(36);",
+                 "a retry of the task in another container restores the old image's packages"),
+                # a run without a clock (Claude Code's Workflow tool keeps it from a workflow) names it by Setup's start
+                ("const STARTED_MS = clockMs();", "the script reads a clock the Workflow tool refuses, and does not start there"),
+                ("const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];", "a run without a clock does not ask Setup when it began"),
+                ("image_ok: IMAGE_OK }), needsStart ? { ...SETUP, required: [...SETUP.required, 'started_utc'] } : SETUP);",
+                 "Setup's answer may leave the moment out where the record is named by it"),
+                ("    RECHECK_ENV_ID = stampOf(s.started_utc);\n    if (!RECHECK_ENV_ID) {", "a record without a name of its own is taken for another invocation's"),
                 ("const envRecord = `${C.run_dir}/recheck_env.${RECHECK_ENV_ID}.txt`;", "the record is not this invocation's"),
                 ("RECHECK, label, ONE_SESSION);", "an answer that cannot be used is asked for again under what is left of the same limit"),
                 ("const rc = await recheckOnMain(extraGates, runPerf === true ? perfClaim : '');", "main is not held to the number a performance problem must restore"),

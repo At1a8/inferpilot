@@ -5,10 +5,11 @@
 //   node tests/dry_run.mjs
 //   node tests/dry_run.mjs --only feature,roles   # the scenarios whose names begin feature: or roles:
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRuntime, scriptBody } from '../runtime/engine.mjs';
-import { BASELINE, CMD, DEFAULTS, MODE_DEFAULTS, ROLE_RE, RUN, WP, headAfter, parseInputs, soundG2, withKernelHandoff } from './fixtures/answers.mjs';
+import { BASELINE, CMD, DEFAULTS, MODE_DEFAULTS, ROLE_RE, RUN, STARTED, WP, headAfter, parseInputs, soundG2, withKernelHandoff } from './fixtures/answers.mjs';
 
 const INFERPILOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(INFERPILOT, 'inferpilot.js');
@@ -56,11 +57,28 @@ function makeBackend(overrides) {
   return { backend: b, calls };
 }
 
-// The script as Claude Code's Workflow tool runs it: the Workflow tool's eight globals, which have no control.
-const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-const asWorkflowTool = (rt, args) => new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'workflow', 'args', 'budget',
-  scriptBody(readFileSync(SCRIPT, 'utf8')))(rt.agent, rt.parallel, rt.pipeline, rt.phase, rt.log,
-  async () => { throw new Error('workflow(): not used'); }, args, { total: null, spent: () => 0, remaining: () => Infinity });
+// The script as Claude Code's Workflow tool runs it (Claude Code 2.1): a strict async function in a context of
+// its own, which has that tool's globals and no others (no control, nothing of Node's), and makes no code from
+// strings. The tool keeps the clock and the random numbers from a workflow script, since a run it resumes replays
+// the script: Date.now(), Date() and new Date() without a moment throw there, as Math.random() does, with these
+// messages. A date made from a moment, Date.parse, Date.UTC and the rest of Math are as anywhere.
+const NO_CLOCK = 'Date.now() / new Date() are unavailable in workflow scripts (breaks resume). '
+  + 'Stamp results after the workflow returns, or pass timestamps via args.';
+const NO_RANDOM = 'Math.random() is unavailable in workflow scripts (breaks resume). '
+  + 'For N independent samples, include the index in the agent label or prompt.';
+function WorkflowDate(...moment) {
+  if (!new.target || !moment.length) throw new Error(NO_CLOCK);
+  return Reflect.construct(Date, moment, new.target);
+}
+Object.assign(WorkflowDate, { now() { throw new Error(NO_CLOCK); }, parse: Date.parse, UTC: Date.UTC });
+WorkflowDate.prototype = Date.prototype;
+const WorkflowMath = Object.create(Math, { random: { value() { throw new Error(NO_RANDOM); } } });
+const inWorkflowTool = (body, rt, args, filename) => vm.runInNewContext(`(async () => {'use strict';\n${body}\n})()`, {
+  agent: rt.agent, parallel: rt.parallel, pipeline: rt.pipeline, phase: rt.phase, log: rt.log,
+  workflow: async () => { throw new Error('workflow(): not used'); }, args, budget: { total: null, spent: () => 0, remaining: () => Infinity },
+  console, setTimeout, clearTimeout, Date: WorkflowDate, Math: WorkflowMath,
+}, { filename, contextCodeGeneration: { strings: false, wasm: false } });
+const asWorkflowTool = (rt, args) => inWorkflowTool(scriptBody(readFileSync(SCRIPT, 'utf8')), rt, args, SCRIPT);
 
 async function run(args, overrides, { control, workflowTool, schemaRetries = 0 } = {}) {
   const phases = [];
@@ -1553,6 +1571,126 @@ const scenarios = [
       && stopped.result.next.say.startsWith('Stopped after Verify, as stop_after asked.'),
     `stop_after: ${stopped.result.status} at ${stopped.result.stopped_at}`);
     check(![...whole.lines, ...stopped.lines].some((l) => l.startsWith('[inferpilot] control:')), 'no control file, no control line');
+  }],
+  ['agents: under the Workflow tool, which keeps the clock from a workflow, a run reads none: a limit goes without its moment, and Setup\'s start names the record of the check on main', async () => {
+    const tool = { workflowTool: true };
+    const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
+    const setupAt = (moment) => ({ 'director:setup': (ins, n, head) => ({ ...DEFAULTS['director:setup'](ins, n, head), started_utc: moment }) });
+    const mustHave = (r, key) => JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === key).prompt)[1]).required;
+    const record = (r, key) => ((r.calls.find((c) => c.key === key && (key !== 'verify_engineer:gpus' || c.ins.round === 'recheck')) || { ins: {} }).ins.env_record);
+    // The check on main that leaves no answer is followed by the call that cleans up after it: both name the record.
+    const silent = { 'verify_engineer:recheck': () => null };
+    for (const mode of ['issue', 'ci']) {
+      const r = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, silent, tool);
+      check(r.result.status === 'ready_for_review' && r.keys.includes('pr_engineer:pr'), `${mode}: a run without a clock goes all the way: ${ended(r)}`);
+      check(record(r, 'verify_engineer:recheck') === `${RUN}/recheck_env.${STARTED}.txt`
+        && record(r, 'verify_engineer:gpus') === record(r, 'verify_engineer:recheck'),
+      `${mode}: the check on main and its cleanup are given one record, named by the moment Setup began: ${
+        record(r, 'verify_engineer:recheck')} / ${record(r, 'verify_engineer:gpus')}`);
+      const limited = r.calls.filter((c) => c.ins.time_limit_min > 0);
+      check(limited.length >= 3 && new Set(limited.map((c) => c.key)).size >= 3 && limited.every((c) => !('deadline_utc' in c.ins)),
+        `${mode}: every call with a limit is told the limit, and none a moment the run cannot read: ${
+          limited.map((c) => `${c.key} ${c.ins.time_limit_min} ${c.ins.deadline_utc || '-'}`).join(', ')}`);
+      check(mustHave(r, 'director:setup').includes('started_utc'), `${mode}: Setup's answer must say when it began: ${mustHave(r, 'director:setup')}`);
+      // The task again in the same run directory is another invocation, with a record of its own; the moment is
+      // its date and time of day to the second, however Setup punctuated them.
+      for (const said of ['2026-01-02T03:04:06Z', '2026-01-02 03:04:06', '2026-01-02T03:04:06.250+00:00', '20260102T030406Z']) {
+        const later = await run({ mode, task: 't' }, { ...silent, ...setupAt(said) }, tool);
+        check(record(later, 'verify_engineer:recheck') === `${RUN}/recheck_env.20260102T030406Z.txt`
+          && record(later, 'verify_engineer:gpus') === record(later, 'verify_engineer:recheck'),
+        `${mode}: a later invocation, which began at ${said}, has another record: ${record(later, 'verify_engineer:recheck')}`);
+      }
+      // Without the moment the record would have no name of its own: the run stops before any work, and says why.
+      for (const said of ['', 'just now', '1767323045', '2026-01-02']) {
+        const bare = await run({ mode, task: 't' }, { ...silent, ...setupAt(said) }, tool);
+        const why = bare.result.phases.filter((p) => p.phase === 'Setup' && p.verdict === 'fail').map((p) => p.summary).join(' ');
+        check(bare.result.status === 'blocked' && bare.result.stopped_at === 'Setup'
+          && !bare.keys.some((k) => /^(implementer|verify_engineer|issue_triager|ci_guardian):/.test(k))
+          && why.includes(`Setup did not say when it began (started_utc: ${JSON.stringify(said)})`) && why.includes('this run has no clock'),
+        `${mode}: Setup that says ${JSON.stringify(said)} for the moment stops the run there: ${ended(bare)}, ${why}`);
+      }
+      // An answer that leaves the moment out is not Setup's answer, as one without its run directory is not.
+      const unsaid = await run({ mode, task: 't' }, { ...silent, ...setupAt(undefined) }, tool);
+      check(unsaid.result.status === 'blocked' && unsaid.result.stopped_at === 'Setup' && unsaid.keys.every((k) => /^director:/.test(k)),
+        `${mode}: Setup that leaves the moment out stops the run there: ${ended(unsaid)}, ${unsaid.keys.join(', ')}`);
+      // InferPilot's runner has a clock: the record is named by it, a limit comes with its moment, and Setup is
+      // not held to say when it started, nor believed over the clock where it does.
+      const runner = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, { ...silent, ...setupAt('just now') });
+      const named = record(runner, 'verify_engineer:recheck') || '';
+      check(runner.result.status === 'ready_for_review' && new RegExp(`^${RUN}/recheck_env\\.[0-9a-z]+\\.txt$`).test(named)
+        && !named.includes(STARTED) && record(runner, 'verify_engineer:gpus') === named,
+      `${mode}: under the runner the record is named by the clock: ${ended(runner)}, ${named}`);
+      const timed = runner.calls.filter((c) => c.ins.time_limit_min > 0);
+      check(timed.length >= 3 && timed.every((c) => !Number.isNaN(Date.parse(c.ins.deadline_utc))),
+        `${mode}: and every limit comes with the moment it ends: ${timed.map((c) => `${c.key} ${c.ins.deadline_utc}`).join(', ')}`);
+      check(!mustHave(runner, 'director:setup').includes('started_utc'), `${mode}: with a clock, Setup's answer need not say when it started: ${mustHave(runner, 'director:setup')}`);
+    }
+    // A feature or a perf run makes no check on main and writes no such record: its Setup is not held to say when
+    // it began, and the run goes on whatever it said.
+    for (const mode of ['feature', 'perf']) {
+      for (const how of [setupAt('just now'), setupAt(undefined)]) {
+        const r = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, how, tool);
+        const limited = r.calls.filter((c) => c.ins.time_limit_min > 0);
+        check(r.result.status === 'ready_for_review' && limited.length >= 2 && limited.every((c) => !('deadline_utc' in c.ins))
+          && !mustHave(r, 'director:setup').includes('started_utc'),
+        `${mode}: a run without a clock goes all the way, its limits without a moment: ${ended(r)}, ${limited.map((c) => c.key).join(', ')}`);
+      }
+    }
+    // A scan measures nothing and is given no limit of this kind; it runs without a clock as well.
+    const scan = await run({ mode: 'scan' }, undefined, tool);
+    check(scan.result.status === 'queued', `scan: a run without a clock goes all the way: ${ended(scan)}`);
+    // A call that times out is still stopped waiting for: the timer is the Workflow tool's own, not the clock.
+    const slow = await run({ mode: 'feature', task: 't', agent_timeout_ms: 100 }, {
+      'verify_engineer:verify': async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return { all_pass: true, failures: [] };
+      },
+    }, tool);
+    check(slow.result.status === 'blocked' && slow.result.stopped_at === 'Verify'
+      && slow.result.attention.some((a) => String(a.call).startsWith('verify_engineer') && a.issue.includes('may still be running')),
+    `a call that outlasts its limit is given up without a clock too: ${ended(slow)}`);
+    // What these runs ran in keeps from a script what the Workflow tool keeps from it, and no more.
+    const none = () => {};
+    const tried = (body) => inWorkflowTool(body, { agent: none, parallel: none, pipeline: none, phase: none, log: none }, {}, 'probe.js')
+      .then((v) => v, (e) => `threw ${e && e.message}`);
+    for (const [body, gives] of [['return Date.now();', `threw ${NO_CLOCK}`], ['return new Date().getTime();', `threw ${NO_CLOCK}`],
+      ['return Date();', `threw ${NO_CLOCK}`], ['return Math.random();', `threw ${NO_RANDOM}`],
+      ['return new Function("return 1")();', /^threw Code generation from strings disallowed/],
+      ['return [typeof control, typeof process, typeof require, typeof Buffer, typeof setInterval, typeof structuredClone].join();',
+        Array(6).fill('undefined').join()],
+      ['return [typeof agent, typeof parallel, typeof pipeline, typeof phase, typeof log, typeof workflow, typeof args, typeof budget.spent, '
+        + 'typeof console.log, typeof setTimeout, typeof clearTimeout].join();', [...Array(6).fill('function'), 'object', ...Array(4).fill('function')].join()],
+      ['return new Date(86400000).toISOString();', '1970-01-02T00:00:00.000Z'],
+      ['return Date.parse("1970-01-01T00:00:01Z") + Date.UTC(1970, 0, 1, 0, 0, 2) + Math.max(1, 2);', 3002],
+      ['undeclared = 1; return undeclared;', /^threw undeclared is not defined/]]) {
+      const got = await tried(body);
+      check(gives instanceof RegExp ? gives.test(got) : got === gives,
+        `as the Workflow tool runs a script, ${JSON.stringify(body)} gives ${gives instanceof RegExp ? gives : JSON.stringify(gives)}: ${JSON.stringify(got)}`);
+    }
+    // The script reads the clock in one place, which answers for a run that has none, and draws no random number.
+    const src = readFileSync(SCRIPT, 'utf8');
+    const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+    check((code.match(/\bDate\.now\b/g) || []).length === 1
+      && /\nfunction clockMs\(\) \{\n  try \{\n    const t = Date\.now\(\);\n    return Number\.isFinite\(t\) \? t : null;\n  \} catch \(e\) \{\n    return null;\n  \}\n\}\n/.test(src),
+    `inferpilot.js reads the clock in clockMs alone, which gives null where there is none: ${(code.match(/\bDate\.now\b/g) || []).length} Date.now`);
+    const dates = [...code.matchAll(/\bDate\s*\(([^)]*)\)/g)].map((m) => m[0]);
+    check(eqList(dates, ['Date(now + ms)']), `the one date it makes is made from that reading: ${JSON.stringify(dates)}`);
+    check(!/\bMath\s*\.\s*random\b|\bperformance\s*\.\s*now\b|\bprocess\s*\.\s*hrtime\b/.test(code), 'and it draws no random number and reads no other timer');
+    // The roles are told what a limit without its moment means, and Setup when to say that it started.
+    const role = (name, ph) => phaseSection(readFileSync(path.join(INFERPILOT, 'roles', `${name}.md`), 'utf8'), ph).replace(/\s+/g, ' ');
+    const alone = 'A run that has no clock gives the limit without the moment (Claude Code\'s Workflow tool keeps the clock from a workflow): '
+      + 'read the time with your first command (`date -u`), and take as `deadline_utc` that time plus `time_limit_min` minutes, '
+      + 'less one minute for the start of the call, which you did not see.';
+    for (const [name, ph] of [['verify_engineer', 'verify'], ['test_engineer', 'unit'], ['ci_guardian', 'classify']]) {
+      check(role(name, ph).includes(alone), `roles/${name}.md PHASE=${ph} says how to count a limit that comes without its moment`);
+    }
+    check(role('verify_engineer', 'recheck').includes('`deadline_utc`, that moment (a run without a clock gives the limit alone: PHASE=verify, Inputs)'),
+      'roles/verify_engineer.md PHASE=recheck points to it');
+    const setupDoc = role('director', 'setup');
+    check(setupDoc.includes('"started_utc": "<YYYYMMDDTHHMMSSZ>"')
+      && setupDoc.includes('`started_utc` is the moment this call began: read it with your first command (`date -u +%Y%m%dT%H%M%SZ`) and give it in every answer, `busy` and `skipped` included.')
+      && setupDoc.includes('An issue or a ci run without a clock stops at Setup where the answer gives no date and time of day for it.'),
+    'roles/director.md PHASE=setup says when Setup began, and what a run without a clock does with it');
   }],
   ['feature: a work package that never passes is rolled back', async () => {
     const r = await run({ mode: 'feature', task: 't', max_fix_rounds: 1 }, {

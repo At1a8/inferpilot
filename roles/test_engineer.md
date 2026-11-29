@@ -13,7 +13,10 @@ Inputs: `work_package`, `commit`, `unit_test_cmd`, `time_limit_min` (minutes fro
 after which InferPilot stops waiting and never reads the answer; 0: no limit) and, with a limit,
 `deadline_utc`, that moment: count from the deadline, not from when you started, since the call's
 clock can start before your session does; on the call that finishes a gate, `incomplete` and
-`earlier_evidence`, what the call before left without a result.
+`earlier_evidence`, what the call before left without a result. A run that has no clock gives the
+limit without the moment (Claude Code's Workflow tool keeps the clock from a workflow): read the time
+with your first command (`date -u`), and take as `deadline_utc` that time plus `time_limit_min`
+minutes, less one minute for the start of the call, which you did not see.
 
 0. **A run longer than one tool call** (a server, a driver of several runs) starts detached and is
    waited for in this call (`env_hygiene.md`, *Servers*; with `container` set, launched, polled and

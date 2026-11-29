@@ -21,12 +21,15 @@ export const headAfter = (key, ans, head) => (key === 'implementer:rollback' ? S
 // accuracy set by set, which G2 holds a round's numbers to. soundG2 gives the same baseline.
 export const BASELINE = { base_commit: 'base0f1e2d3c', baseline_accuracy: [{ set: 'gsm8k', score: 0.895, questions: 1319 }] };
 
+// The moment Setup says it began: a run without a clock names what its invocation writes by it.
+export const STARTED = '20260102T030405Z';
+
 // Answers every role gives unless a scenario overrides them.
 export const DEFAULTS = {
   'intake:define': (ins) => ({ status: 'ready', task_def: ins.given || {}, provenance: {}, assumptions: [], questions: [], summary: 'as given' }),
   'director:setup': () => ({ lock: 'acquired', run_dir: RUN, baseline_status: 'pass', baseline: '3/3 runs within spread', branch: 'inferpilot/task', worktree: `${RUN}/wt`, gpu_ids: '0,1',
     ...BASELINE,
-    server_script: `${RUN}/scripts/server.sh`, accuracy_script: `${RUN}/scripts/accuracy.sh` }),
+    server_script: `${RUN}/scripts/server.sh`, accuracy_script: `${RUN}/scripts/accuracy.sh`, started_utc: STARTED }),
   'director:spec': () => ({ spec_path: `${RUN}/feature_spec.md`, gates_measurable: true, perf_claim: '+20% output tok/s at equal HBM' }),
   'director:report': (ins) => ({ report_path: `${RUN}/run_report.md`, summary: 'done',
     ...('share_daily_report' in ins ? { daily_report_url: '', daily_report_action: '' } : {}) }),

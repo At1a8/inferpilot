@@ -56,7 +56,10 @@ Inputs: `extra_gates` (mode gates such as `issue_repro` or `failing_test`), `rou
 (failures already proven pre-existing in this run), `time_limit_min` (minutes from this call's start
 after which InferPilot stops waiting and never reads the answer; 0: no limit) and, with a limit,
 `deadline_utc`, that moment: count from the deadline, not from when you started, since the call's
-clock can start before your session does.
+clock can start before your session does. A run that has no clock gives the limit without the moment
+(Claude Code's Workflow tool keeps the clock from a workflow): read the time with your first command
+(`date -u`), and take as `deadline_utc` that time plus `time_limit_min` minutes, less one minute for
+the start of the call, which you did not see.
 
 1. Launch the feature build and the baseline with the run's `server_script` as Setup did (the task's,
    InferPilot's template the user took, or the run's own launch script when the task has none; the
@@ -458,7 +461,8 @@ Inputs: `env_record` (the file this call records the image's packages in: step 1
 `extra_gates` (the fix's gate, `issue_repro` or `failing_test`, with its command), `claim` (the
 number the fix of a performance problem must restore; empty for any other fix), `accuracy_claim` (the
 score, for a CI failure on one), `time_limit_min` (minutes from this call's start, 0 when there is
-none) and `deadline_utc`, that moment.
+none) and `deadline_utc`, that moment (a run without a clock gives the limit alone: PHASE=verify,
+Inputs).
 
 The run verified the fix against the commit it began on, and main has moved since. A failure that main
 no longer shows needs no pull request: this call finds out, and changes nothing. Its answer can drop a

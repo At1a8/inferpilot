@@ -120,6 +120,28 @@ const num = { type: 'number' };
 const obj = { type: 'object' };
 const arr = (items) => (items ? { type: 'array', items } : { type: 'array' });
 const strs = arr(str);
+// The clock, where this script has one: null where it has none. Claude Code's Workflow tool keeps it from a
+// workflow script, since a run that tool resumes replays the script and would read another time: Date.now() and
+// new Date() throw there, as Math.random() does. InferPilot's runner has a clock. Nothing else here reads it, and
+// nothing draws a random number. A moment a run without a clock needs is an agent's to give, which can read one:
+// a role told its limit counts it from its own start (callRole), and Setup says when it began (started_utc),
+// which names what this invocation writes (recheckOnMain).
+function clockMs() {
+  try {
+    const t = Date.now();
+    return Number.isFinite(t) ? t : null;
+  } catch (e) {
+    return null;
+  }
+}
+const STARTED_MS = clockMs();
+// A moment an agent gave, as it goes into a file's name: its date and its time of day to the second
+// (20261129T142355Z), however it punctuated them (2026-11-29T14:23:55.120Z, 2026-11-29 14:23:55); '' for
+// anything else.
+const stampOf = (v) => {
+  const m = /^(\d{8})T?(\d{6})/.exec(String(v == null ? '' : v).replace(/[^0-9A-Za-z]/g, ''));
+  return m ? `${m[1]}T${m[2]}Z` : '';
+};
 // A word for a POSIX shell, in a command the user is given to paste.
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`);
 
@@ -749,9 +771,11 @@ async function callRole(role, sub, ins, schema, label, opts) {
   const leads = takesLeads(role, sub);
   const { attempts = AGENT_RETRIES, ...agentOpts } = opts || {};
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    // Each attempt has a timeout of its own, and a role told its limit gets the moment it ends.
-    const told = ins.time_limit_min > 0 && ms > 0
-      ? { ...ins, deadline_utc: new Date(Date.now() + ms).toISOString() } : ins;
+    // Each attempt has a timeout of its own, and a role told its limit gets the moment it ends, where this run
+    // has a clock to read it from (clockMs). Without one the role is told the limit alone, and counts it from
+    // its own start, as its instructions say.
+    const now = ins.time_limit_min > 0 && ms > 0 ? clockMs() : null;
+    const told = now === null ? ins : { ...ins, deadline_utc: new Date(now + ms).toISOString() };
     try {
       const r = await withTimeout(agent(rolePrompt(role, sub, told, attempt, leads),
         { label: lbl, phase: PHASE, schema: leads ? withLeads(schema) : schema, ...agentOpts }), ms);
@@ -854,6 +878,10 @@ const SETUP = S({
   // that fails. Setup skips the baseline for it, and Classify is given it (director.md, step 3). No other task
   // goes on with it.
   import_rejected: str,
+  // the moment Setup began (date -u +%Y%m%dT%H%M%SZ). A run without a clock names what this invocation writes by
+  // it, and holds the answer to say it where the run has such a thing to write (setup); one with a clock does
+  // not read it
+  started_utc: str,
 }, ['lock', 'run_dir', 'baseline_status', 'gpu_ids']);
 // workload_gap: the task's client does not run the scenarios the source measured its gain on; the run asks.
 // perf_cost: perf_claim is a cost the user stated (a bound), not a gain: it is the claim on any client.
@@ -1713,11 +1741,15 @@ function askForFix(at) {
 // the run (nothing was created in either case).
 async function setup(requireBaseline) {
   enter('Setup');
+  // A run without a clock names what this invocation writes by the moment Setup began (clockMs). The fix of an
+  // issue or a ci task is checked on the latest main under that name (recheckOnMain), so the answer of such a
+  // run's Setup must say it.
+  const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];
   // The caller's word on the model goes to Setup with the rest of the task: the run's record of its inputs has
   // it, and a retry is matched on it. Setup still says what it finds itself (below).
   if (BEFORE_A_FIX[MODE] && MODEL_WORD !== null) C.text_model = MODEL_WORD;
   const s = await call('director', 'setup', inputs({ require_baseline: requireBaseline, image: IMAGE_WANTED,
-    image_ok: IMAGE_OK }), SETUP);
+    image_ok: IMAGE_OK }), needsStart ? { ...SETUP, required: [...SETUP.required, 'started_utc'] } : SETUP);
   if (s && s.lock === 'skipped') return { ask: s.image || {} };
   if (s && s.lock === 'busy') {
     note('Setup', 'busy', `the machine is not free${s.notes ? `: ${s.notes}` : ''}`);
@@ -1759,6 +1791,16 @@ async function setup(requireBaseline) {
   if (BEFORE_A_FIX[MODE] && MODEL_WORD !== null && MODEL_WORD !== setupSays) {
     note('Setup', 'text_model', `the task says that the model ${MODEL_WORD ? 'answers' : 'answers no'} text questions (text_model), and Setup `
       + `took it for one that ${setupSays ? 'answers them' : 'answers none'}: the task's word stands until Verify launches the model`);
+  }
+  // Such a run does not go on with a moment that is none: the record that the check on main makes of the image
+  // would have no name of its own, and would be taken for an earlier invocation's, or an earlier one's for it.
+  if (needsStart) {
+    RECHECK_ENV_ID = stampOf(s.started_utc);
+    if (!RECHECK_ENV_ID) {
+      note('Setup', 'fail', `Setup did not say when it began (started_utc: ${JSON.stringify(s.started_utc == null ? '' : s.started_utc)}), `
+        + 'and this run has no clock to name its records by: the check of the fix on the latest main would have no record of its own');
+      return false;
+    }
   }
   if (!C.gpu_ids) {
     note('Setup', 'fail', 'no GPU set pinned (gpu_ids)');
@@ -2634,7 +2676,9 @@ function stoppedUnmeasured() {
 // reuse the run directory in another container, whose image an earlier record does not describe, and restoring
 // from that one would put the old image's versions into the new one. The check and the call that cleans up
 // after it are given the same path, which holds across the check's own retries and no further.
-const RECHECK_ENV_ID = Date.now().toString(36);
+// An invocation is named by the moment it began: on this run's clock, or, where it has none (clockMs), as its
+// Setup says (started_utc), which a run that is to make this check does not go on without (setup).
+let RECHECK_ENV_ID = STARTED_MS === null ? '' : STARTED_MS.toString(36);
 async function recheckOnMain(extraGates, claim) {
   enter('PR');
   const label = 'verify_engineer:recheck';
