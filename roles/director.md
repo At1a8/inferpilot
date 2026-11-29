@@ -67,7 +67,16 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    lists the processes a runner other than this run's started, each with its tag (run it in the
    `container` too, when that is set, through `docker exec -e INFERPILOT_RUN_TAG`: without this run's
    tag there, its own processes are listed as another's): one that is the earlier run's agent, or a
-   server or suite of its, has not ended. Stop nothing: it may be writing the run's results. When any of these fails, run no
+   server or suite of its, has not ended. The list holds only what a runner tagged. A run started
+   through Claude Code's Workflow tool had no runner, and neither its agents nor what they started
+   carry a tag: of such a run the list shows nothing, ended or not. Its `run_state.json` says which
+   it was (`run_tagged`) and which of its calls timed out (`timed_out_calls`; step 5 there). Where a
+   call timed out in a run that was not tagged, or the file of such a run does not say which calls
+   timed out, this check fails whatever the list shows: nothing tells whether that call's agent is
+   still at work, and the run is not resumed from Verify (once the session that ran it has ended,
+   the task is run again from its start). A run none of whose calls timed out left no agent at
+   work, tagged or not, and a server it left running shows on its GPUs, which step 0 found idle.
+   Stop nothing: it may be writing the run's results. When any of these fails, run no
    smoke, so that nothing is measured, and return the run directory with `baseline_status: "fail"` and
    what differs, or what still runs, in `baseline`. A run resumed from Verify changes nothing in
    `RUN_DIR/run.json`, at this step or at a later one, and reads its `task` and its `goal` there: the
@@ -349,7 +358,8 @@ the goal of the run it resumes (step 1).
 Inputs: `resume_run_dir`, the run directory Setup reused, and `task_def`, the task definition this run
 was given. The run's Verify ended without a result: its verify engineer returned nothing, or timed out.
 A call that returned took its servers with it; one that timed out was not cancelled, which is why Setup
-looked for what it left before its smoke (step 1 there). Only Verify and what comes after it run again,
+looked for what it left before its smoke (step 1 there), and why a run that tagged none of its
+processes is not resumed after one (step 5). Only Verify and what comes after it run again,
 on the commit the run's last Verify round ran on. Change nothing.
 
 1. From `RUN_DIR/experiment_ledger.md` and `run_report.md` (or `validation_report.md`): the work packages
@@ -424,7 +434,12 @@ on the commit the run's last Verify round ran on. Change nothing.
    ended without a result (`verify_unfinished: true`), which the report of such a run was given, and
    of no other: a file that does not say so stops the resume. A run whose Verify had a result has
    nothing to run again on that commit, and one that never reached Verify has phases ahead of it
-   that a resume would skip (Kernel, for a `feature` stopped after Implement).
+   that a resume would skip (Kernel, for a `feature` stopped after Implement). With that word the
+   file says which calls of the run timed out (`timed_out_calls`, `[]` for none) and whether the
+   run's processes carry a runner's tag (`run_tagged`). A call that timed out is not cancelled, and
+   only by that tag does a later run see whether its agent has ended (Setup, step 1): a run with
+   such a call and no tag is not resumed, nor is an untagged one whose file does not say which calls
+   timed out.
    Take none of it from another record, and add nothing to it: a
    key the file does not have is left out, never given as `null`.
 6. `design_auto_approved` (`feature`): `true` when the run's Design went on to Implement without a
@@ -437,7 +452,7 @@ Return:
 
 ```json
 {"head_ok": true, "head": "<sha>", "verified_work_packages": [{"wp": "WP1", "commit": "<sha>", "evidence": "/abs/RUN_DIR/logs/unit_WP1.log"}],
- "known_issues": [], "handoffs": [], "run_state": {"verify_unfinished": true},
+ "known_issues": [], "handoffs": [], "run_state": {"verify_unfinished": true, "timed_out_calls": [], "run_tagged": true},
  "task_definition": {"mode": "feature", "task": "<as run.json has it>"},
  "perf_required": true, "perf_claim": "<the claim, as its row has it>",
  "perf_cost": false, "design_auto_approved": false,
@@ -535,7 +550,8 @@ feature's own metric with no value to compare it with is reported, and is not a 
 
 ## PHASE=report (every mode, every outcome)
 
-Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `attention`, for a scan
+Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `attention`,
+`timed_out_calls` (the calls of this run that timed out, where any did), for a scan
 `share_daily_report` and `long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
@@ -635,7 +651,9 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `atten
   resumed from Verify restores: each whole and unchanged, and one you were not given as empty (`[]`
   for the two lists, `{}` for `run_state`). Each replaces the file an earlier run left there and
   takes nothing from it: `run_state` says that Verify ended without a result (`verify_unfinished`)
-  only where you are given that, and on that word a run is resumed from Verify. A run that stopped at Setup
+  only where you are given that, and on that word a run is resumed from Verify. The calls that
+  timed out and whether the run's processes are tagged go with that word as given (`timed_out_calls`,
+  `run_tagged`): the resume is held to them as well. A run that stopped at Setup
   writes none of them: it has none of its own, and a resumed one would empty those it was to restore. A
   `not_integrated` hand-off's back end found a gain that the run, stopped by the control file, never
   integrated: give its speedup.
@@ -663,6 +681,11 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `atten
   RUN_DIR/base`): the run directory keeps what the run found, not a copy of the code. A run that reused
   a run directory (`resume_run_dir`) and stopped at Setup leaves it where it is: it measured nothing on
   it, and a call of the run it resumes that has not ended (Setup, step 1) may be measuring on it still.
+  So does a run with `timed_out_calls`, wherever it stopped: a call that timed out is not cancelled,
+  and its agent, or a server it started, may be using the worktree now. Say in the report that
+  `RUN_DIR/base` is left, for which call, and that the command above removes it once that call's
+  agent and what it started have stopped; a later Setup in this run directory reuses it only clean
+  and at the base (step 2 there).
 - Add one row to `<exp_root>/index.md`, every run's line in one place (create it with this header when
   it is missing): `| start (UTC) | mode | task | status | container | run directory |`, with the run
   directory's name and the task in a few words.

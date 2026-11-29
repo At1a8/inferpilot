@@ -153,7 +153,9 @@ directory is not visible: `run_lock.py release --force` frees a lock whose run i
   same-pattern baseline shares becomes a known issue and the gate is re-judged on the rest.
 - Budgets: fix rounds per work package, investigation and review rounds, work packages per task, agent
   retries. A retry is told to check what the failed attempt left; a call that timed out is not
-  retried, because the agent cannot be cancelled and may still be running.
+  retried, because the agent cannot be cancelled and may still be running. Only InferPilot's runner
+  tags the processes of a run, so only a run under it is resumed from Verify after such a call:
+  elsewhere nothing shows a later run whether that agent has ended.
 - The PR phase changes no code: hygiene and lint happen in Implement, gaps found at PR come back as work
   packages through Implement, Verify and Review, and main is only trial-merged to report conflicts, so
   the pushed branch is the one that was verified.

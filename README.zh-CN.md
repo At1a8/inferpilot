@@ -259,7 +259,7 @@ tail -f exp/scan.log    # Ctrl-C 只是退出查看，运行会继续
 | `pr_body.md`、`patches/` | PR 描述，以及导成 patch 的分支 commit |
 | `pr_comment.md` | 已有的修复 PR 验证不通过时，写给那个 PR 的评论草稿，说明运行测到了什么（由你来发） |
 | `reply_draft.md`、`reply_check.md` | issue 的回复草稿（由你来发），以及 reviewer 对照运行记录核对它的结果 |
-| `handoffs.json`、`known_issues.json`、`run_state.json` | report 时的 kernel 交接记录和基线自带的失败；从 Verify 续跑时据此恢复。`run_state.json` 记录这次运行的 Verify 是否没有结果就结束：只有这样的运行才能从 Verify 续跑 |
+| `handoffs.json`、`known_issues.json`、`run_state.json` | report 时的 kernel 交接记录和基线自带的失败；从 Verify 续跑时据此恢复。`run_state.json` 记录这次运行的 Verify 是否没有结果就结束：只有这样的运行才能从 Verify 续跑。它还记录这次运行里超时的调用（`timed_out_calls`），以及这次运行的进程是否带有 runner 的标记（`run_tagged`）：有调用超时、又没有标记的运行不能续跑 |
 | `component_issue.md` | 根因在框架之外的 AMD 组件（aiter、MoRI、ROCm、PyTorch 的 ROCm 版）时，给那个组件的仓库起草的 issue（由你来提） |
 | `knowledge_pr.md`、`knowledge.patch` | curator 向 InferPilot 仓库提的 PR 的描述，以及它的改动；`scripts/propose_knowledge.py --patch` 之后可以在任何 checkout 里把它提出来 |
 | `daily_report.md`、`task_queue.md` | scan 的日报，已作为 issue 分享，或由你来分享（见下文）；带本机细节的排好序的任务，每项附可以启动它的任务定义，旁边是各个来源找到的内容（`<source>.json`） |
@@ -346,7 +346,7 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `reported_on` | `issue`：报告里这个问题所在的模型和启动配置（如 `DeepSeek-V4.1, --tp-size 8`）。一次运行如果发现它要处理的问题不在自己准备好的配置上，会在 Reproduce 之前停下，并在结果里把这个字段交给下一次运行（`next.rerun_with`；报告里其他问题用 `next.start`）：没有给 `gpu_ids` 时，Setup 按这个配置需要的数量选 GPU，并按它写启动脚本 |
 | `confirm_leads` | 默认 `false`：线索（角色遇到的、不属于本任务的问题）在报告里列出，附上复现方法，Spinoff 不占用 GPU；为 `true` 时，在报告前把每条线索放到 base 提交上确认，能复现的起草 issue |
 | `stop_after` | 在该模式的指定阶段之后停下（例如 `Design`、`Reproduce`）；填了该模式没有的阶段，会作为问题返回 |
-| `resume_from`、`run_dir` | `feature`：人审阅通过 `design.md` 后，用 `implement` 继续一个停在 Design 的运行。`feature`、`perf`：`verify` 在一个 Verify 没有结果就结束的运行里，对 Implement 验证过的那个 commit 重新跑 Verify 及其后的阶段（分支在那之后变过，或任务自带的脚本在那之后被改过，就停下）；这样的运行会在 `next.rerun_with` 里给出这一项，并逐个字段给出它确认过的任务定义 |
+| `resume_from`、`run_dir` | `feature`：人审阅通过 `design.md` 后，用 `implement` 继续一个停在 Design 的运行。`feature`、`perf`：`verify` 在一个 Verify 没有结果就结束的运行里，对 Implement 验证过的那个 commit 重新跑 Verify 及其后的阶段（分支在那之后变过，或任务自带的脚本在那之后被改过，就停下；通过 Claude Code 的 Workflow 工具启动的运行里如果有调用超时，也停下：无从得知那次调用的 agent 是否已经结束）；这样的运行会在 `next.rerun_with` 里给出这一项，并逐个字段给出它确认过的任务定义 |
 | `auto_approve_design` | `feature`，默认 `true`：architect 标记需要人审的设计和 L3 任务直接进入 Implement，报告会写明设计没有经过人审。设为 `false` 时，这样的设计会停在 Design 等人审（`awaiting_design_review`）。`stop_after` 仍然生效 |
 | `held_out`、`guards`、`sweep` | 任务 workload 和 goal 之外的性能检查，默认都不开启：`held_out` 在 held-out 工作点（一半并发）上再测一次收益，并要求收益在那里同样成立；`guards` 在 goal 指定的守护负载之外，再加 InferPilot 自己选的守护负载；`sweep` 测 workload 之外的点（更多并发或长度） |
 | `tune` | `feature`，默认 `false`：功能按目标 PR 或设计的配置运行（FLy 就是 vLLM 的 window 2、threshold 0.3、top-k 3），并要在这个配置下达标；设为 `true` 时增加一个通过测量来选参数的工作包 |

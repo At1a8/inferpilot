@@ -1284,7 +1284,8 @@ const scenarios = [
     // had its result, and so had a run that stopped after Verify or passed it; one that stopped before Verify
     // never got there.
     const noResult = await run({ mode: 'feature', task: 't' }, { 'verify_engineer:verify': () => null });
-    check(ended(noResult) === 'blocked at Verify' && eqList(stateOf(noResult), { verify_unfinished: true }),
+    const unfinished = { verify_unfinished: true, timed_out_calls: [], run_tagged: true };
+    check(ended(noResult) === 'blocked at Verify' && eqList(stateOf(noResult), unfinished),
       `the report of a run whose Verify ended without a result is given that to write down: ${ended(noResult)}, ${JSON.stringify(stateOf(noResult))}`);
     const failedRound = await run({ mode: 'feature', task: 't', max_investigate_rounds: 0 }, {
       'verify_engineer:verify': () => ({ all_pass: false, failures: [{ gate: 'G2', failure_class: 'accuracy' }] }) });
@@ -1317,7 +1318,7 @@ const scenarios = [
     check(stoppedFor(await resumedOn(stateOf(goesOn)), unsaid), 'so it is not resumed from Verify a second time');
     const again = await resumedOn(stateOf(noResult), { 'verify_engineer:verify': () => null });
     const ar = again.result.next.rerun_with || {};
-    check(ended(again) === 'blocked at Verify' && eqList(stateOf(again), { verify_unfinished: true }) && ar.resume_from === 'verify' && ar.run_dir === RUN,
+    check(ended(again) === 'blocked at Verify' && eqList(stateOf(again), unfinished) && ar.resume_from === 'verify' && ar.run_dir === RUN,
       `a resumed run whose Verify has no result either says so in its turn, and its result offers the resume again: ${ended(again)}, ${JSON.stringify(ar)}`);
     // A resumed run that stops at Verify or after it had its Verify: run again without the stop only, it would be
     // resumed in that run directory once more, and turned down. Its rerun is the task from its start, with no run
@@ -1424,9 +1425,132 @@ const scenarios = [
       'and the resume gives it back as the file holds it');
     check(read('README.md').includes('| `handoffs.json`, `known_issues.json`, `run_state.json` |')
       && read('README.zh-CN.md').includes('| `handoffs.json`、`known_issues.json`、`run_state.json` |'), 'both READMEs list the file among what a run directory holds');
-    check(read('README.md').includes('says whether the run\'s Verify ended without a result: only such a run is resumed from Verify |')
-      && read('README.zh-CN.md').includes('记录这次运行的 Verify 是否没有结果就结束：只有这样的运行才能从 Verify 续跑 |'),
+    check(read('README.md').includes('says whether the run\'s Verify ended without a result: only such a run is resumed from Verify. It names')
+      && read('README.zh-CN.md').includes('记录这次运行的 Verify 是否没有结果就结束：只有这样的运行才能从 Verify 续跑。它还记录'),
       'both READMEs say what `run_state.json` decides for a resume');
+  }],
+  ['feature: a run with a call that timed out and no runner\'s tag on its processes is not resumed from Verify, and its result does not offer it', async () => {
+    const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
+    const given = (r, key) => (r.calls.find((c) => c.key === key) || { ins: {} }).ins;
+    const stateOf = (r) => given(r, 'director:report').run_state;
+    const stoppedFor = (r, what) => r.result.status === 'blocked' && r.result.stopped_at === 'Setup' && !r.keys.includes('verify_engineer:verify')
+      && r.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes(what));
+    const late = (answer) => async (ins) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return answer(ins);
+    };
+    const quick = { mode: 'feature', task: 't', agent_timeout_ms: 100 };
+    const slowVerify = { 'verify_engineer:verify': late(() => ({ all_pass: true, failures: [] })) };
+    // A call that timed out is not cancelled: its agent may still be at work when the run is resumed. Under
+    // InferPilot's runner every process of a run carries the runner's tag, by which the resumed Setup looks for
+    // that agent: the report of such a run is given the calls that timed out and the tag, and its result offers
+    // the resume.
+    const tagged = await run(quick, slowVerify);
+    check(ended(tagged) === 'blocked at Verify'
+      && eqList(stateOf(tagged), { verify_unfinished: true, timed_out_calls: ['verify_engineer#0'], run_tagged: true })
+      && (tagged.result.next.rerun_with || {}).resume_from === 'verify',
+      `under the runner, a Verify that timed out is written down as that, and is offered again: ${ended(tagged)}, ${JSON.stringify(stateOf(tagged))}`);
+    // Claude Code's Workflow tool has no runner, and a run started through it tags nothing: nothing would show a
+    // later run whether that agent has ended. Its report writes down that too, and its result offers no run from
+    // Verify, nor the task from its start in its place: the agent would meet that one just the same.
+    const untagged = await run(quick, slowVerify, { workflowTool: true });
+    const un = untagged.result.next;
+    check(ended(untagged) === 'blocked at Verify'
+      && eqList(stateOf(untagged), { verify_unfinished: true, timed_out_calls: ['verify_engineer#0'], run_tagged: false }),
+      `through the Workflow tool, the report is given that the run tagged nothing: ${ended(untagged)}, ${JSON.stringify(stateOf(untagged))}`);
+    check(un.rerun_with === undefined
+      && un.say.startsWith('Verify ended without a result: the verify engineer returned nothing. Nothing was measured against the change, and the run '
+        + 'is not offered again from Verify: verify_engineer#0 timed out, which cancels no agent, and this run was not started by InferPilot\'s runner, '
+        + 'which alone tags the processes of a run, so a later run could not tell whether that agent has ended.')
+      && un.say.includes('End the session that ran it, check that nothing of it still runs, then run the task again from its start.')
+      && (un.user || []).some((u) => u.includes('timed out after') && u.includes('may still be running')),
+      `and its result says why no run from Verify is offered, and what is: ${JSON.stringify(un)}`);
+    // A call that returned nothing has ended, whoever started the run: it left no agent at work, and the run is offered again.
+    const silent = await run({ mode: 'feature', task: 't' }, { 'verify_engineer:verify': () => null }, { workflowTool: true });
+    check(ended(silent) === 'blocked at Verify' && eqList(stateOf(silent), { verify_unfinished: true, timed_out_calls: [], run_tagged: false })
+      && (silent.result.next.rerun_with || {}).resume_from === 'verify',
+      `a Verify that returned nothing is offered again through the Workflow tool as well: ${ended(silent)}, ${JSON.stringify(stateOf(silent))}`);
+    // Any call of the run that timed out counts, not Verify's alone: the check of the GPUs before the round is an
+    // agent too, and stops what it finds running.
+    const slowCheck = await run(quick, { 'verify_engineer:gpus': late(DEFAULTS['verify_engineer:gpus']), 'verify_engineer:verify': () => null },
+      { workflowTool: true });
+    check(ended(slowCheck) === 'blocked at Verify' && eqList(stateOf(slowCheck).timed_out_calls, ['verify_engineer:gpus#0'])
+      && slowCheck.result.next.rerun_with === undefined && slowCheck.result.next.say.includes('from Verify: verify_engineer:gpus#0 timed out'),
+      `another call of the run that timed out withholds the offer just the same: ${ended(slowCheck)}, ${JSON.stringify(stateOf(slowCheck))}`);
+    // The resumed run is held to what the file says, as that report wrote it down, whoever starts the resume: it is
+    // the earlier run's processes that carry no tag.
+    const resumedOn = (state, opts) => run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), run_state: state }) }, opts);
+    const hidden = 'and the run\'s processes carry no runner\'s tag (run_tagged): a call that timed out is not cancelled, and without the tag nothing '
+      + 'shows whether its agent has ended, so the run is not resumed from Verify: once the session that ran it has ended, the task is run again from its start';
+    for (const [who, opts] of [['the runner', undefined], ['the Workflow tool', { workflowTool: true }]]) {
+      const refused = await resumedOn(stateOf(untagged), opts);
+      check(stoppedFor(refused, `run_state.json says that verify_engineer#0 timed out, ${hidden}`),
+        `started by ${who}, the resume of that run stops at Setup: ${ended(refused)}, ${JSON.stringify(refused.result.phases.at(-1))}`);
+      check(ended(await resumedOn(stateOf(silent), opts)) === 'ready_for_review at PR',
+        `started by ${who}, an untagged run none of whose calls timed out is resumed`);
+    }
+    check(ended(await resumedOn(stateOf(tagged))) === 'ready_for_review at PR',
+      'a run under the runner is resumed after a call that timed out: Setup can look for its agent');
+    // Only what the file says counts. One that does not say which calls timed out is not taken for a run without
+    // any, a call it cannot name is a call all the same, and only true is a tag.
+    for (const [what, state, why] of [
+      ['a file that says neither', { verify_unfinished: true }, 'run_state.json does not say which calls of the run timed out (timed_out_calls), and the run\'s processes'],
+      ['calls given in a word', { verify_unfinished: true, timed_out_calls: 'none', run_tagged: false }, 'run_state.json does not say which calls of the run timed out'],
+      ['a call it cannot name', { verify_unfinished: true, timed_out_calls: [null], run_tagged: false }, 'run_state.json says that a call of the run timed out, and the run\'s processes'],
+      ['a tag given in a word', { verify_unfinished: true, timed_out_calls: ['verify_engineer#0'], run_tagged: 'true' }, 'run_state.json says that verify_engineer#0 timed out'],
+    ]) {
+      const r = await resumedOn(state);
+      check(stoppedFor(r, why), `${what} stops the resume: ${ended(r)}, ${JSON.stringify(r.result.phases.at(-1))}`);
+    }
+    for (const [what, state] of [['the tag, whatever the calls', { verify_unfinished: true, run_tagged: true }],
+      ['no call that timed out, without a word on the tag', { verify_unfinished: true, timed_out_calls: [] }]]) {
+      const r = await resumedOn(state);
+      check(ended(r) === 'ready_for_review at PR', `a file that says ${what} is enough: ${ended(r)}`);
+    }
+    // A run that never ended without a result at Verify is given none of this to write down, timed out or not.
+    const atImplement = await run(quick, { 'implementer:implement': late((ins) => ({ wp: ins.work_package.id, status: 'done', commit: `c_${ins.work_package.id}` })) },
+      { workflowTool: true });
+    check(ended(atImplement) === 'blocked at Implement' && eqList(stateOf(atImplement), {}),
+      `a run stopped elsewhere by a call that timed out writes no state of Verify's: ${ended(atImplement)}, ${JSON.stringify(stateOf(atImplement))}`);
+    // The report of a run with a call that timed out is told which, wherever the run stopped: that call's agent may
+    // be using the baseline worktree, which the report then leaves. One of a run without any is told nothing.
+    const toldOf = (r) => given(r, 'director:report').timed_out_calls;
+    check(eqList(toldOf(tagged), ['verify_engineer#0']) && eqList(toldOf(untagged), ['verify_engineer#0'])
+      && eqList(toldOf(atImplement), ['implementer:WP1#0'])
+      && toldOf(silent) === undefined && toldOf(await run({ mode: 'feature', task: 't' })) === undefined,
+      `the report is given the calls that timed out, and none where none did: ${JSON.stringify([toldOf(tagged), toldOf(atImplement), toldOf(silent)])}`);
+    const read = (...at) => readFileSync(path.join(INFERPILOT, ...at), 'utf8');
+    const said = (phase) => phaseSection(read('roles', 'director.md'), phase).replace(/\s+/g, ' ');
+    check(said('report').includes('`timed_out_calls` (the calls of this run that timed out, where any did)')
+      && said('report').includes('So does a run with `timed_out_calls`, wherever it stopped: a call that timed out is not cancelled, and its agent, or a '
+        + 'server it started, may be using the worktree now.')
+      && said('report').includes('Say in the report that `RUN_DIR/base` is left, for which call, and that the command above removes it once that call\'s '
+        + 'agent and what it started have stopped'),
+      'the report leaves the baseline worktree where a call of the run timed out, and says how it is removed later');
+    check(said('report').includes('The calls that timed out and whether the run\'s processes are tagged go with that word as given (`timed_out_calls`, '
+      + '`run_tagged`): the resume is held to them as well.'), 'and writes the calls and the tag down with the word that Verify ended without a result');
+    // Setup looks for the earlier run's agent by the runner's tag, and is told what that look cannot show.
+    check(said('setup').includes('The list holds only what a runner tagged. A run started through Claude Code\'s Workflow tool had no runner, and neither '
+      + 'its agents nor what they started carry a tag: of such a run the list shows nothing, ended or not.')
+      && said('setup').includes('Its `run_state.json` says which it was (`run_tagged`) and which of its calls timed out (`timed_out_calls`; step 5 there).')
+      && said('setup').includes('Where a call timed out in a run that was not tagged, or the file of such a run does not say which calls timed out, this '
+        + 'check fails whatever the list shows: nothing tells whether that call\'s agent is still at work, and the run is not resumed from Verify')
+      && said('setup').includes('A run none of whose calls timed out left no agent at work, tagged or not'),
+      'Setup fails that check, before its smoke, for a run whose timed-out call it could not see');
+    check(said('resume').includes('With that word the file says which calls of the run timed out (`timed_out_calls`, `[]` for none) and whether the run\'s '
+      + 'processes carry a runner\'s tag (`run_tagged`).')
+      && said('resume').includes('a run with such a call and no tag is not resumed, nor is an untagged one whose file does not say which calls timed out')
+      && said('resume').includes('"run_state": {"verify_unfinished": true, "timed_out_calls": [], "run_tagged": true}')
+      && said('resume').includes('and why a run that tagged none of its processes is not resumed after one (step 5)'),
+      'the resume gives the calls and the tag back as the file has them, and is told what they decide');
+    check(read('README.md').includes('It names the calls of the run that timed out as well (`timed_out_calls`) and says whether the run\'s processes carry the '
+      + 'runner\'s tag (`run_tagged`): after a call that timed out, a run without the tag is not resumed |')
+      && read('README.zh-CN.md').includes('它还记录这次运行里超时的调用（`timed_out_calls`），以及这次运行的进程是否带有 runner 的标记（`run_tagged`）：有调用超时、又没有标记的运行不能续跑 |')
+      && read('README.md').includes('so does a call that timed out in a run started through Claude Code\'s Workflow tool, where nothing shows whether that '
+        + 'call\'s agent has ended); such a run\'s `next.rerun_with` says so')
+      && read('README.zh-CN.md').includes('通过 Claude Code 的 Workflow 工具启动的运行里如果有调用超时，也停下：无从得知那次调用的 agent 是否已经结束）；这样的运行会在'),
+      'both READMEs say which run is not resumed after a call that timed out');
   }],
   ['feature: a Verify that ended without a result offers to run Verify again in the same run directory, on the task as the run validated it', async () => {
     const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
@@ -1688,6 +1812,27 @@ const scenarios = [
     check(JSON.stringify(setup.ins.apply_prs) === '["#46329","#46400"]', `Setup is given apply_prs, which it records in run.json: ${JSON.stringify(setup.ins.apply_prs)}`);
     const one = (await run({ mode: 'perf', task: 'p', apply_prs: '#46329' })).calls.find((c) => c.key === 'architect:perf_plan');
     check(JSON.stringify(one.ins.apply_prs) === '["#46329"]', 'and the plan the same list');
+    const ported = (await run({ mode: 'feature', task: 't', apply_prs: ['#46329'] })).calls.find((c) => c.key === 'director:setup');
+    check(eqList(ported.ins.apply_prs, ['#46329']), `a feature's Setup is given it as well, for the run.json a resume is held to: ${JSON.stringify(ported.ins.apply_prs)}`);
+    // An issue or a ci task's apply_prs is another thing: the word to run a pull request's code on this machine,
+    // which what the Intake read into a request is not. No role of such a run is handed the field itself, whoever
+    // gave it. Its roles are given the pull requests the task names, to look up (named_prs), and the ones the
+    // user's own word approves (approved_prs), as they are without a resume.
+    const asRead = (mode) => ({ 'intake:define': (ins) => ({ status: 'ready', questions: [], summary: 'as read',
+      task_def: { ...ins.given, mode, task: 'i', apply_prs: ['#40872'] } }) });
+    for (const mode of ['issue', 'ci']) {
+      for (const [how, r, approved] of [
+        ['the Intake read in a request', await run({ mode, task: 'i', request: 'the crash at TP8; someone opened 40872 for it' }, asRead(mode)), []],
+        ['the field names', await run({ mode, task: 'i', apply_prs: ['#40872'] }), mode === 'issue' ? ['#40872'] : []],
+      ]) {
+        const roles = r.calls.filter((c) => !c.key.startsWith('intake:'));
+        const handed = roles.filter((c) => 'apply_prs' in c.ins).map((c) => c.key);
+        const first = (roles.find((c) => c.key === 'director:setup') || { ins: {} }).ins;
+        check(roles.length > 3 && !handed.length && eqList(first.named_prs, ['#40872']) && eqList(first.approved_prs || [], approved),
+          `mode=${mode}: no role is handed the apply_prs ${how}, only what it names and what the user's word approves: ${
+            JSON.stringify([roles.length, handed, first.named_prs, first.approved_prs])}`);
+      }
+    }
     const doc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
     check(doc.includes('first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5)')
       && doc.includes('the verified work packages, each with its commit, '
@@ -1786,7 +1931,7 @@ const scenarios = [
         && n.say === `Blocked at Verify: the verify engineer returned nothing. The report: ${RUN}/run_report.md. Fix what it names, or change the task, then run it again.`,
         `mode=${mode}: the result is the plain blocked one, since no run of this mode is resumed from Verify: ${JSON.stringify(n)}`);
       const report = r.calls.find((c) => c.key === 'director:report');
-      check(report && eqList(report.ins.run_state, { verify_unfinished: true }),
+      check(report && eqList(report.ins.run_state, { verify_unfinished: true, timed_out_calls: [], run_tagged: true }),
         `mode=${mode}: its report is given that Verify ended without a result all the same: ${report && JSON.stringify(report.ins.run_state)}`);
     }
   }],
@@ -6618,8 +6763,12 @@ const scenarios = [
         check(again && again.resume_from === 'implement' && again.run_dir === r.run_dir, `${where}: runs again with ${JSON.stringify(again)}`);
       } else if (r.status === 'blocked' && r.stopped_at === 'Verify' && ['feature', 'perf'].includes(r.mode)
         && r.phases.some((p) => p.phase === 'Verify' && p.summary === 'the verify engineer returned nothing')) {
-        check(again && again.resume_from === 'verify' && again.run_dir === r.run_dir && ['', 'Verify', 'Performance', 'Review'].includes(again.stop_after)
-          && again.mode === r.mode && again.task === r.task_def.task,
+        // Unless a call of the run timed out and the run had no runner to tag its processes: the result says that
+        // no run from Verify is offered, and offers none.
+        const unseen = (r.attention || []).some((a) => /^timed out after /.test(a.issue)) && n.say.includes('is not offered again from Verify');
+        check(unseen ? again === undefined
+          : again && again.resume_from === 'verify' && again.run_dir === r.run_dir && ['', 'Verify', 'Performance', 'Review'].includes(again.stop_after)
+            && again.mode === r.mode && again.task === r.task_def.task,
           `${where}: a Verify without a result runs again from Verify on the task the run validated, with no stop that is behind it: ${JSON.stringify(again)}`);
       } else if (r.status === 'stopped' && r.task_def.resume_from === 'verify' && r.stopped_at !== 'Setup') {
         check(again && again.stop_after === '' && again.resume_from === '' && again.run_dir === '' && again.request === ''

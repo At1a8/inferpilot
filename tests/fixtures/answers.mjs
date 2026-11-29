@@ -30,7 +30,7 @@ export const DEFAULTS = {
     ...BASELINE,
     server_script: `${RUN}/scripts/server.sh`, accuracy_script: `${RUN}/scripts/accuracy.sh` }),
   'director:resume': (ins) => ({ head_ok: true, head: 'c_WP2', verified_work_packages: [{ wp: 'WP1', commit: 'c_WP1', evidence: 'ok' }, { wp: 'WP2', commit: 'c_WP2', evidence: 'ok' }],
-    known_issues: [], handoffs: [], run_state: { verify_unfinished: true },
+    known_issues: [], handoffs: [], run_state: { verify_unfinished: true, timed_out_calls: [], run_tagged: true },
     task_definition: ins.task_def || {},
     design_auto_approved: false,
     perf_required: true, perf_claim: '+20% output tok/s at equal HBM',

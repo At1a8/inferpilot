@@ -554,7 +554,12 @@ const C = {
   accuracy_script: String(A.accuracy_script || ''),
   output_script: String(A.output_script || '').trim(),
   harness: A.harness ? (typeof A.harness === 'string' ? A.harness : JSON.stringify(A.harness)) : '',
-  apply_prs: APPLY_PRS,
+  // feature, perf: the pull requests the task names, which Setup records in run.json with the rest of what the run
+  // measures with, and a run resumed from Verify is held to (MEASURED). Not for an issue or a ci task. There the
+  // field is the word to run a pull request's code on this machine, and what the Intake read into a request is
+  // not that word: the roles of such a run are given the ones the task names, to look up (named_prs), and the
+  // ones the user's own word approves (approved_prs), below, and never the field itself.
+  ...(MODE === 'feature' || MODE === 'perf' ? { apply_prs: APPLY_PRS } : {}),
   goal: String(A.goal || ''),
   // The model and launch configuration the report puts the task's problem on, where the task says: the result of
   // a run that found its problem on another one sets it for the run after it (afterMismatch, next.start). Setup
@@ -1228,13 +1233,35 @@ function asItsRun(saved) {
   return own;
 }
 const filled = (v) => typeof v === 'string' && !!v.trim();
+// InferPilot's runner (runtime/run.mjs) names itself in the environment of every agent it starts
+// (INFERPILOT_RUN_TAG), and whatever an agent starts inherits the name: the processes of a run under it can be
+// told from another run's, and found again by a later one. Claude Code's Workflow tool has no runner, and a run
+// started through it tags nothing. The two are told apart as for the control file (liveStopAfter): only the
+// runner gives the script a control global.
+const RUN_TAGGED = typeof control === 'function';
 // What the report of a run is given to write down as the run's state (run_state.json).
 // verify_unfinished is in the report of a run whose Verify ended without a result (endedUnfinished), and in no
-// other: only such a run is resumed from Verify (resumeVerify). It is not restored from the file:
-// the report of a resumed run says it only where that run's own Verify ends without a result again.
+// other: only such a run is resumed from Verify (resumeVerify). With it go the calls of the run that timed out
+// by then (timed_out_calls) and whether its processes carry the runner's tag (run_tagged), by which a resume
+// knows whether it could see an agent of the run that is still at work (unseenCalls). None of it is restored
+// from the file: the report of a resumed run says it only where that run's own Verify ends without a result again.
 const runState = (status, at) => ({
-  ...(endedUnfinished(status, at) ? { verify_unfinished: true } : {}),
+  ...(endedUnfinished(status, at) ? { verify_unfinished: true, timed_out_calls: [...TIMED_OUT_CALLS], run_tagged: RUN_TAGGED } : {}),
 });
+// A call that timed out is not cancelled: its agent may still be at work when the run is resumed, and start a
+// server next to the resumed run's smoke or its Verify. Setup looks for such an agent, and for what it started,
+// by the runner's tag (director.md, PHASE=setup, step 1), and idle GPUs do not show an agent between two
+// commands. In a run that tagged nothing, nothing shows whether it has ended: a run with a call that timed out
+// and no tag is not resumed from Verify. Nor is an untagged one whose state does not say which calls timed out:
+// what the file leaves out is not taken for none, and an entry it cannot name is a call all the same.
+// Returns what stops the resume in words, '' where nothing does.
+function unseenCalls(state) {
+  if (state.run_tagged === true) return '';
+  if (!Array.isArray(state.timed_out_calls)) return 'does not say which calls of the run timed out (timed_out_calls)';
+  if (!state.timed_out_calls.length) return '';
+  const named = state.timed_out_calls.map((c) => (typeof c === 'string' ? c.trim() : '')).filter(Boolean);
+  return `says that ${named.length ? named.join(', ') : 'a call of the run'} timed out`;
+}
 // One form for a setting however it was written down. JSON, given as an object or in a string, is compared as
 // JSON with its keys in order, which keeps the boundaries of every value: a comma or a colon in a path is not a
 // second setting. Its values stay what they are, a number also where it is written as its digits: what "false"
@@ -1433,9 +1460,11 @@ async function finish(status, at) {
     }
     enter('Report');
     // A Dispatch that failed or timed out may have left a partial daily report: only a queued scan shares one.
+    // The calls that timed out are not cancelled, and their agents may be at work in the run directory still: the
+    // report is told which, and takes away nothing they may be using (the baseline worktree, director.md).
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, run_state: runState(status, at), attention: R.attention,
-        spinoffs: R.spinoffs,
+        timed_out_calls: [...TIMED_OUT_CALLS], spinoffs: R.spinoffs,
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued', long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
     if (rep) {
@@ -1593,6 +1622,15 @@ function nextSteps(status, at) {
     out.say = `Stopped after ${at}, as ${stopAfterNow !== STOP_AFTER ? 'the control file' : 'stop_after'} asked. To go on, run again `
       + `without stop_after${fromStart ? ' and without resume_from' : ''}: the task starts over.${report}`;
     out.rerun_with = fromStart ? startOver({ stop_after: '' }) : { stop_after: '' };
+  } else if (endedUnfinished(status, at) && (RESUMABLE[MODE] || []).includes('verify') && unseenCalls(runState(status, at))) {
+    // No run from Verify is offered where one would be turned down (resumeVerify): a call of this run timed out, and
+    // the run tagged nothing by which a later one could tell whether that call's agent has ended. A call that timed
+    // out after the report was given the state (the report's own, the curator's) counts here too: its agent is at
+    // work as well. Nothing is offered in its place: a task started over next to that agent would meet it just the same.
+    out.say = `Verify ended without a result: ${last}. Nothing was measured against the change, and the run is not offered again `
+      + `from Verify: ${[...TIMED_OUT_CALLS].join(', ')} timed out, which cancels no agent, and this run was not started by InferPilot's `
+      + 'runner, which alone tags the processes of a run, so a later run could not tell whether that agent has ended. End the session '
+      + `that ran it, check that nothing of it still runs, then run the task again from its start.${report}`;
   } else if (endedUnfinished(status, at) && (RESUMABLE[MODE] || []).includes('verify')) {
     // Offered where a run of the mode is resumed from Verify (RESUMABLE), as the Intake takes it (missingFields).
     out.say = `Verify ended without a result: ${last}. Nothing was measured against the change; to verify the same commit `
@@ -3235,6 +3273,12 @@ async function resumeVerify(claimOf) {
     !!state && state.verify_unfinished !== true && 'run_state.json does not say that the run\'s Verify ended without a result '
       + '(verify_unfinished): a run whose Verify had a result, or that never reached Verify, is not resumed there, and the task '
       + 'is run again from its start',
+    // An agent of the run may still be at work where nothing shows it (unseenCalls): Setup's list has nothing of
+    // a run that tagged none of its processes, ended or not.
+    !!state && state.verify_unfinished === true && !!unseenCalls(state) && `run_state.json ${unseenCalls(state)}, and the run's `
+      + 'processes carry no runner\'s tag (run_tagged): a call that timed out is not cancelled, and without the tag nothing shows '
+      + 'whether its agent has ended, so the run is not resumed from Verify: once the session that ran it has ended, the task is '
+      + 'run again from its start',
   ].filter(Boolean);
   if (why.length) {
     note('Setup', 'fail', `resume_from verify: ${why.join('; ')}`);
