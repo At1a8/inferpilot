@@ -2824,6 +2824,53 @@ class EarlierRunStillRunningTest(unittest.TestCase):
         self.assertIn("lists the processes a runner other than this run's started, each with its tag", doc)
         self.assertIn("Stop nothing: it may be writing the run's results", doc)
 
+    def test_the_documented_command_lists_what_a_launch_left_running_with_its_log(self):
+        """A round that returned nothing may have left what it launched, in a run no runner tagged as well: every
+        launch gives its processes its log's path, and the resumed Setup, which has launched nothing yet, lists the
+        processes that still have one."""
+        cmd = doc_command("roles/director.md", "for f in $(grep -l -s -z '^INFERPILOT_LAUNCH='")
+        self.assertIsNotNone(cmd, "director.md gives no command that finds what a run's launches left running")
+        with tempfile.TemporaryDirectory() as tmp:
+            log, own = str(Path(tmp).resolve() / "logs" / "server_1.log"), str(Path(tmp).resolve() / "logs" / "own.log")
+            env = {k: v for k, v in os.environ.items() if k != "INFERPILOT_LAUNCH"}
+            procs = [subprocess.Popen(["sleep", "30"], env=dict(env, **extra))
+                     for extra in ({"INFERPILOT_LAUNCH": log}, {"NOT_INFERPILOT_LAUNCH": log}, {}, {"INFERPILOT_LAUNCH": own})]
+            try:
+                for proc in procs:
+                    for _ in range(200):
+                        if Path("/proc/%d/cmdline" % proc.pid).read_bytes().startswith(b"sleep"):
+                            break
+                        time.sleep(0.05)
+                out = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=60)
+                lines = out.stdout.splitlines()
+                self.assertIn("/proc/%d INFERPILOT_LAUNCH=%s" % (procs[0].pid, log), lines, out.stderr)
+                self.assertIn("/proc/%d INFERPILOT_LAUNCH=%s" % (procs[3].pid, own), lines, out.stderr)
+                for proc, whose in zip(procs[1:3], ("a variable of another name", "a process of no launch")):
+                    self.assertEqual([line for line in lines if line.startswith("/proc/%d " % proc.pid)], [], "%s is listed" % whose)
+                # a Setup that runs inside a launch itself is not what an earlier run left: its own launch is not listed
+                inside = subprocess.run(["bash", "-c", cmd], env=dict(env, INFERPILOT_LAUNCH=own), capture_output=True, text=True,
+                                        timeout=60).stdout.splitlines()
+                self.assertIn("/proc/%d INFERPILOT_LAUNCH=%s" % (procs[0].pid, log), inside)
+                self.assertEqual([line for line in inside if line.endswith("=" + own)], [], "the launch this command runs in is listed")
+                procs[0].kill()
+                procs[0].wait()
+                after = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=60).stdout.splitlines()
+                self.assertEqual([line for line in after if line.endswith("=" + log)], [], "a launch that has ended is still listed")
+            finally:
+                for proc in procs:
+                    proc.kill()
+                    proc.wait()
+        doc = re.sub(r"\s+", " ", (ROOT / "roles/director.md").read_text())
+        self.assertIn("lists the processes of the launches that still run, each with its log", doc)
+        self.assertIn("Any process it lists fails this check as well, in a run that was tagged and in one that was not", doc)
+        # the launches are marked as the command reads them, and their logs lie where the text says
+        # (env_hygiene.md, Servers; scripts/stop_launch.py)
+        hygiene = re.sub(r"\s+", " ", (ROOT / "knowledge/env_hygiene.md").read_text())
+        self.assertIn('INFERPILOT_LAUNCH="$(realpath <log>)" setsid nohup bash -c', hygiene)
+        self.assertIn("under RUN_DIR when the container sees RUN_DIR at that path and under its `/tmp` otherwise", hygiene)
+        self.assertIn('MARK = b"INFERPILOT_LAUNCH="', (ROOT / "scripts/stop_launch.py").read_text())
+
+
 
 class CiOnMainTest(unittest.TestCase):
     """A red CI job says what one image saw of one commit. Before a ci run classifies or fixes anything, main is

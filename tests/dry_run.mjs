@@ -1520,14 +1520,30 @@ const scenarios = [
       && eqList(toldOf(atImplement), ['implementer:WP1#0'])
       && toldOf(silent) === undefined && toldOf(await run({ mode: 'feature', task: 't' })) === undefined,
       `the report is given the calls that timed out, and none where none did: ${JSON.stringify([toldOf(tagged), toldOf(atImplement), toldOf(silent)])}`);
+    // A round or a gate that returned without a result has ended, and may have left what it launched: a server on
+    // the baseline worktree, a suite. The report is told of those as well, whoever started the run, and of none
+    // where every call said that what it started has stopped.
+    const leftOf = (r) => given(r, 'director:report').left_running;
+    const noGate = await run({ mode: 'feature', task: 't' }, { 'test_engineer:unit': () => null }, { workflowTool: true });
+    const stuck = await run({ mode: 'feature', task: 't' }, { 'verify_engineer:verify': () => ({ all_pass: false,
+      failures: [{ gate: 'G1', blocking: true, summary: 'x' }], left_running: 'server pid 4242 on GPU 0' }) });
+    check(eqList(leftOf(silent), ['Verify round 0 may have left its servers running']) && toldOf(silent) === undefined
+      && eqList(leftOf(tagged), ['Verify round 0 may have left its servers running'])
+      && ended(noGate) === 'blocked at Implement' && eqList(leftOf(noGate), ['the unit gate of WP1 may have left runs going'])
+      && eqList(leftOf(stuck), ['Verify round 0 left running: server pid 4242 on GPU 0'])
+      && leftOf(atImplement) === undefined && leftOf(await run({ mode: 'feature', task: 't' })) === undefined,
+      `the report is given the rounds and gates that may have left something running, and none where none did: ${
+        JSON.stringify([leftOf(silent), leftOf(tagged), leftOf(noGate), leftOf(stuck), leftOf(atImplement)])}`);
     const read = (...at) => readFileSync(path.join(INFERPILOT, ...at), 'utf8');
     const said = (phase) => phaseSection(read('roles', 'director.md'), phase).replace(/\s+/g, ' ');
-    check(said('report').includes('`timed_out_calls` (the calls of this run that timed out, where any did)')
-      && said('report').includes('So does a run with `timed_out_calls`, wherever it stopped: a call that timed out is not cancelled, and its agent, or a '
-        + 'server it started, may be using the worktree now.')
-      && said('report').includes('Say in the report that `RUN_DIR/base` is left, for which call, and that the command above removes it once that call\'s '
-        + 'agent and what it started have stopped'),
-      'the report leaves the baseline worktree where a call of the run timed out, and says how it is removed later');
+    check(said('report').includes('`timed_out_calls` (the calls of this run that timed out, where any did), `left_running` (the gates and rounds of this '
+      + 'run that returned without a result, or could not stop what they started, and may have left servers or suites running, where any did)')
+      && said('report').includes('So does a run with `timed_out_calls` or `left_running`, wherever it stopped: a call that timed out is not cancelled, and '
+        + 'its agent, or a server it started, may be using the worktree now; a gate or a round that returned without a result may have left a baseline '
+        + 'server running on it.')
+      && said('report').includes('Say in the report that `RUN_DIR/base` is left, for which call, gate or round, and that the command above removes it once '
+        + 'that call\'s agent and what it started have stopped'),
+      'the report leaves the baseline worktree where a call of the run timed out or may have left something running, and says how it is removed later');
     check(said('report').includes('The calls that timed out and whether the run\'s processes are tagged go with that word as given (`timed_out_calls`, '
       + '`run_tagged`): the resume is held to them as well.'), 'and writes the calls and the tag down with the word that Verify ended without a result');
     // Setup looks for the earlier run's agent by the runner's tag, and is told what that look cannot show.
@@ -1536,14 +1552,60 @@ const scenarios = [
       && said('setup').includes('Its `run_state.json` says which it was (`run_tagged`) and which of its calls timed out (`timed_out_calls`; step 5 there).')
       && said('setup').includes('Where a call timed out in a run that was not tagged, or the file of such a run does not say which calls timed out, this '
         + 'check fails whatever the list shows: nothing tells whether that call\'s agent is still at work, and the run is not resumed from Verify')
-      && said('setup').includes('A run none of whose calls timed out left no agent at work, tagged or not'),
+      && said('setup').includes('A run none of whose calls timed out left no agent at work, tagged or not.'),
       'Setup fails that check, before its smoke, for a run whose timed-out call it could not see');
+    // What the run left is looked for before anything is restored, checked out or started, and whatever either
+    // list shows stops the resume: the file names no tag to tell the earlier run's processes from another's.
+    check(said('setup').includes('first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5), and before all else what the run '
+      + 'left (its `run_state.json`, and the two lists below of what still runs): until those checks pass, restore no branch, check none out and start '
+      + 'nothing, since a call of that run may be at work in the checkout.'),
+      'Setup looks for what the run left before it restores or checks out the branch, or starts anything');
+    check(said('setup').includes('Any process it lists fails this check: `run_state.json` does not name the earlier run\'s tag, and need not, since one '
+      + 'task runs on a machine at a time. What another runner tagged is an agent, a server or a suite of a run that has not ended, the earlier run\'s or '
+      + 'not, and nothing is measured next to it.')
+      && !said('setup').includes('one that is the earlier run\'s agent, or a server or suite of its, has not ended'),
+      'whatever another runner tagged fails the check: Setup is not left to tell whose it is');
+    // A call that returned nothing left no agent, and may have left what it launched. A launch is known by its
+    // log, which lies in the run directory, tagged or not: Setup lists what still runs of those, read only.
+    check(said('setup').includes('What its calls launched is another matter: a Verify round that returned nothing, or could not stop what it started, may '
+      + 'have left a server or a suite running, and one that holds no GPU memory yet does not show in step 0.')
+      && said('setup').includes('Every launch gives its processes the path of its log (`INFERPILOT_LAUNCH`; `env_hygiene.md`, *Servers*), whoever started '
+        + 'the run, runner or not: `for f in $(grep -l -s -z \'^INFERPILOT_LAUNCH=\' /proc/[0-9]*/environ); do')
+      && said('setup').includes('lists the processes of the launches that still run, each with its log. Run it where the run\'s launches ran: in the '
+        + '`container` when that is set, here otherwise. Any process it lists fails this check as well, in a run that was tagged and in one that was not: '
+        + 'this run has launched nothing yet, so a launch that still runs was left by an earlier one, whose log lies in this run directory or, for a '
+        + 'container that does not see it, in that container\'s `/tmp`.')
+      && !said('setup').includes('a server it left running shows on its GPUs, which step 0 found idle'),
+      'Setup lists what the run\'s launches left running, and stops for any of it');
     check(said('resume').includes('With that word the file says which calls of the run timed out (`timed_out_calls`, `[]` for none) and whether the run\'s '
       + 'processes carry a runner\'s tag (`run_tagged`).')
       && said('resume').includes('a run with such a call and no tag is not resumed, nor is an untagged one whose file does not say which calls timed out')
       && said('resume').includes('"run_state": {"verify_unfinished": true, "timed_out_calls": [], "run_tagged": true}')
-      && said('resume').includes('and why a run that tagged none of its processes is not resumed after one (step 5)'),
+      && said('resume').includes('and why a run that tagged none of its processes is not resumed after a call that timed out (step 5)'),
       'the resume gives the calls and the tag back as the file has them, and is told what they decide');
+    check(said('resume').includes('A call that returned nothing may have left the servers and suites it launched; one that timed out was not cancelled, and '
+      + 'its agent may be at work still. That is why Setup looked for both before anything else (step 1 there: the launches that still run, and '
+      + 'what another runner tagged)')
+      && !said('resume').includes('A call that returned took its servers with it'),
+      'the resume is not told that a call that returned took its servers with it');
+    // The phase restores and changes nothing: InferPilot may still turn its answer down. The report of a resumed
+    // run that went on writes the resume into the ledger, and knows such a run by Setup's entry.
+    check(said('resume').includes('Change nothing, in the run directory or in the checkout: InferPilot has not accepted your answer yet, and a resume it '
+      + 'turns down must leave the run as it found it.')
+      && said('resume').includes('Write nothing of this to the ledger: the report of a resumed run that went on records the resume there (PHASE=report), '
+        + 'once InferPilot has accepted it.')
+      && !/Append to the ledger/.test(said('resume')) && !/^7\. /m.test(phaseSection(read('roles', 'director.md'), 'resume')),
+      'PHASE=resume writes nothing, the ledger included');
+    check(said('report').includes('A run resumed from Verify that went on (its `phases` have Setup\'s `resumed` entry, which names the commit): append to '
+      + 'the ledger that the run was resumed from Verify, on which commit, and why its Verify had had no result (the earlier report and the ledger say). '
+      + 'PHASE=resume wrote nothing, so a resume InferPilot turned down has no such entry, and leaves the run directory as it found it.'),
+      'the report of a resumed run that went on records the resume in the ledger');
+    const entryOf = (r) => (given(r, 'director:report').phases || []).filter((ph) => ph.phase === 'Setup' && ph.verdict === 'resumed').map((ph) => ph.summary);
+    const wentOn = await resumedOn(stateOf(silent));
+    const turnedDown = await resumedOn(stateOf(untagged));
+    check(ended(wentOn) === 'ready_for_review at PR' && entryOf(wentOn).length === 1 && /^Verify again on \S+: WP1/.test(entryOf(wentOn)[0])
+      && ended(turnedDown) === 'blocked at Setup' && entryOf(turnedDown).length === 0 && entryOf(silent).length === 0,
+      `that entry is in the phases the report is given, with the commit, and in those of no other run: ${JSON.stringify([entryOf(wentOn), entryOf(turnedDown)])}`);
     check(read('README.md').includes('It names the calls of the run that timed out as well (`timed_out_calls`) and says whether the run\'s processes carry the '
       + 'runner\'s tag (`run_tagged`): after a call that timed out, a run without the tag is not resumed |')
       && read('README.zh-CN.md').includes('它还记录这次运行里超时的调用（`timed_out_calls`），以及这次运行的进程是否带有 runner 的标记（`run_tagged`）：有调用超时、又没有标记的运行不能续跑 |')
@@ -1888,7 +1950,7 @@ const scenarios = [
     check(stoppedFor(editedInRun, `${ownClient} was edited after the run`) && !editedInRun.keys.includes('director:resume')
       && !editedInRun.keys.includes('perf_engineer:perf_eval'), `nor is the fallback client the user took, edited where it lies: ${editedInRun.result.status}`);
     check(doc.includes('one that timed out is not cancelled, and its agent may still be running and start more servers, which idle GPUs do not show')
-      && doc.includes('one that timed out was not cancelled, which is why Setup looked for what it left before its smoke')
+      && doc.includes('one that timed out was not cancelled, and its agent may be at work still. That is why Setup looked for both before anything else')
       && !doc.includes('its servers went with the call'), 'a timed-out Verify is not taken for gone');
     check(doc.includes('run it in the `container` too, when that is set, through `docker exec -e INFERPILOT_RUN_TAG`'),
       'the scan run in the container is given this run\'s tag, without which its own processes read as another run\'s');

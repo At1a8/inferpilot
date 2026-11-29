@@ -41,7 +41,10 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    exists in `framework_dir` (restored from its bundle when it does not, step 2) and is checked out
    there (check it out when the checkout is clean), and
    re-run one baseline smoke to confirm the environment still matches the ledger. With `resume_from:
-   verify`, first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5): the
+   verify`, first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5), and
+   before all else what the run left (its `run_state.json`, and the two lists below of what still
+   runs): until those checks pass, restore no branch, check none out and start nothing, since a call
+   of that run may be at work in the checkout. The checks: the
    run's Verify ended without a result, as its `run_state.json` says (`verify_unfinished`, step 5
    there: a run whose Verify had a result, or that never reached Verify, is not resumed), the
    branch head is the commit the run's last Verify round ran on, the checkout is clean, the task you are
@@ -66,8 +69,11 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    "INFERPILOT_RUN_TAG=$INFERPILOT_RUN_TAG" ] || echo "${f%/environ} $t"; done`
    lists the processes a runner other than this run's started, each with its tag (run it in the
    `container` too, when that is set, through `docker exec -e INFERPILOT_RUN_TAG`: without this run's
-   tag there, its own processes are listed as another's): one that is the earlier run's agent, or a
-   server or suite of its, has not ended. The list holds only what a runner tagged. A run started
+   tag there, its own processes are listed as another's). Any process it lists fails this check:
+   `run_state.json` does not name the earlier run's tag, and need not, since one task runs on a
+   machine at a time. What another runner tagged is an agent, a server or a suite of a run that has
+   not ended, the earlier run's or not, and nothing is measured next to it. The list holds only what
+   a runner tagged. A run started
    through Claude Code's Workflow tool had no runner, and neither its agents nor what they started
    carry a tag: of such a run the list shows nothing, ended or not. Its `run_state.json` says which
    it was (`run_tagged`) and which of its calls timed out (`timed_out_calls`; step 5 there). Where a
@@ -75,7 +81,19 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    timed out, this check fails whatever the list shows: nothing tells whether that call's agent is
    still at work, and the run is not resumed from Verify (once the session that ran it has ended,
    the task is run again from its start). A run none of whose calls timed out left no agent at
-   work, tagged or not, and a server it left running shows on its GPUs, which step 0 found idle.
+   work, tagged or not. What its calls launched is another matter: a Verify round that returned
+   nothing, or could not stop what it started, may have left a server or a suite running, and one
+   that holds no GPU memory yet does not show in step 0. Every launch gives its processes the path
+   of its log (`INFERPILOT_LAUNCH`; `env_hygiene.md`, *Servers*), whoever started the run, runner
+   or not:
+   `for f in $(grep -l -s -z '^INFERPILOT_LAUNCH=' /proc/[0-9]*/environ); do t=$(tr '\0' '\n' < "$f"
+   2>/dev/null | grep -m 1 '^INFERPILOT_LAUNCH=') || continue; [ "$t" =
+   "INFERPILOT_LAUNCH=$INFERPILOT_LAUNCH" ] || echo "${f%/environ} $t"; done`
+   lists the processes of the launches that still run, each with its log. Run it where the run's
+   launches ran: in the `container` when that is set, here otherwise. Any process it lists fails
+   this check as well, in a run that was tagged and in one that was not: this run has launched
+   nothing yet, so a launch that still runs was left by an earlier one, whose log lies in this run
+   directory or, for a container that does not see it, in that container's `/tmp`.
    Stop nothing: it may be writing the run's results. When any of these fails, run no
    smoke, so that nothing is measured, and return the run directory with `baseline_status: "fail"` and
    what differs, or what still runs, in `baseline`. A run resumed from Verify changes nothing in
@@ -357,10 +375,13 @@ the goal of the run it resumes (step 1).
 
 Inputs: `resume_run_dir`, the run directory Setup reused, and `task_def`, the task definition this run
 was given. The run's Verify ended without a result: its verify engineer returned nothing, or timed out.
-A call that returned took its servers with it; one that timed out was not cancelled, which is why Setup
-looked for what it left before its smoke (step 1 there), and why a run that tagged none of its
-processes is not resumed after one (step 5). Only Verify and what comes after it run again,
-on the commit the run's last Verify round ran on. Change nothing.
+A call that returned nothing may have left the servers and suites it launched; one that timed out was
+not cancelled, and its agent may be at work still. That is why Setup looked for both before anything
+else (step 1 there: the launches that still run, and what another runner tagged), and why a
+run that tagged none of its processes is not resumed after a call that timed out (step 5). Only Verify
+and what comes after it run again, on the commit the run's last Verify round ran on. Change nothing,
+in the run directory or in the checkout: InferPilot has not accepted your answer yet, and a resume it
+turns down must leave the run as it found it.
 
 1. From `RUN_DIR/experiment_ledger.md` and `run_report.md` (or `validation_report.md`): the work packages
    Implement verified, each with its commit and evidence, and the commit the run's last Verify round ran
@@ -445,8 +466,9 @@ on the commit the run's last Verify round ran on. Change nothing.
 6. `design_auto_approved` (`feature`): `true` when the run's Design went on to Implement without a
    human's approval (its report says so, its Design phase `auto_approved`); `false` otherwise and in
    the other modes.
-7. Append to the ledger that the run was resumed from Verify, on which commit, and why its Verify had
-   no result (the report and ledger say).
+
+Write nothing of this to the ledger: the report of a resumed run that went on records the resume there
+(PHASE=report), once InferPilot has accepted it.
 
 Return:
 
@@ -551,7 +573,9 @@ feature's own metric with no value to compare it with is reported, and is not a 
 ## PHASE=report (every mode, every outcome)
 
 Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `attention`,
-`timed_out_calls` (the calls of this run that timed out, where any did), for a scan
+`timed_out_calls` (the calls of this run that timed out, where any did), `left_running` (the gates
+and rounds of this run that returned without a result, or could not stop what they started, and may
+have left servers or suites running, where any did), for a scan
 `share_daily_report` and `long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
@@ -595,6 +619,10 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `atten
 - A Design phase with the verdict `auto_approved` (`auto_approve_design`): no human approved the
   design. Say so near the top, with what the architect wanted a human to review, so the PR's reviewer
   checks it there.
+- A run resumed from Verify that went on (its `phases` have Setup's `resumed` entry, which names the
+  commit): append to the ledger that the run was resumed from Verify, on which commit, and why its
+  Verify had had no result (the earlier report and the ledger say). PHASE=resume wrote nothing, so a
+  resume InferPilot turned down has no such entry, and leaves the run directory as it found it.
 
 - `ready_for_review`: write `RUN_DIR/validation_report.md` (`templates/validation_report.md`); every
   number points at an artifact. Its *Before pushing* section is what the human runs before pushing
@@ -681,11 +709,12 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `atten
   RUN_DIR/base`): the run directory keeps what the run found, not a copy of the code. A run that reused
   a run directory (`resume_run_dir`) and stopped at Setup leaves it where it is: it measured nothing on
   it, and a call of the run it resumes that has not ended (Setup, step 1) may be measuring on it still.
-  So does a run with `timed_out_calls`, wherever it stopped: a call that timed out is not cancelled,
-  and its agent, or a server it started, may be using the worktree now. Say in the report that
-  `RUN_DIR/base` is left, for which call, and that the command above removes it once that call's
-  agent and what it started have stopped; a later Setup in this run directory reuses it only clean
-  and at the base (step 2 there).
+  So does a run with `timed_out_calls` or `left_running`, wherever it stopped: a call that timed out
+  is not cancelled, and its agent, or a server it started, may be using the worktree now; a gate or
+  a round that returned without a result may have left a baseline server running on it. Say in the
+  report that `RUN_DIR/base` is left, for which call, gate or round, and that the command above
+  removes it once that call's agent and what it started have stopped; a later Setup in this run
+  directory reuses it only clean and at the base (step 2 there).
 - Add one row to `<exp_root>/index.md`, every run's line in one place (create it with this header when
   it is missing): `| start (UTC) | mode | task | status | container | run directory |`, with the run
   directory's name and the task in a few words.

@@ -1460,11 +1460,13 @@ async function finish(status, at) {
     }
     enter('Report');
     // A Dispatch that failed or timed out may have left a partial daily report: only a queued scan shares one.
-    // The calls that timed out are not cancelled, and their agents may be at work in the run directory still: the
-    // report is told which, and takes away nothing they may be using (the baseline worktree, director.md).
+    // The calls that timed out are not cancelled, and their agents may be at work in the run directory still. A
+    // gate or a round that returned without a result, or could not stop what it started, may have left its
+    // servers and suites there too (leftRunning). The report is told both, and takes away nothing they may be
+    // using (the baseline worktree, director.md).
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, run_state: runState(status, at), attention: R.attention,
-        timed_out_calls: [...TIMED_OUT_CALLS], spinoffs: R.spinoffs,
+        timed_out_calls: [...TIMED_OUT_CALLS], left_running: [...leftRunning], spinoffs: R.spinoffs,
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued', long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
     if (rep) {
