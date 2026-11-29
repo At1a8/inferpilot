@@ -1075,6 +1075,721 @@ const scenarios = [
     });
     check(noClaim.result.status === 'blocked' && noClaim.result.stopped_at === 'Design', `a design that does not state its claim: ${noClaim.result.status}`);
   }],
+  ['feature: resume_from verify measures the claim the run had; nothing before Verify runs again', async () => {
+    const r = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN });
+    check(r.result.status === 'ready_for_review', `status ${r.result.status}`);
+    check(eqList(r.phases, ['Setup', 'Verify', 'Performance', 'Review', 'PR', 'Report']), `phases ${r.phases}`);
+    check(eqList(r.route, r.phases), `the route it logs is the resumed run's own: ${r.route}`);
+    check(!r.keys.some((k) => ['director:spec', 'analyst:recon', 'architect:design', 'implementer:implement', 'test_engineer:unit'].includes(k)),
+      `nothing before Verify: ${r.keys}`);
+    check(r.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'resumed' && p.summary.includes('Verify again on c_WP2: WP1, WP2')),
+      'the record says where it resumed, and with which packages');
+    const setupIns = r.calls.find((c) => c.key === 'director:setup').ins;
+    check(setupIns.resume_run_dir === RUN && setupIns.resume_from === 'verify', 'Setup reuses the run directory, told to check the resume before its smoke');
+    const pe = r.calls.find((c) => c.key === 'perf_engineer:perf_eval');
+    check(pe && pe.ins.claim === '+20% output tok/s at equal HBM', `the claim the run had: ${pe && pe.ins.claim}`);
+    check(r.result.done.map((d) => d.wp).join() === 'WP1,WP2', `the packages the run verified: ${JSON.stringify(r.result.done)}`);
+    const rv = r.calls.find((c) => c.key === 'reviewer:review');
+    check(rv && rv.ins.verified_work_packages.length === 2, 'the reviewer sees them');
+    // G2 holds an accepted round's scores to the commit the task branch is at, which a run has from its
+    // implementer. This run implemented nothing: it is at the commit the resume found the branch at, so the
+    // round above was accepted on scores of that commit, and one that gives another commit's is not.
+    const otherCommit = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'verify_engineer:verify': (ins, n, head) => ({ ...DEFAULTS['verify_engineer:verify'](ins, n, head), g2: { ...soundG2(ins, head), commit: 'c_WP1' } }) });
+    check(otherCommit.result.status === 'blocked' && otherCommit.result.stopped_at === 'Verify'
+      && JSON.stringify(otherCommit.result).includes('its scores are of c_WP1, and the commit under verification is c_WP2'),
+      `a round whose scores are of another commit than the one the resume found is not accepted: ${otherCommit.result.status} at ${otherCommit.result.stopped_at}`);
+    const told = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8');
+    check(phaseSection(told, 'resume').replace(/\s+/g, ' ').includes('Return the head in `head`, its full SHA, whatever `head_ok` says. InferPilot holds a '
+      + 'Verify round\'s scores to the commit the branch is at. A resumed run implements nothing, so it has that commit from here alone, and a '
+      + 'resume that names none stops')
+      && phaseSection(told, 'setup').replace(/\s+/g, ' ').includes('It measures no baseline again either. Return the one the run measured, as for a '
+        + 'baseline that is restored (step 4): `base_commit` as `run.json` has it, and `baseline_accuracy` from `RUN_DIR/baseline.json` and the '
+        + 'results it names. InferPilot holds a Verify round\'s scores to them, as it did in the run'),
+      'the director is told to name the commit the branch is at, and to return the baseline the run measured, which G2 holds a round to');
+    const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(v && v.ins.spec_path === `${RUN}/feature_spec.md` && v.ins.design_path === `${RUN}/design.md` && rv && rv.ins.spec_path === v.ins.spec_path,
+      `Verify and Review read the spec and the design the run had: ${v && JSON.stringify([v.ins.spec_path, v.ins.design_path])}`);
+    // The claim is read as the run's Spec read it (G5 for a feature): no slowdown where the run claimed no gain or
+    // measures with InferPilot's client, and a cost the user stated on either client.
+    const claimOn = async (restored, args = {}) => ((await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, ...args }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), ...restored }),
+      'director:setup': () => ({ ...DEFAULTS['director:setup'](), client_script: `${RUN}/scripts/perf.sh` }),
+    })).calls.find((c) => c.key === 'perf_engineer:perf_eval') || { ins: {} }).ins.claim;
+    const NO_SLOWER = /^no gain is claimed: no slower than the baseline beyond the noise band, on the run's client$/;
+    const BOUND = 'at most 5% below the baseline output tok/s (goal)';
+    const ours = { client_script: 'template', workload: '{"isl":8000,"osl":1000,"conc":32}' };
+    check(NO_SLOWER.test(await claimOn({ perf_required: false, perf_claim: '' })),
+      'a run that claimed no gain is judged again on the same thing: that the feature is no slower than the baseline');
+    check(NO_SLOWER.test(await claimOn({}, ours)), 'with InferPilot\'s client the source\'s gain is not the claim, as it was not in the run');
+    check(await claimOn({ perf_claim: BOUND, perf_cost: true }, ours) === BOUND && await claimOn({ perf_claim: BOUND, perf_cost: true }) === BOUND,
+      'a cost the user stated stays the claim, with InferPilot\'s client and with the task\'s own');
+    check(NO_SLOWER.test(await claimOn({ perf_claim: BOUND }, ours)), 'a claim not marked as a cost is a gain, never claimed with InferPilot\'s client');
+    // Spec's fallback client is InferPilot's wherever exp_root is now: it is in the run directory being resumed.
+    for (const root of [path.dirname(RUN), '/another/root']) {
+      const judged = (await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, exp_root: root,
+        client_script: `${RUN}/scripts/fallback_client.sh` })).calls.find((c) => c.key === 'perf_engineer:perf_eval');
+      check(judged && NO_SLOWER.test(judged.ins.claim), `the run's fallback client, exp_root now ${root}: the source's gain is not the claim (${judged && judged.ins.claim})`);
+    }
+    // So the answer always says which it is: one that leaves it out is no answer, and is asked for again.
+    const unsaid = (ins) => Object.fromEntries(Object.entries({ ...DEFAULTS['director:resume'](ins), perf_claim: BOUND })
+      .filter(([k]) => k !== 'perf_cost'));
+    const resumeArgs = { mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, ...ours };
+    const rendered = { 'director:setup': () => ({ ...DEFAULTS['director:setup'](), client_script: `${RUN}/scripts/perf.sh` }) };
+    const silent = await run(resumeArgs, { ...rendered, 'director:resume': unsaid });
+    check(silent.result.status === 'blocked' && silent.result.stopped_at === 'Setup' && !silent.keys.includes('verify_engineer:verify')
+      && silent.result.phases.some((p) => p.phase === 'Setup' && p.summary.includes('the director restored nothing from the run directory')),
+      `an answer that does not say whether the claim is a cost restores nothing: ${silent.result.status} at ${silent.result.stopped_at}`);
+    const saidLater = await run(resumeArgs, { ...rendered,
+      'director:resume': (ins, n) => (n === 1 ? unsaid(ins) : { ...unsaid(ins), perf_cost: true }),
+    }, { schemaRetries: 1 });
+    const costClaim = (saidLater.calls.find((c) => c.key === 'perf_engineer:perf_eval') || { ins: {} }).ins.claim;
+    check(saidLater.keys.filter((k) => k === 'director:resume').length === 2 && costClaim === BOUND,
+      `asked again, it says so, and the cost stays the claim: ${costClaim}`);
+    const late = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, stop_after: 'Design' });
+    check(late.result.status === 'ready_for_review', `a stop before Verify never holds in a run resumed there: ${late.result.status}`);
+    const approved = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), design_auto_approved: true }),
+    });
+    const rep = approved.calls.find((c) => c.key === 'director:report');
+    check(rep && rep.ins.phases.some((p) => p.phase === 'Design' && p.verdict === 'auto_approved'),
+      'a design no human approved is still reported as such');
+    // A feature's claim is a cost only where its spec says so. One that does not say is not read as no: on InferPilot's
+    // client a cost taken for a gain is judged as no slowdown at all.
+    const costOf = (cost, more = {}) => run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), perf_cost: cost, ...more }) });
+    const unknown = await costOf(null);
+    check(unknown.result.status === 'blocked' && unknown.result.stopped_at === 'Setup' && !unknown.keys.includes('verify_engineer:verify')
+      && unknown.result.phases.some((p) => p.phase === 'Setup' && p.summary.includes('does not record whether the claim is a cost the user stated')),
+      'a feature whose spec does not say whether its claim is a cost stops the resume');
+    const noClaim = await costOf(null, { perf_required: false, perf_claim: '' });
+    check(noClaim.result.status === 'ready_for_review'
+      && NO_SLOWER.test((noClaim.calls.find((c) => c.key === 'perf_engineer:perf_eval') || { ins: {} }).ins.claim || ''),
+      `one that states no claim has no cost to lose, and goes on: ${noClaim.result.status} at ${noClaim.result.stopped_at}`);
+    const said = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'resume').replace(/\s+/g, ' ');
+    check(said.includes('as the row under the claim in `RUN_DIR/feature_spec.md` says (*the claim is a cost the user stated*: `yes` or `no`)')
+      && said.includes('`null` when the spec has no such row, or the row says neither: never `false` for it'),
+      'whether a claim is a cost is the spec\'s own yes or no, and no answer where the spec gives none');
+  }],
+  ['feature: resume_from verify stops at Setup for a task that would measure otherwise, or state the run directory lost', async () => {
+    const resumed = (extra, args = {}) => run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, ...args }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), ...extra(ins) }) });
+    const stoppedFor = (r, what) => r.result.status === 'blocked' && r.result.stopped_at === 'Setup' && !r.keys.includes('verify_engineer:verify')
+      && r.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes(what));
+    const heldOut = await resumed((ins) => ({ task_definition: { ...ins.task_def, held_out: true } }));
+    check(stoppedFor(heldOut, 'would measure otherwise than the one it resumes (held_out not as its run.json has them)'),
+      `a held-out check the run had, dropped: ${JSON.stringify(heldOut.result.phases.at(-1))}`);
+    // A round's scores are held to the commit the branch is at, and a resumed run has that commit from the resume
+    // alone: one that confirms the branch and names no commit would stop at Verify with an accepted round.
+    for (const [said, head] of [['an empty one', { head: '' }], ['none', { head: undefined }]]) {
+      const noHead = await resumed(() => head);
+      check(stoppedFor(noHead, 'the resume does not name the commit the task branch is at (head)'),
+        `a resume that confirms the branch and names ${said} as its commit: ${JSON.stringify(noHead.result.phases.at(-1))}`);
+    }
+    // They are held to the baseline the run measured as well, which a resumed Setup returns and does not measure
+    // again: one that returns none stops there, as in any run, before the resume restores anything.
+    for (const [what, lacking] of [['its commit', { base_commit: '' }], ['its accuracy', { baseline_accuracy: [] }]]) {
+      const noBaseline = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+        'director:setup': () => ({ ...DEFAULTS['director:setup'](), ...lacking }) });
+      check(stoppedFor(noBaseline, 'Setup measured a baseline and did not return') && !noBaseline.keys.includes('director:resume'),
+        `a resumed Setup that returns the run's baseline without ${what}: ${JSON.stringify(noBaseline.result.phases.at(-1))}`);
+    }
+    // G3 and G4 are the task's to ask for, and G3's test the task's own: a resume that leaves one out, or names
+    // another test, would be ready with less measured than the run was to measure.
+    const g3 = { long_context: true, long_context_script: '/s/g3.sh' };
+    const had = (fields) => (ins) => ({ task_definition: { ...ins.task_def, ...fields } });
+    const noG3 = await resumed(had(g3));
+    check(stoppedFor(noG3, '(long_context, long_context_script not as its run.json has them)'),
+      `G3, which the run had, left out: ${JSON.stringify(noG3.result.phases.at(-1))}`);
+    const otherG3 = await resumed(had(g3), { long_context: 'true', long_context_script: '/s/other.sh' });
+    check(stoppedFor(otherG3, '(long_context_script not as its run.json has them)'),
+      `G3 on another test than the run's: ${JSON.stringify(otherG3.result.phases.at(-1))}`);
+    const noG4 = await resumed(had({ stability: true }));
+    check(stoppedFor(noG4, '(stability not as its run.json has them)'), `G4, which the run had, left out: ${JSON.stringify(noG4.result.phases.at(-1))}`);
+    const sameGates = await resumed(had({ long_context: true, stability: 'true' }), { ...g3, long_context: 'true', stability: true });
+    const gated = sameGates.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(sameGates.result.status === 'ready_for_review' && gated && gated.ins.long_context === true && gated.ins.stability === true
+      && gated.ins.long_context_script === '/s/g3.sh', `the same gates and the same test go on: ${sameGates.result.status}`);
+    const workload = { input_len: 8192, output_len: 1024, concurrency: 64 };
+    const sameRun = await resumed((ins) => ({ task_definition: { ...ins.task_def, workload: { concurrency: 64, output_len: 1024, input_len: 8192 },
+      tune: 'false', apply_prs: '#46329' } }), { workload, client_script: '/s/client.sh', apply_prs: ['#46329'] });
+    check(sameRun.result.status === 'ready_for_review', `the same settings written another way are the same task: ${sameRun.result.status}`);
+    check(stoppedFor(await resumed(() => ({ task_definition: null })), 'records no task definition'), 'no run.json: nothing to hold the task against');
+    for (const k of ['known_issues', 'handoffs']) {
+      check(stoppedFor(await resumed(() => ({ [k]: null })), `no readable ${k}.json`), `${k}.json lost: the resume stops`);
+    }
+    check(stoppedFor(await resumed(() => ({ perf_claim: '' })), 'a claim its run directory does not record'), 'a claim the run had, lost');
+    const doc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'resume').replace(/\s+/g, ' ');
+    check(doc.includes('the commit the run\'s last Verify round ran on') && doc.includes('may be a revert InferPilot made after Implement'),
+      'the head a resume holds the branch to is where the last Verify round began, a kernel revert included');
+    check(doc.includes('and the gates the task asked for with the test G3 runs: `long_context`, `stability`, `long_context_script`'),
+      'the director, who checks the task before its smoke, is told that the gates are held against run.json too');
+    const verifyDoc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'verify_engineer.md'), 'utf8'), 'verify').replace(/\s+/g, ' ');
+    check(verifyDoc.includes('Each round\'s first Run log row, written before anything starts, is the round and the commit it runs on (`git -C <worktree> rev-parse HEAD`, the worktree clean)')
+      && doc.includes('each round\'s first row in the ledger\'s Run log'), 'each Verify round records the commit it starts on, where a resume reads it');
+    // Verify again on the same commit would give G3 the directories of the round that had no result: what that
+    // round wrote there is no part of this one's count.
+    check(verifyDoc.includes('No run writes where an earlier one wrote: where a directory of that name is there already (a later round on the same '
+      + 'commit, or a round that a call without a result left unfinished, which a run resumed from Verify starts again), leave it as it is and '
+      + 'give this run `RUN_DIR/logs/g3_<arm>_c<n>_<run>-2`, and so on, as its `OUT_DIR`')
+      && verifyDoc.includes('what the earlier run wrote would be counted with this run\'s, or stand for what this run did not write'),
+      'a G3 run again on a commit writes in no directory an earlier run of it wrote to');
+    const report = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'report').replace(/\s+/g, ' ');
+    check(report.includes('it writes `RUN_DIR/run_report_<n>.md` instead') && report.includes('`run_report.md` stays the report of the run it resumed'),
+      'a resume that stopped at Setup leaves the report it resumed from as it was');
+  }],
+  ['feature: resume_from verify restores the known issues and kernel hand-offs the run had', async () => {
+    const ki = { id: 'KI-009', title: 'G4 collapse on the baseline too' };
+    const h = { id: 'K-WP1', wp: 'WP1', owner: 'kernel_workflow', status: 'integrated', integrated_wp: 'K-K-WP1', commit: 'c_K', retries: 0 };
+    const r = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), known_issues: [ki], handoffs: [h] }),
+      'verify_engineer:verify': (ins, n) => (n === 1 ? { all_pass: false, failures: [{ gate: 'G4', failure_class: 'collapse' }] } : { all_pass: true, failures: [] }),
+      'investigator:investigate': () => ({ verdict: 'kernel_regression', kernel_handoffs: ['K-WP1'], counterexample: 'bs=1', summary: 'the kernel' }),
+    });
+    const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(v && (v.ins.known_issues || []).some((k) => k.id === 'KI-009'), 'Verify knows the baseline failures the run proved');
+    const rv = r.calls.find((c) => c.key === 'implementer:rollback' && c.ins.revert);
+    check(rv && rv.ins.revert === 'c_K', `a kernel regression reverts the commit the run integrated: ${rv && JSON.stringify(rv.ins)}`);
+    // A hand-off is restored as the file has it or not at all: one without its id would be left out of the
+    // result and of the next report, and an integrated one without its commit would be reset, not reverted.
+    const resumedWith = (handoffs) => run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), known_issues: [ki], handoffs }) });
+    const stoppedFor = (x, what) => x.result.status === 'blocked' && x.result.stopped_at === 'Setup' && !x.keys.includes('verify_engineer:verify')
+      && x.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes(what));
+    const recorded = { id: 'O2', owner: 'hyperloom', source: 'plan', status: 'recorded' };
+    const without = (key) => Object.fromEntries(Object.entries(h).filter(([k]) => k !== key));
+    for (const [what, entry] of [['its id', without('id')], ['an id that says anything', { ...h, id: ' ' }],
+      ['the commit that integrated it', without('commit')], ['that commit, left empty', { ...h, commit: '' }],
+      ['the package that integrated it', { ...h, integrated_wp: null }]]) {
+      const partial = await resumedWith([recorded, entry]);
+      check(stoppedFor(partial, 'handoffs.json holds a hand-off without its id, or an integrated one without the package or the commit that integrated it'),
+        `a hand-off recorded without ${what} is neither left out nor rolled back another way: ${partial.result.status} at ${partial.result.stopped_at}`);
+    }
+    const pending = { id: 'K-WP2', wp: 'WP2', owner: 'kernel_workflow', source: 'implement', status: 'not_integrated' };
+    const kept = await resumedWith([h, pending, recorded]);
+    const back = kept.result.handoffs.map((x) => `${x.id}:${x.status}`);
+    check(kept.result.status === 'ready_for_review' && eqList(back, ['K-WP1:integrated', 'K-WP2:not_integrated', 'O2:recorded'])
+      && kept.result.known_issues.length === 1, `whole hand-offs come back as they were, one that needs no commit among them: ${back}`);
+    const said = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'resume').replace(/\s+/g, ' ');
+    check(said.includes('Give every entry as the file has it, never leaving one out and never completing one: a hand-off without its `id`, or an '
+      + 'integrated one without the package and the commit that integrated it (`integrated_wp`, `commit`), stops the resume'),
+      'the director returns a hand-off as its file has it');
+  }],
+  ['feature: resume_from verify is for a run whose Verify ended without a result, which its report wrote down; no other run is resumed there', async () => {
+    const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
+    const stateOf = (r) => (r.calls.find((c) => c.key === 'director:report') || { ins: {} }).ins.run_state;
+    const stoppedFor = (r, what) => r.result.status === 'blocked' && r.result.stopped_at === 'Setup' && !r.keys.includes('verify_engineer:verify')
+      && r.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes(what));
+    // The report is given that Verify ended without a result where it did, and nowhere else: a round that failed
+    // had its result, and so had a run that stopped after Verify or passed it; one that stopped before Verify
+    // never got there.
+    const noResult = await run({ mode: 'feature', task: 't' }, { 'verify_engineer:verify': () => null });
+    check(ended(noResult) === 'blocked at Verify' && eqList(stateOf(noResult), { verify_unfinished: true }),
+      `the report of a run whose Verify ended without a result is given that to write down: ${ended(noResult)}, ${JSON.stringify(stateOf(noResult))}`);
+    const failedRound = await run({ mode: 'feature', task: 't', max_investigate_rounds: 0 }, {
+      'verify_engineer:verify': () => ({ all_pass: false, failures: [{ gate: 'G2', failure_class: 'accuracy' }] }) });
+    const afterImplement = await run({ mode: 'feature', task: 't', stop_after: 'Implement' });
+    for (const [how, r, at] of [['a round failed, with its result', failedRound, 'blocked at Verify'],
+      ['the run stopped after Verify', await run({ mode: 'feature', task: 't', stop_after: 'Verify' }), 'stopped at Verify'],
+      ['Verify passed', await run({ mode: 'feature', task: 't' }), 'ready_for_review at PR'],
+      ['the run stopped after Implement, before Verify', afterImplement, 'stopped at Implement']]) {
+      check(ended(r) === at && eqList(stateOf(r), {}), `where ${how}, the report is given no such word: ${ended(r)}, ${JSON.stringify(stateOf(r))}`);
+    }
+    // A run directory holds what its last report was given. A feature that stopped after Implement left every
+    // record Verify reads, and has its Kernel phase still ahead: resumed from Verify, it would skip that phase.
+    const resumedOn = (state, more = {}) => run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), run_state: state }), ...more });
+    const unsaid = 'run_state.json does not say that the run\'s Verify ended without a result (verify_unfinished)';
+    const early = await resumedOn(stateOf(afterImplement));
+    check(stoppedFor(early, unsaid) && early.result.phases.some((p) => p.summary.includes('a run whose Verify had a result, or that never reached '
+      + 'Verify, is not resumed there, and the task is run again from its start')),
+      `a run that stopped after Implement is not resumed from Verify, and is told how the task goes on: ${ended(early)}, ${JSON.stringify(early.result.phases.at(-1))}`);
+    check(stoppedFor(await resumedOn(stateOf(failedRound)), unsaid), 'nor is one whose Verify failed with a result');
+    for (const word of [false, 'true', 1, null]) {
+      check(stoppedFor(await resumedOn({ verify_unfinished: word }), unsaid), `only true says so: ${JSON.stringify(word)} does not`);
+    }
+    check(stoppedFor(await resumedOn(null), 'the run directory has no readable run_state.json'), 'a file that is missing or does not parse stops the resume');
+    // The run whose Verify had no result is resumed. Its own Verify has one: its report is given nothing of the
+    // kind, whatever the run restored, and a second resume in that run directory is turned down.
+    const goesOn = await resumedOn(stateOf(noResult));
+    check(ended(goesOn) === 'ready_for_review at PR' && eqList(stateOf(goesOn), {}),
+      `a resumed run that finishes writes no such word: ${ended(goesOn)}, ${JSON.stringify(stateOf(goesOn))}`);
+    check(stoppedFor(await resumedOn(stateOf(goesOn)), unsaid), 'so it is not resumed from Verify a second time');
+    const again = await resumedOn(stateOf(noResult), { 'verify_engineer:verify': () => null });
+    const ar = again.result.next.rerun_with || {};
+    check(ended(again) === 'blocked at Verify' && eqList(stateOf(again), { verify_unfinished: true }) && ar.resume_from === 'verify' && ar.run_dir === RUN,
+      `a resumed run whose Verify has no result either says so in its turn, and its result offers the resume again: ${ended(again)}, ${JSON.stringify(ar)}`);
+    // A resumed run that stops at Verify or after it had its Verify: run again without the stop only, it would be
+    // resumed in that run directory once more, and turned down. Its rerun is the task from its start, with no run
+    // to resume, as a field or as an answer an earlier run was given. Merged as the runner merges it
+    // (runtime/run.mjs), it starts the task over.
+    const asRunner = (args, rr) => ({ ...args, ...rr, ...(rr.answers ? { answers: { ...(args.answers || {}), ...rr.answers } } : {}) });
+    const named = { mode: 'feature', task: 't', stop_after: 'Verify', answers: { resume_from: 'verify', run_dir: RUN } };
+    const halted = await run(named);
+    const hr = halted.result.next.rerun_with || {};
+    check(ended(halted) === 'stopped at Verify' && halted.keys.includes('director:resume') && eqList(stateOf(halted), {})
+      && hr.stop_after === '' && hr.resume_from === '' && hr.run_dir === '' && hr.request === '' && hr.mode === 'feature' && hr.task === 't'
+      && eqList(hr.answers, { resume_from: null, run_dir: null })
+      && halted.result.next.say.includes('run again without stop_after and without resume_from: the task starts over.'),
+      `a resumed run that stops after Verify offers the task from its start, not the resume without the stop: ${ended(halted)}, ${
+        JSON.stringify(halted.result.next)}`);
+    const onward = await run(asRunner(named, hr));
+    check(!onward.keys.includes('director:resume') && onward.phases[1] === 'Spec' && ended(onward) === 'ready_for_review at PR'
+      && !('stop_after' in onward.result.task_def), `which then runs from its start to its end: ${ended(onward)}, ${onward.phases}`);
+    for (const stop of ['Performance', 'Review']) {
+      const later = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, stop_after: stop });
+      const lr = later.result.next.rerun_with || {};
+      check(ended(later) === `stopped at ${stop}` && lr.stop_after === '' && lr.resume_from === '' && lr.run_dir === '' && lr.task === 't' && !lr.answers,
+        `so does one that stops after ${stop}: ${ended(later)}, ${JSON.stringify(lr)}`);
+    }
+    let verified = false;
+    const byFile = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN },
+      { 'verify_engineer:verify': () => { verified = true; return DEFAULTS['verify_engineer:verify'](); } },
+      { control: () => (verified ? { stop_after: 'now' } : {}) });
+    const fr = byFile.result.next.rerun_with || {};
+    check(ended(byFile) === 'stopped at Verify' && fr.stop_after === '' && fr.resume_from === '' && fr.run_dir === ''
+      && byFile.result.next.say.startsWith('Stopped after Verify, as the control file asked. To go on, run again without stop_after and without resume_from'),
+      `and one the control file stops there: ${ended(byFile)}, ${JSON.stringify(byFile.result.next)}`);
+    // The task that is run again is the one the run was about, whole. A resume may be given another task and goal
+    // than its run's, and names the run to resume wherever the caller named it: the rerun has the run's own task
+    // and goal and nothing to resume, as a field, as an answer an earlier run was given, or in the request's words.
+    const given = (r, key) => (r.calls.find((c) => c.key === key) || { ins: {} }).ins;
+    const theRuns = { task: 'sglang#1', goal: 'the port passes its gates' };
+    const haltedAs = (args, was) => run(args, { 'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins),
+      task_definition: Object.fromEntries(Object.entries({ ...ins.task_def, ...was }).filter(([, v]) => v !== '')) }) });
+    const worded = { mode: 'feature', request: `go on from Verify with the run in ${RUN}`, task: 'sglang#2', goal: 'another goal', stop_after: 'Verify',
+      answers: { resume_from: 'verify', run_dir: RUN } };
+    const sent = await haltedAs(worded, theRuns);
+    const sr = sent.result.next.rerun_with || {};
+    check(ended(sent) === 'stopped at Verify' && sr.mode === 'feature' && sr.task === theRuns.task && sr.goal === theRuns.goal && sr.stop_after === ''
+      && sr.resume_from === '' && sr.run_dir === '' && sr.request === '' && eqList(sr.answers, { resume_from: null, run_dir: null }),
+      `the rerun is the run's own task, with no run to resume in a field, an answer or the request: ${ended(sent)}, ${JSON.stringify(sr)}`);
+    const fresh = await run(asRunner(worded, sr));
+    const begun = given(fresh, 'director:setup');
+    check(!fresh.keys.includes('intake:define') && !fresh.keys.includes('director:resume') && fresh.phases[1] === 'Spec'
+      && begun.task === theRuns.task && begun.goal === theRuns.goal && !begun.resume_from
+      && !('resume_from' in fresh.result.task_def) && !('run_dir' in fresh.result.task_def),
+      `run with it, the task the run was about starts over, and the other task is not started in its place: ${ended(fresh)}, ${fresh.phases}, ${
+        JSON.stringify(fresh.result.task_def)}`);
+    // A goal the run did not have is not the task's either, where an answer gave it too; answers given as a JSON
+    // string are carried whole, so that the others are not lost with the ones that are cleared.
+    const asText = { mode: 'feature', task: 'sglang#1', stop_after: 'Verify',
+      answers: JSON.stringify({ resume_from: 'verify', run_dir: RUN, goal: 'another goal', platform: 'MI355X' }) };
+    const ungoaled = await haltedAs(asText, { goal: '' });
+    const ur = ungoaled.result.next.rerun_with || {};
+    check(ended(ungoaled) === 'stopped at Verify' && ur.goal === '' && ur.platform === 'MI355X'
+      && eqList(ur.answers, { resume_from: null, run_dir: null, goal: null, platform: 'MI355X' }),
+      `a goal the run did not have is cleared where the answer gave it, and the other answers stay: ${ended(ungoaled)}, ${JSON.stringify(ur)}`);
+    const goalless = await run(asRunner(asText, ur));
+    check(!goalless.keys.includes('director:resume') && goalless.phases[1] === 'Spec' && !('goal' in goalless.result.task_def)
+      && goalless.result.task_def.platform === 'MI355X', `and the run that starts over has none: ${JSON.stringify(goalless.result.task_def)}`);
+    // A run of the task that stops there has nothing to resume, and its rerun lifts the stop alone.
+    const plain = await run({ mode: 'feature', task: 't', stop_after: 'Verify' });
+    check(ended(plain) === 'stopped at Verify' && eqList(plain.result.next.rerun_with, { stop_after: '' })
+      && plain.result.next.say.includes('run again without stop_after: the task starts over.'),
+      `a run of the task that stops after Verify is run again without the stop only: ${JSON.stringify(plain.result.next.rerun_with)}`);
+    // One that stops at Setup wrote no state of its own: its run directory still says what the run it resumes
+    // left, and its rerun lifts the stop alone.
+    const held = { mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, stop_after: 'Setup' };
+    const atSetup = await run(held);
+    check(ended(atSetup) === 'stopped at Setup' && !atSetup.keys.includes('director:resume') && eqList(atSetup.result.next.rerun_with, { stop_after: '' }),
+      `a resumed run that stops after Setup is run again without the stop only: ${ended(atSetup)}, ${JSON.stringify(atSetup.result.next.rerun_with)}`);
+    const resumedAgain = await run(asRunner(held, atSetup.result.next.rerun_with));
+    check(ended(resumedAgain) === 'ready_for_review at PR' && resumedAgain.keys.includes('director:resume') && resumedAgain.phases[1] === 'Verify',
+      `and the run started from it is resumed from Verify: ${ended(resumedAgain)}, ${resumedAgain.phases}`);
+    // The director is told what the workflow holds a resume to, where each of its phases reads or writes the word.
+    const read = (...at) => readFileSync(path.join(INFERPILOT, ...at), 'utf8');
+    const said = (phase) => phaseSection(read('roles', 'director.md'), phase).replace(/\s+/g, ' ');
+    check(said('setup').includes('the run\'s Verify ended without a result, as its `run_state.json` says (`verify_unfinished`')
+      && said('setup').includes('a run whose Verify had a result, or that never reached Verify, is not resumed)'),
+      'Setup looks, before its smoke, for the word that the run\'s Verify ended without a result');
+    check(said('resume').includes('A Run log without such a row is left by a round that ended before it wrote one, which it does before anything '
+      + 'starts (`verify_engineer.md`, step 5), or by a run that never reached Verify.')
+      && said('resume').includes('Only the first is resumed, on the last commit Implement verified, and `run_state` says which of the two it is (`verify_unfinished`'),
+      'the last commit Implement verified stands for a round that wrote no first row, and for no run that never reached Verify');
+    check(said('resume').includes('It says that the run\'s Verify ended without a result (`verify_unfinished: true`), which the report of such a run was '
+      + 'given, and of no other: a file that does not say so stops the resume.')
+      && said('resume').includes('one that never reached Verify has phases ahead of it that a resume would skip (Kernel, for a `feature` stopped after Implement)')
+      && said('resume').includes('"run_state": {"verify_unfinished": true'), 'the director gives the word back as the file has it, and is told what it decides');
+    check(said('report').includes('Each replaces the file an earlier run left there and takes nothing from it: `run_state` says that Verify ended without a '
+      + 'result (`verify_unfinished`) only where you are given that, and on that word a run is resumed from Verify.'),
+      'the report writes the word only where it is given it, over what an earlier run left');
+    // The director is told what to write down and what to give back, and that it is put together from no other record.
+    check(said('report').includes('Write `handoffs`, `known_issues` and `run_state` as given to `RUN_DIR/handoffs.json`, `RUN_DIR/known_issues.json` and '
+      + '`RUN_DIR/run_state.json`, which a run resumed from Verify restores: each whole and unchanged, and one you were not given as empty')
+      && said('report').includes('A run that stopped at Setup writes none of them'), 'the report writes the run\'s state down as it is given');
+    check(said('resume').includes('`run_state`, as the report wrote it to `RUN_DIR/run_state.json`, in the same way')
+      && said('resume').includes('`null` for a file that is missing or does not parse')
+      && said('resume').includes('Take none of it from another record, and add nothing to it: a key the file does not have is left out, never given as `null`'),
+      'and the resume gives it back as the file holds it');
+    check(read('README.md').includes('| `handoffs.json`, `known_issues.json`, `run_state.json` |')
+      && read('README.zh-CN.md').includes('| `handoffs.json`、`known_issues.json`、`run_state.json` |'), 'both READMEs list the file among what a run directory holds');
+    check(read('README.md').includes('says whether the run\'s Verify ended without a result: only such a run is resumed from Verify |')
+      && read('README.zh-CN.md').includes('记录这次运行的 Verify 是否没有结果就结束：只有这样的运行才能从 Verify 续跑 |'),
+      'both READMEs say what `run_state.json` decides for a resume');
+  }],
+  ['feature: a Verify that ended without a result offers to run Verify again in the same run directory, on the task as the run validated it', async () => {
+    const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
+    const given = (r, key) => (r.calls.find((c) => c.key === key) || { ins: {} }).ins;
+    const asRunner = (args, rr) => ({ ...args, ...rr, ...(rr.answers ? { answers: { ...(args.answers || {}), ...rr.answers } } : {}) });
+    const unfinished = { 'verify_engineer:verify': () => null };
+    // A task given in plain words: the Intake reads its model, its scripts, its workload and its harness in them.
+    const words = { request: 'bring sglang#41 to AMD on /models/m: 8192 tokens in, 1024 out, 64 at a time' };
+    const read = { mode: 'feature', task: 'sglang#41', goal: 'the port passes its gates', model_path: '/models/m', server_script: '/s/server.sh',
+      client_script: '/s/client.sh', workload: { isl: 8192, osl: 1024, conc: 64 }, harness: { CONTEXT_LENGTH: 8192 } };
+    const reading = (def) => ({ 'intake:define': (ins) => ({ status: 'ready', task_def: { ...def, ...ins.given }, questions: [] }) });
+    const first = await run(words, { ...reading(read), ...unfinished });
+    const rr = first.result.next.rerun_with || {};
+    check(ended(first) === 'blocked at Verify' && rr.resume_from === 'verify' && rr.run_dir === RUN && rr.stop_after === '' && rr.request === ''
+      && eqList(Object.fromEntries(Object.keys(read).map((k) => [k, rr[k]])), read) && rr.framework_dir === '/tmp/sglang' && !rr.answers,
+      `the rerun is the definition the run validated, as fields, with no request to read again: ${ended(first)}, ${JSON.stringify(rr)}`);
+    // The run started from the same arguments plus that calls no Intake. Read a second time, the words could come
+    // to another concurrency: the resume would stop for a workload the user never changed.
+    const otherwise = reading({ ...read, workload: { ...read.workload, conc: 32 } });
+    const recorded = { 'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), task_definition: first.result.task_def }) };
+    const second = await run(asRunner(words, rr), { ...otherwise, ...recorded });
+    check(!second.keys.includes('intake:define') && ended(second) === 'ready_for_review at PR'
+      && eqList(given(second, 'verify_engineer:verify').workload, read.workload) && given(second, 'verify_engineer:verify').task === read.task,
+      `the run started from it reads no request, and is held to run.json as the task the run validated: ${ended(second)}, ${second.keys.slice(0, 3)}`);
+    // A resumed run goes on with the goal its run had, none where it had none. Where its own Verify has no result
+    // either, a goal an earlier answer named does not come back with the answers: it is cleared there too. Answers
+    // given as a JSON string are carried whole, so that the others are not lost with it.
+    const ungoaled = { 'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins),
+      task_definition: Object.fromEntries(Object.entries(ins.task_def).filter(([k]) => k !== 'goal')) }) };
+    const asText = { mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, answers: JSON.stringify({ goal: 'another goal', platform: 'MI355X' }) };
+    const bare = await run(asText, { ...ungoaled, ...unfinished });
+    const br = bare.result.next.rerun_with || {};
+    check(ended(bare) === 'blocked at Verify' && br.resume_from === 'verify' && br.goal === '' && br.platform === 'MI355X'
+      && eqList(br.answers, { goal: null, platform: 'MI355X' }),
+      `a goal the run did not have is cleared where the answer gave it, and the other answers stay: ${ended(bare)}, ${JSON.stringify(br)}`);
+    const goalless = await run(asRunner(asText, br), ungoaled);
+    check(ended(goalless) === 'ready_for_review at PR' && !given(goalless, 'director:setup').goal && !('goal' in goalless.result.task_def)
+      && given(goalless, 'director:setup').platform === 'MI355X'
+      && goalless.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'resumed' && !p.summary.includes('not the run\'s')),
+      `and the run that goes on is given none: ${ended(goalless)}, ${JSON.stringify(goalless.result.task_def)}`);
+    // A stop the run was to make at Verify or after it is still ahead of the run that goes on, which keeps it:
+    // without it that run would go on to Performance, hours of measurement the user never asked for.
+    const plain = await run({ mode: 'feature', task: 't' }, unfinished);
+    check(ended(plain) === 'blocked at Verify' && plain.result.next.say.startsWith('Verify ended without a result: the verify engineer returned nothing')
+      && plain.result.next.rerun_with.stop_after === '', `a run with no stop goes on to its end, and the result says why it is offered: ${plain.result.next.say}`);
+    for (const [stop, kept] of [['Verify', 'Verify'], ['performance', 'Performance'], ['Review', 'Review']]) {
+      const s = await run({ mode: 'feature', task: 't', stop_after: stop }, unfinished);
+      check(s.result.stopped_at === 'Verify' && s.result.next.rerun_with.stop_after === kept,
+        `a stop after ${kept} holds for the run that goes on: ${JSON.stringify(s.result.next.rerun_with)}`);
+    }
+    let verifying = false;
+    const named = await run({ mode: 'feature', task: 't' }, { 'verify_engineer:verify': () => { verifying = true; return null; } },
+      { control: () => (verifying ? { stop_after: 'Performance' } : {}) });
+    check(named.result.next.rerun_with.stop_after === 'Performance',
+      `so does one the control file named while Verify ran: ${JSON.stringify(named.result.next.rerun_with)}`);
+    let mapped = false;
+    const lifted = await run({ mode: 'feature', task: 't', stop_after: 'Recon' }, { ...unfinished,
+      'analyst:recon': (ins) => { mapped = true; return DEFAULTS['analyst:recon'](ins); },
+    }, { control: () => (mapped ? { stop_after: '' } : {}) });
+    check(lifted.result.stopped_at === 'Verify' && lifted.result.next.rerun_with.stop_after === '',
+      `a stop before Verify, which the control file lifted, is behind that run: ${lifted.result.stopped_at} ${JSON.stringify(lifted.result.next.rerun_with)}`);
+    const held = await run({ mode: 'feature', task: 't', stop_after: 'Verify' }, unfinished);
+    const goesOn = await run({ mode: 'feature', task: 't', stop_after: 'Verify', ...held.result.next.rerun_with });
+    check(goesOn.result.status === 'stopped' && goesOn.result.stopped_at === 'Verify' && !goesOn.keys.includes('perf_engineer:perf_eval'),
+      `and the run that goes on stops where the first was to: ${goesOn.result.status} at ${goesOn.result.stopped_at}`);
+    const failed = await run({ mode: 'feature', task: 't', max_investigate_rounds: 0 }, {
+      'verify_engineer:verify': () => ({ all_pass: false, failures: [{ gate: 'G2', failure_class: 'accuracy' }] }),
+    });
+    check(failed.result.stopped_at === 'Verify' && !failed.result.next.rerun_with, 'a measured failure is not offered again as it is');
+    const readme = (name) => readFileSync(path.join(INFERPILOT, name), 'utf8');
+    check(readme('README.md').includes('such a run\'s `next.rerun_with` says so, and gives the task as the run validated it, field by field |')
+      && readme('README.zh-CN.md').includes('这样的运行会在 `next.rerun_with` 里给出这一项，并逐个字段给出它确认过的任务定义 |'),
+      'both READMEs say what the rerun of such a run carries');
+  }],
+  ['setup: a run resumed from Verify has its settings compared with their boundaries and as the harness renders them; the task and the goal stay the run\'s', async () => {
+    const resumed = (mode, extra, args = {}) => run({ mode, task: 't', resume_from: 'verify', run_dir: RUN, ...args }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), ...extra(ins) }) });
+    const saved = (fields) => (ins) => ({ task_definition: { ...ins.task_def, ...fields } });
+    const stoppedFor = (r, what) => r.result.status === 'blocked' && r.result.stopped_at === 'Setup' && !r.keys.includes('verify_engineer:verify')
+      && r.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes(what));
+    const split = await resumed('feature', saved({ harness: { DATASET: 'prompts.jsonl,SEED:2' } }),
+      { harness: { DATASET: 'prompts.jsonl', SEED: 2 } });
+    check(stoppedFor(split, '(harness not as its run.json has them)'), `a comma in a path is not a second setting: ${split.result.status}`);
+    const load = { input_len: 8192, output_len: 1024, concurrency: 64 };
+    const nested = await resumed('feature', saved({ workload: { ...load, dataset: 'a,dataset_seed:2' } }),
+      { workload: { ...load, dataset: 'a', dataset_seed: 2 }, client_script: '/s/client.sh' });
+    check(stoppedFor(nested, '(workload not as its run.json has them)'), `nor in a workload: ${nested.result.status}`);
+    const flagOff = await resumed('feature', saved({ harness: { TOP_P: false } }), { harness: { TOP_P: '' } });
+    check(stoppedFor(flagOff, '(harness not as its run.json has them)'), `a flag false renders 0, an empty line the default: ${flagOff.result.status}`);
+    for (const [why, was, now] of [['a flag false and 0 render the same line', { PREFIX_CACHE: false }, { PREFIX_CACHE: 0 }],
+      ['a flag true and 1', { PREFIX_CACHE: true }, '{"PREFIX_CACHE": "1"}'], ['a list and its items', { CONCS: [1, 8] }, { CONCS: '1 8' }],
+      ['a line set to nothing, as "" or as null', { TP: 4, SEED: '' }, { TP: '4', SEED: null }], ['no harness and an empty one', {}, '']]) {
+      const same = await resumed('feature', saved({ harness: was }), { harness: now });
+      check(same.result.status === 'ready_for_review', `${why}: ${same.result.status}`);
+    }
+    // What the renderer keeps apart stays apart: accuracy.sh sends no reasoning effort for an empty line and its
+    // default for an unset one, and a path's last space is part of the file's name.
+    for (const [why, was, now] of [['a line set to nothing is a setting, and no unset line', { REASONING_EFFORT: '' }, {}],
+      ['also next to other lines', { TP: 4, SEED: '' }, { TP: '4' }],
+      ['a space at the end of a path is part of it', { DATASET_PATH: '/d/prompts.jsonl ' }, { DATASET_PATH: '/d/prompts.jsonl' }]]) {
+      const differs = await resumed('feature', saved({ harness: was }), { harness: now });
+      check(stoppedFor(differs, '(harness not as its run.json has them)'), `${why}: ${differs.result.status} at ${differs.result.stopped_at}`);
+    }
+    // So is any other string: the run takes a model or a script from the path as given, spaces included.
+    for (const [key, was, now] of [['model_path', '/models/m ', '/models/m'], ['client_script', '/s/client.sh', '/s/client.sh '],
+      ['accuracy_script', ' /s/accuracy.sh', '/s/accuracy.sh']]) {
+      const moved = await resumed('feature', saved({ [key]: was }), { [key]: now });
+      check(stoppedFor(moved, `(${key} not as its run.json has them)`), `${key} with a space is another path: ${moved.result.status} at ${moved.result.stopped_at}`);
+    }
+    const inLoad = await resumed('feature', saved({ workload: { ...load, dataset: '/d/a.jsonl ' } }),
+      { workload: { ...load, dataset: '/d/a.jsonl' }, client_script: '/s/client.sh' });
+    check(stoppedFor(inLoad, '(workload not as its run.json has them)'), `nor is a data set's path in a workload trimmed: ${inLoad.result.status}`);
+    // What "false" or a list of one means inside a workload is its client's to say: there a value stays what it is.
+    for (const [why, was, now] of [['"false" is a value, and no empty one', { dataset: 'false' }, { dataset: '' }],
+      ['a list of one is not its item', { concurrencies: [8] }, { concurrencies: 8 }], ['null is no empty string', { dataset: null }, { dataset: '' }]]) {
+      const inside = await resumed('feature', saved({ workload: { ...load, ...was } }), { workload: { ...load, ...now }, client_script: '/s/client.sh' });
+      check(stoppedFor(inside, '(workload not as its run.json has them)'), `inside a workload, ${why}: ${inside.result.status} at ${inside.result.stopped_at}`);
+    }
+    const digits = await resumed('feature', saved({ workload: { ...load, concurrency: '64' } }), { workload: JSON.stringify(load), client_script: '/s/client.sh' });
+    check(digits.result.status === 'ready_for_review', `a number written as its digits, in a workload given as a string, is the same workload: ${digits.result.status}`);
+    // The fields with a meaning of their own keep it: a flag is on or off, and apply_prs a list also for one PR.
+    const ownForms = await resumed('feature', saved({ held_out: 'True', guards: '', apply_prs: '["#46329"]' }), { held_out: true, apply_prs: '#46329' });
+    check(ownForms.result.status === 'ready_for_review', `a flag and a list written another way are the same task: ${ownForms.result.status} at ${ownForms.result.stopped_at}`);
+    // InferPilot's template is one answer however the word was written, and no path.
+    const templated = { workload: '{"isl":8000,"osl":1000,"conc":32}' };
+    const sameTemplate = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, ...templated, client_script: ' Template ' }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), task_definition: { ...ins.task_def, client_script: 'template' } }),
+      'director:setup': () => ({ ...DEFAULTS['director:setup'](), client_script: `${RUN}/scripts/perf.sh` }),
+    });
+    check(sameTemplate.result.status === 'ready_for_review', `the template taken again is the same client: ${sameTemplate.result.status} at ${sameTemplate.result.stopped_at}`);
+    const goal = await resumed('feature', saved({ goal: 'no accuracy loss: also gpqa_diamond' }), { goal: 'quick check' });
+    const v = goal.calls.find((c) => c.key === 'verify_engineer:verify');
+    const pe = goal.calls.find((c) => c.key === 'perf_engineer:perf_eval');
+    check(v && v.ins.goal === 'no accuracy loss: also gpqa_diamond' && pe && pe.ins.goal === v.ins.goal,
+      `Verify and Performance get the goal the run had, with the data sets it names: ${v && v.ins.goal}`);
+    check(goal.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'resumed'
+      && p.summary.includes('the goal it was given is not the run\'s, which stays as run.json has it')), 'and the run says so');
+    const other = await resumed('feature', saved({ task: 'sglang#1: speculative decoding' }), { task: 'sglang#2: another port' });
+    const review = other.calls.find((c) => c.key === 'reviewer:review');
+    check(other.calls.find((c) => c.key === 'verify_engineer:verify').ins.task === 'sglang#1: speculative decoding'
+      && review && review.ins.task === 'sglang#1: speculative decoding', `the task stays the one the run directory is about: ${review && review.ins.task}`);
+    // The result names the task and the goal the run worked on: its task definition is no longer the one given.
+    check(other.result.task_def.task === 'sglang#1: speculative decoding'
+      && other.calls.find((c) => c.key === 'director:resume').ins.task_def.task === 'sglang#2: another port',
+      `the result's task definition names the run's task, and the director was given this run's to hold against it: ${other.result.task_def.task}`);
+    check(goal.result.task_def.goal === 'no accuracy loss: also gpqa_diamond', `and the run's goal: ${goal.result.task_def.goal}`);
+    // Every run has a task, and Setup records it: a run.json without one lost it, and the task given now would
+    // take its place, with the spec and the design of another feature.
+    for (const [why, lost] of [['has no task', (ins) => Object.fromEntries(Object.entries(ins.task_def).filter(([k]) => k !== 'task'))],
+      ['has an empty one', (ins) => ({ ...ins.task_def, task: ' ' })], ['has null for it', (ins) => ({ ...ins.task_def, task: null })]]) {
+      const untasked = await resumed('feature', (ins) => ({ task_definition: lost(ins) }), { task: 'sglang#2: another port' });
+      check(stoppedFor(untasked, 'run.json records no task'), `a run.json that ${why}: ${untasked.result.status} at ${untasked.result.stopped_at}`);
+    }
+    const unchanged = await resumed('feature', () => ({}), { goal: 'as before' });
+    check(unchanged.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'resumed' && !p.summary.includes('not the run\'s')),
+      'a goal that is the run\'s is not reported as another');
+    // A run that had no goal records none: one named now would have Verify and Performance run data sets and
+    // guards the run never did.
+    const noGoal = await resumed('feature', (ins) => ({ task_definition: Object.fromEntries(Object.entries(ins.task_def).filter(([k]) => k !== 'goal')) }),
+      { goal: 'no accuracy loss: also gpqa_diamond' });
+    const nv = noGoal.calls.find((c) => c.key === 'verify_engineer:verify');
+    const np = noGoal.calls.find((c) => c.key === 'perf_engineer:perf_eval');
+    check(nv && !nv.ins.goal && np && !np.ins.goal, `a run that had no goal is given none: ${nv && JSON.stringify(nv.ins.goal)}`);
+    check(noGoal.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'resumed'
+      && p.summary.includes('the goal it was given is not the run\'s, which stays as run.json has it (no goal)')), 'and the run says so');
+    check(!('goal' in noGoal.result.task_def) && noGoal.result.task_def.task === 't',
+      `nor does the result's task definition name the goal given now: ${JSON.stringify(noGoal.result.task_def.goal)}`);
+    // A resume that is turned down is about its run as well: its report is written into the run's own directory,
+    // and with the result it names the run's task and goal, not the ones this run was given. What is compared with
+    // run.json stays what this run was given.
+    const theirs = { task: 'sglang#1: speculative decoding', goal: 'no accuracy loss: also gpqa_diamond' };
+    const asked = { task: 'sglang#2: another port', goal: 'quick check' };
+    const told = (r) => (r.calls.find((c) => c.key === 'director:report') || { ins: {} }).ins;
+    const about = (r, id) => told(r).task === id.task && (told(r).goal || '') === (id.goal || '')
+      && r.result.task_def.task === id.task && (r.result.task_def.goal || '') === (id.goal || '');
+    const movedOn = await resumed('feature', (ins) => ({ ...saved(theirs)(ins), head_ok: false, head: 'c_later' }), asked);
+    check(stoppedFor(movedOn, 'the branch is no longer the commit') && about(movedOn, theirs),
+      `a resume that stops for a moved branch reports and returns the run's task and goal: ${JSON.stringify([told(movedOn).task, told(movedOn).goal, movedOn.result.task_def])}`);
+    check(stoppedFor(movedOn, '(its head: c_later); a changed branch is verified in a run of its own'), 'and the stop names the head the branch is at');
+    check(stoppedFor(await resumed('perf', saved({ mode: 'feature' })), '(mode not as its run.json has them)'),
+      'a run directory of another mode is not resumed as this one');
+    const otherModel = await resumed('perf', saved({ ...theirs, model_path: '/models/other' }), asked);
+    check(stoppedFor(otherModel, '(model_path not as its run.json has them)') && about(otherModel, theirs) && told(otherModel).model_path === '/models/m'
+      && otherModel.calls.find((c) => c.key === 'director:resume').ins.task_def.task === asked.task,
+      `one that would measure otherwise is still held against what it was given, and is about its run: ${JSON.stringify([told(otherModel).task, told(otherModel).model_path])}`);
+    const ungoaled = await resumed('feature', (ins) => ({ task_definition: Object.fromEntries(Object.entries({ ...ins.task_def, task: theirs.task })
+      .filter(([k]) => k !== 'goal')), spec_path: '' }), asked);
+    check(stoppedFor(ungoaled, 'records no feature_spec.md') && about(ungoaled, { task: theirs.task }),
+      `a run that had no goal has none in the report of its resume either: ${JSON.stringify([told(ungoaled).goal, ungoaled.result.task_def])}`);
+    // Setup stops a resume before the director restores anything (what it checks before its smoke): it returns
+    // the task and the goal run.json has, and the run is about them from there.
+    const preflight = (more) => run({ mode: 'feature', resume_from: 'verify', run_dir: RUN, ...asked }, {
+      'director:setup': () => ({ lock: 'acquired', run_dir: RUN, baseline_status: 'fail', gpu_ids: '',
+        baseline: 'the checkout is not clean: python/sglang/srt/server.py', ...more }) });
+    const dirty = await preflight({ run_task: theirs.task, run_goal: theirs.goal });
+    check(stoppedFor(dirty, 'the checkout is not clean') && !dirty.keys.includes('director:resume') && about(dirty, theirs),
+      `a resume that Setup stops reports and returns the run's task and goal: ${JSON.stringify([told(dirty).task, told(dirty).goal, dirty.result.task_def])}`);
+    const dirtyBare = await preflight({ run_task: theirs.task, run_goal: '' });
+    check(stoppedFor(dirtyBare, 'the checkout is not clean') && about(dirtyBare, { task: theirs.task }),
+      `with no goal where the run had none: ${JSON.stringify([told(dirtyBare).goal, dirtyBare.result.task_def])}`);
+    // A Setup that does not say whose they are leaves them as given: there is nothing else to name.
+    const unread = await preflight({});
+    check(stoppedFor(unread, 'the checkout is not clean') && about(unread, asked),
+      `a Setup that read no task leaves the run with the one it was given: ${JSON.stringify([told(unread).task, unread.result.task_def.task])}`);
+    const halfSaid = await preflight({ run_task: theirs.task });
+    check(about(halfSaid, { task: theirs.task, goal: asked.goal }), `and a goal it does not speak of as given: ${JSON.stringify(told(halfSaid).goal)}`);
+    // Only a run resumed from Verify has a run to be about.
+    const fromStart = await run({ mode: 'feature', ...asked }, { 'director:setup': () => ({ lock: 'acquired', run_dir: RUN, baseline_status: 'fail',
+      gpu_ids: '', baseline: 'the checkout is not clean', run_task: theirs.task, run_goal: theirs.goal }) });
+    check(about(fromStart, asked), `a run of the task is about the task it was given: ${JSON.stringify(fromStart.result.task_def.task)}`);
+    // What the resume restores goes over Setup's word, where the two differ.
+    const corrected = await run({ mode: 'perf', resume_from: 'verify', run_dir: RUN, ...asked }, {
+      'director:setup': () => ({ ...DEFAULTS['director:setup'](), run_task: 'sglang#3: not this one', run_goal: 'nor this' }),
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), ...saved(theirs)(ins) }) });
+    check(corrected.result.status === 'ready_for_review' && about(corrected, theirs)
+      && corrected.calls.find((c) => c.key === 'verify_engineer:verify').ins.task === theirs.task,
+      `the definition the resume restores decides: ${JSON.stringify([told(corrected).task, told(corrected).goal])}`);
+    const setupDoc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
+    check(setupDoc.includes('Return the two as `run_task` and `run_goal`, as the file has them (an empty `run_goal` where it has none), also when a check above fails')
+      && setupDoc.includes('A run resumed from Verify adds `"run_task"` and `"run_goal"`, the task and the goal of the run it resumes (step 1)'),
+      'the director is told to return the task and the goal of the run a resume goes on with');
+    const doc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'resume').replace(/\s+/g, ' ');
+    check(doc.includes('A `run.json` without its `task` lost it, as every run has one: return the definition as it is there, never with the task '
+      + 'you were given in its place, and the resume stops'), 'the director gives back a run.json without its task as it is');
+  }],
+  ['setup: a run resumed from Verify stops without the records Verify reads; no package left is a state of its own', async () => {
+    const resumed = (mode, extra) => run({ mode, task: 't', resume_from: 'verify', run_dir: RUN }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), ...extra }) });
+    const stoppedFor = (r, what) => r.result.status === 'blocked' && r.result.stopped_at === 'Setup' && !r.keys.includes('verify_engineer:verify')
+      && r.result.phases.some((p) => p.phase === 'Setup' && p.verdict === 'fail' && p.summary.includes(what));
+    check(stoppedFor(await resumed('feature', { spec_path: '' }), 'records no feature_spec.md'), 'a feature without its spec has no acceptance matrix');
+    check(stoppedFor(await resumed('feature', { design_path: '' }), 'records no design.md'), 'nor, without its design, a test plan');
+    check(stoppedFor(await resumed('perf', { analysis_path: '' }), 'records no perf_analysis.md'),
+      'a perf run without its analysis has no plan for Verify and no path check for Performance');
+    const analysed = (await resumed('perf', {})).calls.find((c) => c.key === 'verify_engineer:verify');
+    check(analysed && analysed.ins.analysis_path === `${RUN}/perf_analysis.md`, `with it, Verify is given the analysis the run had: ${analysed && analysed.ins.analysis_path}`);
+    // A package recorded without its name or its commit is one the run directory lost: left out, Verify and
+    // Review would be given fewer packages than the run verified.
+    const whole = DEFAULTS['director:resume']({ mode: 'feature' }).verified_work_packages;
+    for (const [what, entry] of [['its commit', { wp: 'WP2', commit: '', evidence: 'ok' }], ['its name', { wp: '', commit: 'c_WP2', evidence: 'ok' }]]) {
+      const partial = await resumed('feature', { verified_work_packages: [whole[0], entry] });
+      check(stoppedFor(partial, 'records a verified work package without its name or its commit'),
+        `a package recorded without ${what} is not dropped from the list: ${partial.result.status} at ${partial.result.stopped_at}`);
+    }
+    check(stoppedFor(await resumed('feature', { verified_work_packages: [{ wp: 'WP1', commit: '' }] }), 'records no verified work package'),
+      'and a list with no whole entry records none');
+    const rejected = { id: 'O2', owner: 'kernel_workflow', status: 'rejected', retries: 1 };
+    const kernelOnly = await resumed('perf', { verified_work_packages: [], handoffs: [rejected], head: 'c_revert' });
+    check(kernelOnly.keys.includes('verify_engineer:verify') && kernelOnly.result.stopped_at !== 'Setup',
+      `a kernel-only plan whose integration was reverted is verified again: ${kernelOnly.result.status} at ${kernelOnly.result.stopped_at}`);
+    check(kernelOnly.result.phases.some((p) => p.phase === 'Setup' && p.summary.includes('no work package left, its kernel integration reverted')),
+      'and the run says what it verifies');
+    check(stoppedFor(await resumed('perf', { verified_work_packages: null, handoffs: [rejected] }), 'records no verified work package'),
+      'packages the run directory does not record are not none');
+    check(stoppedFor(await resumed('perf', { verified_work_packages: [] }), 'records no verified work package'), 'an empty list without a kernel hand-off');
+    check(stoppedFor(await resumed('feature', { verified_work_packages: [], handoffs: [rejected] }), 'records no verified work package'),
+      'or outside perf');
+    const setup = (await run({ mode: 'perf', task: 'p', apply_prs: ['#46329', '#46400'] })).calls.find((c) => c.key === 'director:setup');
+    check(JSON.stringify(setup.ins.apply_prs) === '["#46329","#46400"]', `Setup is given apply_prs, which it records in run.json: ${JSON.stringify(setup.ins.apply_prs)}`);
+    const one = (await run({ mode: 'perf', task: 'p', apply_prs: '#46329' })).calls.find((c) => c.key === 'architect:perf_plan');
+    check(JSON.stringify(one.ins.apply_prs) === '["#46329"]', 'and the plan the same list');
+    const doc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
+    check(doc.includes('first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5)')
+      && doc.includes('the verified work packages, each with its commit, '
+        + 'its spec and design (`feature`), its analysis (`perf`), the claim its Performance was to judge (a `feature`\'s with the spec\'s yes or no on '
+        + 'whether it is a cost the user stated), and `known_issues.json`, `handoffs.json` and `run_state.json`')
+      && doc.includes('run no smoke, so that nothing is measured'), 'Setup checks everything a resume needs before its smoke');
+    // A feature is measured against its baseline: a Setup that skipped the smoke takes its resume no further.
+    const skip = { 'director:setup': () => ({ ...DEFAULTS['director:setup'](), baseline_status: 'skip', baseline: 'no baseline: the base does not start' }) };
+    const featureSkipped = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, skip);
+    check(featureSkipped.result.status === 'blocked' && featureSkipped.result.stopped_at === 'Setup' && !featureSkipped.keys.includes('director:resume'),
+      `a feature's resume does not go on from a Setup that measured no baseline: ${featureSkipped.result.status} at ${featureSkipped.result.stopped_at}`);
+    // run.json is what the resume is held against: a Setup that wrote this run's inputs there would compare them with themselves.
+    check(doc.includes('A run resumed from Verify changes nothing in `RUN_DIR/run.json`, at this step or at a later one, and reads its `task` and its `goal` there'),
+      'Setup leaves run.json as the run it resumes wrote it');
+    // A resume stopped at Setup because an earlier call still runs must not take the worktree that call measures on.
+    const report = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'report').replace(/\s+/g, ' ');
+    check(report.includes('A run that reused a run directory (`resume_run_dir`) and stopped at Setup leaves it where it is')
+      && report.includes('a call of the run it resumes that has not ended (Setup, step 1) may be measuring on it still'),
+      'the report of a resume that stopped at Setup leaves the baseline worktree');
+    const stoppedReport = featureSkipped.calls.find((c) => c.key === 'director:report');
+    check(stoppedReport && stoppedReport.ins.resume_run_dir === RUN && stoppedReport.ins.stopped_at === 'Setup',
+      `and is told that it is one: ${stoppedReport && JSON.stringify([stoppedReport.ins.resume_run_dir, stoppedReport.ins.stopped_at])}`);
+    // A script edited in place keeps its path, so the settings compare equal: Setup holds each against the copy
+    // the run kept, before its smoke, and renders nothing again from a harness file that may have changed too.
+    check(doc.includes('Check that every script the task names by its path (`server_script`, `client_script`, `accuracy_script`, '
+      + '`long_context_script`), one that lies in the run directory too (Spec\'s fallback client, where the user took it), '
+      + 'is still, byte for byte, the copy the run\'s Setup put in `RUN_DIR/scripts/task/`')
+      && doc.includes('A script with no copy there fails the check as well')
+      && doc.includes('copy the task\'s scripts, its `long_context_script` among them, and one that lies in the run directory '
+        + 'like any other (Spec\'s fallback client, where the user took it), to `RUN_DIR/scripts/task/` for the record, '
+        + 'which a run resumed from Verify holds them against')
+      && doc.includes('what the file at it holds, Setup held against the run\'s copy before its smoke'),
+      'a script edited in place since the run is not the one the run measured with, wherever it lies');
+    check(!doc.includes('from outside the run directory'), 'no script the task names is left out of that check for where it lies');
+    check(doc.includes('measures what the one `run.json` recorded did, which still has its `task`')
+      && doc.includes('`known_issues.json`, `handoffs.json` and `run_state.json`, every hand-off whole (step 5 there)'),
+      'and Setup looks for the task in run.json and for whole hand-offs before its smoke as well');
+    check(doc.includes('Nor does it render or write again a script the run has (step 3): it goes on with those in `RUN_DIR/scripts/` as they are, '
+      + 'the ones the run measured with') && doc.includes('a `harness` file, a cookbook page or a template changed since is not read for them'),
+      'and what a harness file holds now is not rendered into the scripts the run measured with');
+    // Such a Setup stopped before its smoke, with no GPUs pinned and no scripts returned: the run stops for what it found.
+    const edited = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, client_script: '/s/client.sh' }, {
+      'director:setup': () => ({ lock: 'acquired', run_dir: RUN, baseline_status: 'fail', gpu_ids: '',
+        baseline: 'client_script is not the copy in scripts/task: /s/client.sh was edited after the run' }) });
+    check(stoppedFor(edited, 'client_script is not the copy in scripts/task') && !edited.keys.includes('director:resume')
+      && edited.result.run_dir === RUN,
+      `the stop says what Setup found, not what it did not get to: ${JSON.stringify(edited.result.phases.filter((p) => p.phase === 'Setup'))}`);
+    // Spec's fallback client lies in the run directory, and is the task's client all the same once the user took it.
+    const ownClient = `${RUN}/scripts/fallback_client.sh`;
+    const editedInRun = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, client_script: ownClient }, {
+      'director:setup': () => ({ lock: 'acquired', run_dir: RUN, baseline_status: 'fail', gpu_ids: '',
+        baseline: `client_script is not the copy in scripts/task: ${ownClient} was edited after the run` }) });
+    check(stoppedFor(editedInRun, `${ownClient} was edited after the run`) && !editedInRun.keys.includes('director:resume')
+      && !editedInRun.keys.includes('perf_engineer:perf_eval'), `nor is the fallback client the user took, edited where it lies: ${editedInRun.result.status}`);
+    check(doc.includes('one that timed out is not cancelled, and its agent may still be running and start more servers, which idle GPUs do not show')
+      && doc.includes('one that timed out was not cancelled, which is why Setup looked for what it left before its smoke')
+      && !doc.includes('its servers went with the call'), 'a timed-out Verify is not taken for gone');
+    check(doc.includes('run it in the `container` too, when that is set, through `docker exec -e INFERPILOT_RUN_TAG`'),
+      'the scan run in the container is given this run\'s tag, without which its own processes read as another run\'s');
+    check(doc.includes('`verified_work_packages` is `[]` only when the report says none was left')
+      && doc.includes('The `task` and the `goal` stay the ones `run.json` has') && doc.includes('a run that had no goal has none now')
+      && doc.includes('a flag `false` is `0`, not an unset line') && doc.includes('a line set to nothing is not an unset one either')
+      && doc.includes('A path, like any other string, is compared as written')
+      && doc.includes('`"false"` is no empty value in it, and a list of one is not its item')
+      && doc.includes('A package whose name or commit it does not record is returned with that field empty, never left out')
+      && doc.includes('A `feature` without its spec or its design, or a `perf` run without its analysis, stops'),
+      'the director is told what each of these restores or stops');
+    // What Performance judges is what a phase returned: it is written word for word in a row of that phase's
+    // record and read from that row, so a resume measures the claim the run had.
+    const read = (...p) => readFileSync(path.join(INFERPILOT, ...p), 'utf8');
+    const said = (role, phase) => phaseSection(read('roles', `${role}.md`), phase).replace(/\s+/g, ' ');
+    for (const [record, rows, by, writes] of [
+      ['feature_spec.md', ['performance claim', 'the claim is a cost the user stated'], said('director', 'spec'),
+        ['Write `perf_claim` word for word in the spec\'s *performance claim* row (`none` when the feature claims none), '
+          + 'and in the row under it whether it is a cost the user stated']],
+      ['perf_analysis.md', ['claim'], said('architect', 'perf_plan'), ['with `perf_claim` word for word in its *claim* row']],
+    ]) {
+      const template = read('templates', record).split('\n');
+      check(rows.every((row) => template.some((l) => l.startsWith(`| ${row} | `))) && writes.every((w) => by.includes(w)),
+        `${record}: the phase writes its claim word for word, in a row of its own`);
+    }
+    const restore = said('director', 'resume');
+    check(restore.includes('word for word from the row its phase wrote it in: the *performance claim* row of '
+      + '`feature_spec.md`, the *claim* row of the Plan in `perf_analysis.md`')
+      && restore.includes('A row that says `none` is no claim')
+      && restore.includes('as the row under the claim in `RUN_DIR/feature_spec.md` says (*the claim is a cost the user stated*: `yes` or `no`)'),
+      'and a resume takes it from that row');
+    check(restore.includes('empty where the record has no such row, never the claim as the rest of the record words it')
+      && !restore.includes('a record written before it had'), 'a claim whose row is missing is not put together from the rest of the record');
+  }],
+  ['next: an issue or a ci run whose Verify ended without a result ends blocked, and is offered no run from Verify', async () => {
+    for (const mode of ['issue', 'ci']) {
+      const r = await run({ mode, task: 't' }, { 'verify_engineer:verify': () => null });
+      const n = r.result.next || {};
+      check(r.result.status === 'blocked' && r.result.stopped_at === 'Verify' && n.rerun_with === undefined
+        && n.say === `Blocked at Verify: the verify engineer returned nothing. The report: ${RUN}/run_report.md. Fix what it names, or change the task, then run it again.`,
+        `mode=${mode}: the result is the plain blocked one, since no run of this mode is resumed from Verify: ${JSON.stringify(n)}`);
+      const report = r.calls.find((c) => c.key === 'director:report');
+      check(report && eqList(report.ins.run_state, { verify_unfinished: true }),
+        `mode=${mode}: its report is given that Verify ended without a result all the same: ${report && JSON.stringify(report.ins.run_state)}`);
+    }
+  }],
   ['agents: a timed-out call is not retried and goes on the attention list', async () => {
     const r = await run({ mode: 'feature', task: 't', agent_retries: 3, agent_timeout_ms: 100 }, {
       'verify_engineer:verify': async () => {
@@ -1086,6 +1801,9 @@ const scenarios = [
     check(r.keys.filter((k) => k === 'verify_engineer:verify').length === 1, 'a timed-out call is not run twice');
     check(r.result.attention.some((a) => String(a.call).startsWith('verify_engineer') && a.issue.includes('may still be running')),
       `attention: ${JSON.stringify(r.result.attention)}`);
+    const report = r.calls.find((c) => c.key === 'director:report');
+    check(report && report.ins.run_state.verify_unfinished === true && (r.result.next.rerun_with || {}).resume_from === 'verify',
+      `a Verify that timed out ended without a result: its report says so, and its result offers to run Verify again: ${JSON.stringify(r.result.next.rerun_with)}`);
   }],
   ['agents: a timed-out implement or unit call starts no further round and no rollback', async () => {
     const slow = (ans) => async (ins) => {
@@ -5053,6 +5771,47 @@ const scenarios = [
     const p = r.calls.find((c) => c.key === 'architect:perf_plan');
     check(p && eqList(p.ins.apply_prs, ['#46329']), 'apply_prs reach the planner');
   }],
+  ['perf: a Verify that ended without a result is run again from Verify on the task as the run validated it, its candidate pull requests among it', async () => {
+    const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
+    const given = (r, key) => (r.calls.find((c) => c.key === key) || { ins: {} }).ins;
+    const asRunner = (args, rr) => ({ ...args, ...rr, ...(rr.answers ? { answers: { ...(args.answers || {}), ...rr.answers } } : {}) });
+    // The candidate pull requests of a perf task are the task itself. Where the Intake read them in the request,
+    // they go on with the rest of the definition, as fields, and the request is not read for them again.
+    const words = { request: 'make decode faster on /models/m, 8192 tokens in, 1024 out, 64 at a time; #46329 and #46400 may help' };
+    const read = { mode: 'perf', task: 'p', model_path: '/models/m', workload: { isl: 8192, osl: 1024, conc: 64 }, server_script: '/s/server.sh',
+      client_script: '/s/client.sh', apply_prs: ['#46329', '#46400'] };
+    const reading = (def) => ({ 'intake:define': (ins) => ({ status: 'ready', task_def: { ...def, ...ins.given }, questions: [] }) });
+    const first = await run(words, { ...reading(read), 'verify_engineer:verify': () => null });
+    const rr = first.result.next.rerun_with || {};
+    check(ended(first) === 'blocked at Verify' && given(first, 'director:report').run_state.verify_unfinished === true
+      && first.result.next.say.startsWith('Verify ended without a result: the verify engineer returned nothing')
+      && rr.resume_from === 'verify' && rr.run_dir === RUN && rr.stop_after === '' && rr.request === '' && rr.mode === 'perf' && rr.task === 'p'
+      && eqList(rr.apply_prs, read.apply_prs) && eqList(rr.workload, read.workload),
+      `a perf run whose Verify ended without a result offers to run it again, on the definition the run validated: ${ended(first)}, ${JSON.stringify(rr)}`);
+    // Read a second time, the request could come to one pull request of the two: the run started from the rerun
+    // calls no Intake, and is held to run.json with both.
+    const recorded = { 'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), task_definition: first.result.task_def }) };
+    const otherwise = reading({ ...read, apply_prs: ['#46329'] });
+    const second = await run(asRunner(words, rr), { ...otherwise, ...recorded });
+    check(!second.keys.includes('intake:define') && !second.keys.includes('architect:perf_plan') && ended(second) === 'ready_for_review at PR'
+      && eqList(given(second, 'director:setup').apply_prs, read.apply_prs),
+      `the run started from it has the pull requests the run had, and reads no request for them: ${ended(second)}, ${
+        JSON.stringify(given(second, 'director:setup').apply_prs)}`);
+    const fewer = await run({ ...asRunner(words, rr), apply_prs: ['#46329'] }, recorded);
+    check(fewer.result.status === 'blocked' && fewer.result.stopped_at === 'Setup' && !fewer.keys.includes('verify_engineer:verify')
+      && fewer.result.phases.some((p) => p.phase === 'Setup' && p.summary.includes('(apply_prs not as its run.json has them)')),
+      `a resume given other pull requests than the run had would verify another change, and measures nothing: ${ended(fewer)}`);
+    // Nor are they lost where that run stops after Verify, and the task is run again from its start.
+    const stopped = { ...asRunner(words, rr), stop_after: 'Verify' };
+    const halted = await run(stopped, { ...otherwise, ...recorded });
+    const hr = halted.result.next.rerun_with || {};
+    check(ended(halted) === 'stopped at Verify' && hr.stop_after === '' && hr.resume_from === '' && hr.run_dir === '' && hr.request === ''
+      && eqList(hr.apply_prs, read.apply_prs), `a resumed perf run that stops after Verify offers the task from its start: ${ended(halted)}, ${JSON.stringify(hr)}`);
+    const over = await run(asRunner(stopped, hr), otherwise);
+    check(!over.keys.includes('intake:define') && !over.keys.includes('director:resume') && over.phases[1] === 'Profile'
+      && eqList(given(over, 'architect:perf_plan').apply_prs, read.apply_prs),
+      `and the plan of the run that starts over has its candidates: ${ended(over)}, ${JSON.stringify(given(over, 'architect:perf_plan').apply_prs)}`);
+  }],
   ['perf: only kernel-level opportunities are handed off', async () => {
     const r = await run({ mode: 'perf', task: 'p' }, {
       'architect:perf_plan': () => ({ work_packages: [], handoffs: [{ id: 'O2', owner: 'kernel_workflow' }], gate_ok: true }),
@@ -5573,6 +6332,25 @@ const scenarios = [
     const setupIns = image.calls.find((c) => c.key === 'director:setup').ins;
     check(setupIns.framework_dir === '/sgl-workspace/sglang', `sglang defaults to the image's checkout: ${setupIns.framework_dir}`);
     check(asks(await run({ mode: 'issue', task: 't', resume_from: 'implement', run_dir: RUN }), 'resume_from'), 'resume outside feature asked');
+    for (const mode of ['issue', 'ci']) {
+      const fix = await run({ mode, task: 't', resume_from: 'verify', run_dir: RUN });
+      const dropped = (fix.result.questions || []).find((q) => q.field === 'resume_from') || {};
+      check(asks(fix, 'resume_from') && dropped.question === `A run of mode=${mode} has nothing to resume: drop resume_from?` && eqList(dropped.options, [])
+        && String(dropped.why).includes('verify (feature, perf) runs Verify again'),
+        `a run of mode=${mode} is not resumed from Verify: it is asked, and starts nothing: ${JSON.stringify(dropped)}`);
+    }
+    const unresumed = await run({ mode: 'scan', resume_from: 'verify', run_dir: RUN });
+    const drop = (unresumed.result.questions || []).find((q) => q.field === 'resume_from') || {};
+    check(asks(unresumed, 'resume_from') && drop.question === 'A run of mode=scan has nothing to resume: drop resume_from?' && eqList(drop.options, [])
+      && String(drop.why).startsWith('implement (feature) continues an approved design; verify (feature, ')
+      && String(drop.why).endsWith('perf) runs Verify again on the commit a run verified in Implement'),
+      `a scan has nothing to resume, and the question says which runs are resumed from what: ${JSON.stringify(drop)}`);
+    const elsewhere = await run({ mode: 'feature', task: 't', resume_from: 'review', run_dir: RUN });
+    const which = (elsewhere.result.questions || []).find((q) => q.field === 'resume_from') || {};
+    check(asks(elsewhere, 'resume_from') && which.question === 'resume_from in mode=feature supports "implement" and "verify": which, or drop it?'
+      && eqList(which.options, ['implement', 'verify']), `a phase a feature is not resumed from is asked about, with the ones it is: ${JSON.stringify(which)}`);
+    check(asks(await run({ mode: 'feature', task: 't', resume_from: 'verify' }), 'run_dir'), 'resume_from verify without its run directory asked');
+    check(asks(await run({ mode: 'perf', task: 'p', resume_from: 'implement', run_dir: RUN }), 'resume_from'), 'a perf run is resumed from Verify alone');
     let msg = '';
     try { await run({ mode: 'issue', task: 't', inferpilot_dir: '' }); } catch (e) { msg = e.message; }
     check(msg.includes('args.inferpilot_dir is required'), `no InferPilot checkout is still an error: ${msg}`);
@@ -5838,6 +6616,15 @@ const scenarios = [
           `${where}: asks ${JSON.stringify(n.ask)}, runs again with ${JSON.stringify(again)}`);
       } else if (r.status === 'awaiting_design_review' || (r.status === 'stopped' && r.stopped_at === 'Design' && r.mode === 'feature')) {
         check(again && again.resume_from === 'implement' && again.run_dir === r.run_dir, `${where}: runs again with ${JSON.stringify(again)}`);
+      } else if (r.status === 'blocked' && r.stopped_at === 'Verify' && ['feature', 'perf'].includes(r.mode)
+        && r.phases.some((p) => p.phase === 'Verify' && p.summary === 'the verify engineer returned nothing')) {
+        check(again && again.resume_from === 'verify' && again.run_dir === r.run_dir && ['', 'Verify', 'Performance', 'Review'].includes(again.stop_after)
+          && again.mode === r.mode && again.task === r.task_def.task,
+          `${where}: a Verify without a result runs again from Verify on the task the run validated, with no stop that is behind it: ${JSON.stringify(again)}`);
+      } else if (r.status === 'stopped' && r.task_def.resume_from === 'verify' && r.stopped_at !== 'Setup') {
+        check(again && again.stop_after === '' && again.resume_from === '' && again.run_dir === '' && again.request === ''
+          && again.mode === r.mode && again.task === r.task_def.task,
+          `${where}: a run resumed from Verify that stopped at Verify or after it runs again from its start: ${JSON.stringify(again)}`);
       } else if (r.status === 'stopped') {
         check(again && again.stop_after === '', `${where}: runs again with ${JSON.stringify(again)}`);
       } else if (r.status === 'busy') {

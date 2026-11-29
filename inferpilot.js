@@ -1,7 +1,7 @@
 export const meta = {
   name: 'inferpilot',
   description: 'InferPilot: the framework agent for open-source LLM inference frameworks on AMD GPUs (sglang first). It turns one task (an upstream feature to bring to AMD, an AMD user issue, a red AMD CI job, a system-level performance gap) into a verified, reviewable pull request: correct first (independent unit gates, G0 and G2 against a same-pattern baseline, G3 and G4 when the task asks, an investigation loop with controls), then fast (equal-budget G5), within the community rules of knowledge/guardrails.md. mode=scan writes the day\'s report on the framework (the AMD CI on main, user issues by priority, upstream changes AMD needs to follow) and ranks the tasks in it, changing no code. InferPilot never pushes and never posts upstream: it prepares the branch, the PR body and the reply drafts for a human; what it posts goes to its own repository, only with the user\'s GITHUB_TOKEN: the knowledge a run proved, as a pull request for a human to merge, and a scan\'s daily report, as an issue (when the token cannot write there, a local file for a human to share).',
-  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since, args.upstream_repos and args.rescan (scan: a report from the last 24 hours makes the run ask before scanning again), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.long_context and args.stability (correctness gates that run only when the task asks, each off by default: G3, args.long_context_script, the user\'s own needle-in-a-haystack test on long prompts, asked for when a task with long_context on names none since InferPilot has no template for it, and G4, args.client_script run back to back for more than 48 hours against one server, once in a run, which needs a client_script), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
+  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since, args.upstream_repos and args.rescan (scan: a report from the last 24 hours makes the run ask before scanning again), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), or "verify" with args.run_dir (feature, perf: Verify and what follows again, on the commit Implement verified, in a run whose Verify ended without a result), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.long_context and args.stability (correctness gates that run only when the task asks, each off by default: G3, args.long_context_script, the user\'s own needle-in-a-haystack test on long prompts, asked for when a task with long_context on names none since InferPilot has no template for it, and G4, args.client_script run back to back for more than 48 hours against one server, once in a run, which needs a client_script), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
   phases: [
     { title: 'Intake', detail: 'intake: turn a request, or a definition with gaps, into a complete task definition; questions when something is missing' },
     { title: 'Setup', detail: 'director: run dir, the task\'s branch in the framework checkout, the server and client scripts, baseline (not in scan)' },
@@ -253,6 +253,13 @@ const BEFORE_A_FIX = {
   issue: ['setup', 'triage', 'reproduce', 'diagnose'],
   ci: ['setup', 'classify', 'bisect'],
 };
+// What a run of each mode can be resumed from (resume_from): Implement, where a feature stopped at Design and a
+// human has approved its design; Verify, where a run's Verify ended without a result. A mode that is not here
+// has nothing to resume.
+const RESUMABLE = {
+  feature: ['implement', 'verify'],
+  perf: ['verify'],
+};
 
 // The answer that takes InferPilot's template (templates/harness/) for a script the user does not have.
 const TEMPLATE = 'template';
@@ -392,12 +399,20 @@ function missingFields(a) {
     ask('kernel_backend_command', 'Which command runs a kernel task (with {task_dir}, {out_dir} and {gpu_ids})?',
       'the command back end runs it for every kernel hand-off');
   }
+  // implement: a feature run that stopped at Design; verify: a run whose Verify ended without a result.
   const resume = String(a.resume_from || '').trim().toLowerCase();
-  if (resume && !(mode === 'feature' && resume === 'implement')) {
-    ask('resume_from', 'resume_from supports only "implement" in mode=feature: drop it, or is this a feature run?',
-      'only an approved feature design can be resumed', ['implement']);
+  const resumable = RESUMABLE[mode] || [];
+  if (resume && !resumable.includes(resume)) {
+    const modes = (from) => Object.keys(RESUMABLE).filter((m) => RESUMABLE[m].includes(from)).join(', ');
+    ask('resume_from', resumable.length ? `resume_from in mode=${mode} supports ${resumable.map((r) => `"${r}"`).join(' and ')}: which, or drop it?`
+      : `A run of mode=${mode} has nothing to resume: drop resume_from?`,
+    `implement (${modes('implement')}) continues an approved design; verify (${modes('verify')}) runs Verify again on the commit a run `
+      + 'verified in Implement', resumable);
   }
-  if (resume && !a.run_dir) ask('run_dir', 'Which run stopped at Design (its run directory)?', 'the resumed run continues in it');
+  if (resume && !a.run_dir) {
+    ask('run_dir', resume === 'verify' ? 'Which run should Verify run again in (its run directory)?'
+      : 'Which run stopped at Design (its run directory)?', 'the resumed run continues in it');
+  }
   if (stop && !STOP_PHASES[mode].some((p) => p.toLowerCase() === stop)) {
     ask('stop_after', `After which phase of mode=${mode} should the run stop?`,
       `"${a.stop_after}" is not a phase of this mode; the run would ignore it and go on to the end`, STOP_PHASES[mode]);
@@ -497,6 +512,7 @@ const HELD_OUT = on(A.held_out);
 const GUARDS = on(A.guards);
 const SWEEP = on(A.sweep);
 const TUNE = on(A.tune);
+const APPLY_PRS = (Array.isArray(A.apply_prs) ? A.apply_prs : (A.apply_prs ? [A.apply_prs] : [])).map(String);
 const BISECT_FIXED = on(A.bisect_fixed);
 // The user's word on what the model of a fix is (callersModelWord): null when the caller did not say.
 const MODEL_WORD = callersModelWord(RAW);
@@ -515,6 +531,8 @@ const LOCK_IDLE_HOURS = MAX_CALL_MS > 0 ? Math.ceil((2 * MAX_CALL_MS) / 3600000)
 // leads cost GPU time only when asked: by default Spinoff lists them and runs nothing
 const CONFIRM_LEADS = on(A.confirm_leads);
 const RESUME = String(A.resume_from || '').trim().toLowerCase();
+// The route this run logs: one resumed from Verify passes Setup, then Verify and what follows.
+const routeOf = () => (RESUME === 'verify' ? ['Setup', ...ROUTES[MODE].slice(ROUTES[MODE].indexOf('Verify'))] : ROUTES[MODE]);
 const EXP_ROOT = String(A.exp_root || `${INFERPILOT}/exp`).replace(/\/+$/, '');
 const KERNEL_BACKEND = String(A.kernel_backend || 'none').trim().toLowerCase();
 const KERNEL_BACKEND_DIR = String(A.kernel_backend_dir || '').replace(/\/+$/, '');
@@ -536,6 +554,7 @@ const C = {
   accuracy_script: String(A.accuracy_script || ''),
   output_script: String(A.output_script || '').trim(),
   harness: A.harness ? (typeof A.harness === 'string' ? A.harness : JSON.stringify(A.harness)) : '',
+  apply_prs: APPLY_PRS,
   goal: String(A.goal || ''),
   // The model and launch configuration the report puts the task's problem on, where the task says: the result of
   // a run that found its problem on another one sets it for the run after it (afterMismatch, next.start). Setup
@@ -558,6 +577,7 @@ const C = {
   lock_idle_hours: String(LOCK_IDLE_HOURS),
   run_dir: '',
   resume_run_dir: String(A.run_dir || ''),
+  resume_from: RESUME,
   // issue, ci: the pull requests the task or the request names for verification, for Triage or Classify to look
   // up (existingFix)
   named_prs: MODE === 'ci' || MODE === 'issue' ? [...namedPrs().said, ...namedPrs().read].map((p) => prRef(p)).filter(Boolean) : [],
@@ -732,7 +752,8 @@ const withLeads = (schema) => (schema && schema.type === 'object'
 // The commit the task branch is at, as the implementer last said it: a package's commit, or where a rollback left
 // the branch. '' while that is not known (a rollback that gave no answer). G2's numbers are held to it
 // (g2Unsound), and not to the last package on the verified list: a kernel that was reverted is off that list,
-// and the branch is at its revert, a commit of its own.
+// and the branch is at its revert, a commit of its own. A run resumed from Verify has no implementer's answer:
+// it is at the commit its resume found the branch at, the one the run's last Verify round ran on (resumeVerify).
 let branchTip = '';
 function branchMoved(sub, r) {
   if (sub === 'rollback') branchTip = String((r && r.reset_to) || '').trim();
@@ -849,6 +870,10 @@ const SETUP = S({
   // a fix (issue, ci): false when the model answers no text questions (a diffusion, speech or embedding model), so
   // that gsm8k cannot be put to it and G2 is the task's own output comparison; left out, it counts as one that does
   text_model: bool,
+  // resume_from=verify: the task and the goal RUN_DIR/run.json has (an empty goal: it has none), also where a
+  // check fails before the smoke: the run is about them, not about the ones it was given (asItsRun)
+  run_task: str,
+  run_goal: str,
   notes: str,
   // a ci task on the newest image of its variant: the package of the image the worktree rejects, and the import
   // that fails. Setup skips the baseline for it, and Classify is given it (director.md, step 3). No other task
@@ -1149,6 +1174,121 @@ const K_COLLECT = S({
   integrate_wp: { type: ['object', 'null'], properties: WP.properties, required: WP.required },
   notes: str,
 }, ['status']);
+// resume_from=verify: what the resumed run had, restored from its run directory. head_ok: the branch head
+// is the commit its last Verify round ran on; the claim is the one its
+// Performance was given, perf_required whether its Performance was to judge a claim the run stated
+// (perf_cost: a feature's that is a cost the user stated, which the answer always says: a claim not said to be
+// one is a gain, never claimed on InferPilot's client, so the answer is the spec's own yes or no, and null
+// where the spec says neither, which stops the resume of a feature with a claim; a feature that states none
+// is judged as no slower, which is no claim to restore);
+// known_issues and handoffs as its report wrote them (Verify judges a failure the baseline shares by the
+// first, and reverts an integrated kernel by the second), and run_state likewise (runState), null when the run
+// directory lost them; task_definition as its run.json recorded it.
+const RESUMED = S({
+  head_ok: bool,
+  head: str,
+  // [] when the run's report says none was left (a kernel-only plan whose integration was reverted), null
+  // when the run directory does not record them
+  verified_work_packages: { type: ['array', 'null'], items: S({ wp: str, commit: str, evidence: str }, ['wp', 'commit']) },
+  known_issues: { type: ['array', 'null'], items: obj },
+  handoffs: { type: ['array', 'null'], items: obj },
+  run_state: { type: ['object', 'null'] },
+  task_definition: { type: ['object', 'null'] },
+  perf_required: bool,
+  perf_claim: str,       // '' for none
+  perf_cost: { type: ['boolean', 'null'] }, // feature: the claim is a cost the user stated, as its spec says; null: it does not say
+  design_auto_approved: bool, // feature: its Design went on to Implement with no human's approval
+  spec_path: str,
+  design_path: str,
+  analysis_path: str,
+  notes: str,
+}, ['head_ok', 'verified_work_packages', 'known_issues', 'handoffs', 'run_state', 'task_definition', 'perf_required', 'perf_claim',
+  'perf_cost', 'design_auto_approved']);
+// What a resumed run must measure as the run it resumes did, the gates its task asked for (G3, G4) and the
+// test G3 runs among them; the machine, the task's wording and the operator settings may differ. GIVEN holds
+// them as Setup is given them and records them in run.json: Setup's rendered scripts replace a template's
+// in C later.
+const MEASURED = ['mode', 'model_path', 'workload', 'server_script', 'client_script', 'accuracy_script',
+  'harness', 'apply_prs', 'held_out', 'guards', 'sweep', 'tune', 'long_context', 'stability', 'long_context_script'];
+const GIVEN = Object.fromEntries(MEASURED.map((k) => [k, k in C ? C[k] : A[k]]));
+// The task and the goal are no part of that: a run resumed from Verify goes on with the run's own, as run.json
+// has them, whatever it was given. The goal names data sets and guard workloads the run's Verify and Performance
+// ran, and the task what its spec and its design, or its analysis, are about; a goal run.json does not have
+// is the run's too: it had none, and this run's would add what it never measured. Every role and the result
+// name them from the moment the run knows them, the report of a resume that is turned down among them, which is
+// written into the run's own directory: Setup gives them first (run_task, run_goal), so that a resume it stops
+// itself is about its run as well, and the definition the resume restores goes over Setup's word. What this run
+// was given stays what the settings above are compared with. Returns which of the two it was given otherwise.
+const ASKED = { task: C.task, goal: C.goal, def: R.task_def };
+function asItsRun(saved) {
+  const own = ['task', 'goal'].filter((k) => canon(saved[k]) !== canon(ASKED[k]));
+  const theirs = Object.fromEntries(own.map((k) => [k, typeof saved[k] === 'string' ? saved[k] : saved[k] ? JSON.stringify(saved[k]) : '']));
+  Object.assign(C, { task: ASKED.task, goal: ASKED.goal }, theirs);
+  R.task_def = pick({ ...ASKED.def, ...theirs }, TASK_KEYS);
+  return own;
+}
+const filled = (v) => typeof v === 'string' && !!v.trim();
+// What the report of a run is given to write down as the run's state (run_state.json).
+// verify_unfinished is in the report of a run whose Verify ended without a result (endedUnfinished), and in no
+// other: only such a run is resumed from Verify (resumeVerify). It is not restored from the file:
+// the report of a resumed run says it only where that run's own Verify ends without a result again.
+const runState = (status, at) => ({
+  ...(endedUnfinished(status, at) ? { verify_unfinished: true } : {}),
+});
+// One form for a setting however it was written down. JSON, given as an object or in a string, is compared as
+// JSON with its keys in order, which keeps the boundaries of every value: a comma or a colon in a path is not a
+// second setting. Its values stay what they are, a number also where it is written as its digits: what "false"
+// or a list of one means inside a workload is its client's to say. Any other string is compared as written:
+// the run uses a path as given, and a space at its end is part of a file's name.
+function plain(v) {
+  if (typeof v === 'string' && /^\s*[[{]/.test(v)) {
+    try {
+      return inJson(JSON.parse(v));
+    } catch (e) {
+      return v;
+    }
+  }
+  return v === undefined || v === null ? '' : inJson(v);
+}
+function inJson(v) {
+  if (Array.isArray(v)) return v.map(inJson);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, inJson(v[k])]));
+  return typeof v === 'number' ? String(v) : v;
+}
+// `harness` holds parameter lines, read as scripts/harness.py renders them (value_of): a flag is 1 or 0,
+// so false is a value and not an unset line; a list is its items; a line set to nothing is a setting too
+// (REASONING_EFFORT empty sends none, unset its default), and a space is part of a value. What only a line's
+// type decides (a word for a flag, the spaces of a list) stays as written: written another way it stops the
+// resume, which then measures nothing.
+function harnessLines(v) {
+  let h = v;
+  if (typeof h === 'string' && /^\s*\{/.test(h)) {
+    try {
+      h = JSON.parse(h);
+    } catch (e) {
+      return plain(h);
+    }
+  }
+  if (!h) return '';
+  if (typeof h !== 'object' || Array.isArray(h)) return plain(h);
+  const line = (x) => (typeof x === 'boolean' ? (x ? '1' : '0')
+    : Array.isArray(x) ? x.map(String).join(' ') : x === null || x === undefined ? '' : String(x));
+  const lines = Object.keys(h).sort().map((k) => [k, line(h[k])]);
+  return lines.length ? lines : '';
+}
+// What a field of its own means is read as the workflow reads it: a flag is on or off (on), `apply_prs` is a
+// list also where one PR is given alone, and a script given as InferPilot's template is that one word however
+// it was written (isTemplate), and no path.
+const FLAGS = ['held_out', 'guards', 'sweep', 'tune', 'long_context', 'stability'];
+const TEMPLATED = ['server_script', 'client_script', 'accuracy_script'];
+const listOf = (v) => {
+  const l = plain(v);
+  return (Array.isArray(l) ? l : l === '' ? [] : [l]).map(String);
+};
+const canon = (v, key = '') => JSON.stringify(key === 'harness' ? harnessLines(v)
+  : FLAGS.includes(key) ? on(v)
+    : key === 'apply_prs' ? listOf(v)
+      : TEMPLATED.includes(key) && isTemplate(v) ? TEMPLATE : plain(v));
 const REPORT = S({ report_path: str, summary: str }, ['report_path']);
 // A scan's report always says how its daily report went out: empty strings when it did not.
 const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_report_action: str },
@@ -1294,7 +1434,7 @@ async function finish(status, at) {
     enter('Report');
     // A Dispatch that failed or timed out may have left a partial daily report: only a queued scan shares one.
     const rep = await call('director', 'report',
-      inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, attention: R.attention,
+      inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, run_state: runState(status, at), attention: R.attention,
         spinoffs: R.spinoffs,
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued', long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
@@ -1375,6 +1515,30 @@ function afterMismatch(out, at, last, report) {
   }
 }
 
+// A rerun that is the task whole, not a patch on this run's arguments: the definition as it was validated, given
+// as fields, with the task and the goal the run worked on (a resumed run's are run.json's, asItsRun). With every
+// field given and no request, the next run calls no Intake (intakeStage). Read again, the request's words can
+// come to another workload, script or harness value than they did: a run that goes on from Verify would ask
+// its questions once more, or be turned down for measuring otherwise than the run it resumes, though the user
+// changed nothing. What `rerun` sets stays as set. A goal the run did not have is cleared, as a field and as an
+// answer an earlier run was given, which the next run merges back in; so is a run to resume that `rerun` clears.
+// The answers are carried whole where the caller gave them as a JSON string, as for a stop (withoutAnsweredStop).
+function wholeTask(rerun) {
+  const def = pick(R.task_def, TASK_KEYS.filter((k) => !(k in rerun)));
+  Object.assign(rerun, def, { goal: def.goal || '', request: '' });
+  const earlier = asObject(RAW.answers);
+  const stale = ['goal', 'resume_from', 'run_dir'].filter((k) => earlier[k] != null && !rerun[k]);
+  if (stale.length) {
+    rerun.answers = { ...(typeof RAW.answers === 'string' ? earlier : {}), ...(rerun.answers || {}),
+      ...Object.fromEntries(stale.map((k) => [k, null])) };
+  }
+  return rerun;
+}
+// The rerun of a run resumed from Verify that left nothing to resume: the task from its start, as the run that
+// was resumed had it, with no run to resume. That is cleared as a field, as an answer, and with the request,
+// whose words would name the run again.
+const startOver = (rerun) => wholeTask({ ...rerun, resume_from: '', run_dir: '' });
+
 function nextSteps(status, at) {
   const report = R.report_path ? ` The report: ${R.report_path}.` : '';
   // Where the run ended, not what a closing phase (the reply check) recorded after it.
@@ -1419,9 +1583,25 @@ function nextSteps(status, at) {
       + `Implement in this run directory; to change it, say how and run the task again.${report}`;
     out.rerun_with = { resume_from: 'implement', run_dir: C.run_dir, stop_after: '' };
   } else if (status === 'stopped') {
+    // A run resumed from Verify that stopped at Verify or after it had a result there, and its report no longer
+    // says that Verify ended without one (runState): run again as it was, without the stop only, it would be
+    // resumed in this run directory once more, and turned down at Setup (resumeVerify). Its rerun is the task
+    // from its start (startOver).
+    // One that stopped at Setup wrote no state (director.md, PHASE=report): its run directory still says what
+    // the run it resumes left, and it is resumed there again.
+    const fromStart = RESUME === 'verify' && at !== 'Setup';
     out.say = `Stopped after ${at}, as ${stopAfterNow !== STOP_AFTER ? 'the control file' : 'stop_after'} asked. To go on, run again `
-      + `without stop_after: the task starts over.${report}`;
-    out.rerun_with = { stop_after: '' };
+      + `without stop_after${fromStart ? ' and without resume_from' : ''}: the task starts over.${report}`;
+    out.rerun_with = fromStart ? startOver({ stop_after: '' }) : { stop_after: '' };
+  } else if (endedUnfinished(status, at) && (RESUMABLE[MODE] || []).includes('verify')) {
+    // Offered where a run of the mode is resumed from Verify (RESUMABLE), as the Intake takes it (missingFields).
+    out.say = `Verify ended without a result: ${last}. Nothing was measured against the change; to verify the same commit `
+      + `again, run again from Verify in this run directory, once nothing the round started still runs (Setup checks the GPUs are idle).${report}`;
+    // A stop the run was to make at Verify or after it is still ahead of the run that goes on, which keeps it;
+    // one before Verify is behind it. That run starts from the task as this one validated it (wholeTask).
+    const stop = liveStopAfter();
+    const ahead = STOP_PHASES[MODE].slice(STOP_PHASES[MODE].indexOf('Verify')).find((p) => p.toLowerCase() === stop);
+    out.rerun_with = wholeTask({ resume_from: 'verify', run_dir: C.run_dir, stop_after: ahead || '' });
   } else if (status === 'busy') {
     out.say = `${last || 'Another InferPilot task holds this machine'}. Run again when it is free: python3 scripts/run_lock.py status `
       + 'names an InferPilot task that holds it, python3 scripts/gpu_status.py the processes holding its GPUs.';
@@ -1718,6 +1898,11 @@ async function setup(requireBaseline) {
   if (BEFORE_A_FIX[MODE] && MODEL_WORD !== null) C.text_model = MODEL_WORD;
   const s = await call('director', 'setup', inputs({ require_baseline: requireBaseline, image: IMAGE_WANTED,
     image_ok: IMAGE_OK }), SETUP);
+  // A run resumed from Verify is about its run from here on, also where Setup stops it (asItsRun). A goal Setup
+  // does not speak of stays as given until the resume restores the definition.
+  if (RESUME === 'verify' && s && filled(s.run_task)) {
+    asItsRun({ task: s.run_task, goal: typeof s.run_goal === 'string' ? s.run_goal : ASKED.goal });
+  }
   if (s && s.lock === 'skipped') return { ask: s.image || {} };
   if (s && s.lock === 'busy') {
     note('Setup', 'busy', `the machine is not free${s.notes ? `: ${s.notes}` : ''}`);
@@ -1759,6 +1944,16 @@ async function setup(requireBaseline) {
   if (BEFORE_A_FIX[MODE] && MODEL_WORD !== null && MODEL_WORD !== setupSays) {
     note('Setup', 'text_model', `the task says that the model ${MODEL_WORD ? 'answers' : 'answers no'} text questions (text_model), and Setup `
       + `took it for one that ${setupSays ? 'answers them' : 'answers none'}: the task's word stands until Verify launches the model`);
+  }
+  const said = `baseline ${s.baseline_status}${s.baseline ? `: ${s.baseline}` : ''}${s.notes ? `; ${s.notes}` : ''}`;
+  // What the worktree rejects goes first in a note, which keeps 600 characters (the result has it whole, above).
+  const judged = `${rejected ? `the worktree rejects a package of the newest image, which Classify judges: ${rejected}; ` : ''}${said}`;
+  // A Setup that failed says why there. One that stopped before its smoke (what a resume checks first) pinned no
+  // GPUs and returned no scripts: what it lacks for that is not why the run stops. What the worktree rejects of
+  // the newest image is, for every task but a ci task (below).
+  if (s.baseline_status === 'fail') {
+    note('Setup', 'fail', rejected && MODE !== 'ci' ? `the newest image does not run the worktree: ${rejected}` : judged);
+    return false;
   }
   if (!C.gpu_ids) {
     note('Setup', 'fail', 'no GPU set pinned (gpu_ids)');
@@ -1803,9 +1998,7 @@ async function setup(requireBaseline) {
     return false;
   }
   const ok = s.baseline_status === 'pass' || (!requireBaseline && s.baseline_status === 'skip');
-  note('Setup', ok ? 'pass' : 'fail',
-    `${rejected ? `the worktree rejects a package of the newest image, which Classify judges: ${rejected}; ` : ''}baseline ${
-      s.baseline_status}${s.baseline ? `: ${s.baseline}` : ''}${s.notes ? `; ${s.notes}` : ''}`);
+  note('Setup', ok ? 'pass' : 'fail', judged);
   return ok;
 }
 
@@ -2147,8 +2340,13 @@ function g2Unsound(g2, failures, judged = []) {
 // Verify against the same-pattern baseline; a failure goes to the investigator,
 // whose verdict decides: fix work packages (implemented, then re-verified), a
 // baseline bug (recorded; the gate is re-judged on what remains) or a stop.
+// A Verify that ended without a result (verifyUnfinished) can run again on the same commit (resume_from=verify).
 // `existing`: the pull requests under verification, someone else's fix. What they fail is theirs: the answer says
 // so (`theirs`), and nothing is repaired on top of them.
+let verifyUnfinished = false;
+// The run ended there, blocked, with nothing measured against the change: its report says so (runState), and
+// its result offers to run Verify again (nextSteps).
+const endedUnfinished = (status, at) => status === 'blocked' && at === 'Verify' && verifyUnfinished;
 async function verifyLoop(extraGates, existing) {
   for (let round = 0; ; round++) {
     enter('Verify');
@@ -2220,6 +2418,7 @@ async function verifyLoop(extraGates, existing) {
       leftRunning.push(`Verify round ${round} may have left its servers running`);
       ATTENTION.push({ call: `verify_engineer#${round}`, issue: `Verify round ${round} returned no answer and may have left its `
         + 'servers running: stop them before reusing its GPUs' });
+      verifyUnfinished = true;
       return { ok: false, reason: 'no verification result' };
     }
     if (v.ledger_path) C.ledger_path = v.ledger_path;
@@ -2509,7 +2708,7 @@ async function measure(claim, when) {
   const skip = unmeasured(when);
   if (skip !== routeSkipsPerf) {
     routeSkipsPerf = skip;
-    logRoute(ROUTES[MODE].filter((t) => !skip || t !== 'Performance'));
+    logRoute(routeOf().filter((t) => !skip || t !== 'Performance'));
   }
   if (!skip) return performance(claim);
   if (!R.phases.some((p) => p.phase === 'Performance' && p.verdict === 'not_run')) note('Performance', 'not_run', NOT_MEASURED);
@@ -2894,9 +3093,6 @@ async function existingFailed(prs, at, why) {
 // `existing`: the pull requests the work packages apply, when what is delivered is the verification of someone
 // else's fix (see existingFailed).
 async function deliver(wps, extraGates, perfClaim, runPerf, existing) {
-  // A round that ends on a failure of someone else's pull request (theirs) is answered with the comment and a
-  // fix of the run's own; any other ends the run where it stopped.
-  const failed = (r, at) => (existing && r.theirs ? existingFailed(existing, r.at || at, r.reason) : ended(r, at));
   if (wps.length) {
     const impl = await implementAll(wps, existing);
     // Only what is the pull request's sends the run on to a fix of its own: it no longer applies, or a gate it
@@ -2909,7 +3105,14 @@ async function deliver(wps, extraGates, perfClaim, runPerf, existing) {
   if (ks.held) return finish('blocked', 'Kernel');
   if (!wps.length && ks.integrated === 0) return finish('no_gain', 'Kernel');
   if (stopHere('Kernel')) return finish('stopped', 'Kernel');
+  return fromVerify(extraGates, perfClaim, runPerf, existing);
+}
 
+// Verify -> Performance -> Review -> PR: the rest of deliver(), where a run resumed from Verify starts.
+async function fromVerify(extraGates, perfClaim, runPerf, existing) {
+  // A round that ends on a failure of someone else's pull request (theirs) is answered with the comment and a
+  // fix of the run's own; any other ends the run where it stopped.
+  const failed = (r, at) => (existing && r.theirs ? existingFailed(existing, r.at || at, r.reason) : ended(r, at));
   const ver = await verifyLoop(extraGates, existing);
   if (!ver.ok) return failed(ver, 'Verify');
   if (stopHere('Verify')) return finish('stopped', 'Verify');
@@ -2961,20 +3164,121 @@ async function deliver(wps, extraGates, perfClaim, runPerf, existing) {
   }
 }
 
+// resume_from=verify: Verify, and the route after it, again on a run directory whose Verify ended without
+// a result. The director restores what the run had; a branch that moved since its last Verify round
+// started, a task that would measure otherwise, or anything of the run's that its directory no longer
+// records stops the run before anything is measured. So does a directory whose run_state.json does not say
+// that the run's Verify ended so (runState): the run had its result there, or never got that far.
+async function resumeVerify(claimOf) {
+  // The run this one resumes passed every stop before Verify: one named for them now never holds.
+  for (const p of STOP_PHASES[MODE].slice(0, STOP_PHASES[MODE].indexOf('Verify'))) STOPS_PASSED.add(p.toLowerCase());
+  const rs = await call('director', 'resume', inputs({ task_def: R.task_def }), RESUMED);
+  const recorded = !!rs && Array.isArray(rs.verified_work_packages);
+  const listed = recorded ? rs.verified_work_packages : [];
+  const done = listed.filter((d) => d && d.wp && d.commit);
+  // None left is a state only a plan of kernel hand-offs reaches, its integration reverted.
+  const noneLeft = recorded && !rs.verified_work_packages.length && MODE === 'perf'
+    && Array.isArray(rs.handoffs) && rs.handoffs.some((h) => h && h.owner === 'kernel_workflow');
+  const saved = rs && rs.task_definition && typeof rs.task_definition === 'object' ? rs.task_definition : null;
+  const changed = saved ? MEASURED.filter((k) => canon(saved[k], k) !== canon(GIVEN[k], k)) : [];
+  // Every run has a task, which Intake asks for and Setup records: a run.json without it lost it.
+  const untasked = !!saved && !(typeof saved.task === 'string' ? saved.task.trim() : saved.task);
+  const restored = rs ? String(rs.perf_claim || '').trim() : '';
+  const lost = rs ? ['known_issues', 'handoffs'].filter((k) => !Array.isArray(rs[k])) : [];
+  // A hand-off is held to what the report was given, as a package is: it has its id, and an integrated one the
+  // package and the commit that integrated it, by which a kernel that fails Verify is reverted (without the
+  // commit the rollback would reset the branch instead). One without them is one the file lost, not one to
+  // leave out: the result and the next report would no longer have it.
+  const whole = (h) => !!h && filled(h.id) && (h.status !== 'integrated' || (filled(h.integrated_wp) && filled(h.commit)));
+  const partial = !!rs && Array.isArray(rs.handoffs) && !rs.handoffs.every(whole);
+  // What the run's report wrote down of its state (runState), null where the file is lost.
+  const state = rs && rs.run_state && typeof rs.run_state === 'object' && !Array.isArray(rs.run_state) ? rs.run_state : null;
+  // The task and the goal are the run's own from here on, before anything stops the resume: what is reported and
+  // returned of a resume that is turned down is about its run as well (asItsRun). A run.json that lost its task
+  // has none to go on with, and the resume stops below.
+  const own = saved && !untasked ? asItsRun(saved) : [];
+  const why = !rs ? ['the director restored nothing from the run directory'] : [
+    rs.head_ok !== true && `the branch is no longer the commit the run's last Verify round ran on${rs.head ? ` (its head: ${rs.head})` : ''}; `
+      + `a changed branch is verified in a run of its own${rs.notes ? `; ${rs.notes}` : ''}`,
+    // G2 holds a round's scores to the commit the branch is at (g2Unsound). This run's Implement did not run, so
+    // it has that commit from here or from nowhere, and an accepted round would stop at Verify for it.
+    rs.head_ok === true && !String(rs.head || '').trim() && 'the resume does not name the commit the task branch is at (head): a Verify '
+      + 'round\'s scores are held to that commit, and a run that implemented nothing itself has it from nowhere else',
+    !saved && 'the run directory records no task definition (run.json)',
+    untasked && 'run.json records no task: the one this run was given would stand in for the run\'s, which its spec and its design, '
+      + 'or its analysis, are about',
+    changed.length && `this run would measure otherwise than the one it resumes (${changed.join(', ')} not as its run.json has them); `
+      + 'a changed task is verified in a run of its own',
+    // A package without its name or its commit is one the run directory lost, not one to leave out: Verify and
+    // Review would be given fewer packages than the run verified.
+    !done.length && !noneLeft ? 'the run directory records no verified work package'
+      : done.length < listed.length && 'the run directory records a verified work package without its name or its commit: '
+        + 'the packages Verify and Review are given would not be all the run verified',
+    ...(MODE === 'feature' ? [['spec_path', 'feature_spec.md, whose acceptance matrix Verify measures'],
+      ['design_path', 'design.md, whose test plan Verify runs']]
+      : MODE === 'perf' ? [['analysis_path', 'perf_analysis.md, whose plan names the gates Verify runs and whose path check '
+        + 'Performance holds both arms to']] : [])
+      .map(([k, what]) => !String(rs[k] || '').trim() && `the run directory records no ${what}`),
+    rs.perf_required === true && !restored && 'the run was to measure a claim its run directory does not record',
+    // Read as no cost, a cost the user stated would be judged on InferPilot's client as no slowdown at all.
+    MODE === 'feature' && restored && typeof rs.perf_cost !== 'boolean' && 'the run directory does not record whether the claim is a cost '
+      + 'the user stated (the row under the claim in feature_spec.md): taken for a gain, a cost would be held to a stricter claim than the run had',
+    lost.length && `the run directory has no readable ${lost.map((k) => `${k}.json`).join(' or ')}: what Verify judges by `
+      + 'and what a kernel regression reverts would be lost',
+    partial && 'handoffs.json holds a hand-off without its id, or an integrated one without the package or the commit that integrated it: '
+      + 'left out, the hand-off would be lost, and without that commit a kernel that fails Verify would not be reverted',
+    !state && 'the run directory has no readable run_state.json: whether the run\'s Verify ended without a result is not known, '
+      + 'and only such a run is resumed there',
+    // Only a run whose Verify ended without a result is resumed there, and the report of such a run alone says
+    // so (runState). One that stopped before Verify has every record above and its Kernel phase still ahead, which
+    // the resumed route would skip; one whose Verify had a result has nothing to run again on the same commit.
+    !!state && state.verify_unfinished !== true && 'run_state.json does not say that the run\'s Verify ended without a result '
+      + '(verify_unfinished): a run whose Verify had a result, or that never reached Verify, is not resumed there, and the task '
+      + 'is run again from its start',
+  ].filter(Boolean);
+  if (why.length) {
+    note('Setup', 'fail', `resume_from verify: ${why.join('; ')}`);
+    return finish('blocked', 'Setup');
+  }
+  R.done = done;
+  branchTip = String(rs.head).trim(); // where the branch is: a round's scores are of this commit, or of none
+  R.known_issues.push(...rs.known_issues);
+  R.handoffs.push(...rs.handoffs);
+  Object.assign(C, pick(rs, ['spec_path', 'design_path', 'analysis_path']));
+  // The task and the goal are the run's own (asItsRun, above), and the result names them as well: the task
+  // definition it returns is the one the run worked on.
+  note('Setup', 'resumed', `Verify again on ${rs.head || 'the verified commit'}: `
+    + `${done.map((d) => d.wp).join(', ') || 'no work package left, its kernel integration reverted'}`
+    + `${own.length ? `; the ${own.join(' and the ')} it was given ${own.length > 1 ? 'are' : 'is'} not the run's, which `
+      + `${own.length > 1 ? 'stay' : 'stays'} as run.json has ${own.length > 1 ? 'them' : 'it'}`
+      + `${own.includes('goal') && !C.goal ? ' (no goal)' : ''}` : ''}`);
+  if (MODE === 'feature' && rs.design_auto_approved === true) {
+    note('Design', 'auto_approved', 'restored from the run this one resumes: no human approved its design');
+  }
+  // The claim is read as the first run read it. A feature's as its Spec did: a cost the user stated stays the
+  // claim on InferPilot's client.
+  const claim = claimOf(restored, rs.perf_cost);
+  logRoute(routeOf());
+  return fromVerify([], claim, true);
+}
+
 // ---------------------------------------------------------------------------
 // Modes
 // ---------------------------------------------------------------------------
 async function runFeature() {
   const early = await start(true);
   if (early) return early;
-  // Spec's fallback client, which the user took for the source's scenarios.
-  const fallback = C.client_script.startsWith(`${EXP_ROOT}/`) && /\/scripts\/fallback_client\.\w+$/.test(C.client_script);
+  // Spec's fallback client, which the user took for the source's scenarios: under exp_root, or in the run
+  // directory this run reuses, wherever exp_root is now.
+  const inRun = (root) => !!root && C.client_script.startsWith(`${String(root).replace(/\/+$/, '')}/`);
+  const fallback = (inRun(EXP_ROOT) || inRun(C.run_dir)) && /\/scripts\/fallback_client\.\w+$/.test(C.client_script);
   // InferPilot's client, that fallback or its template taken at Intake for the task's workload, need not
   // reproduce the source's numbers: the source's gain is never the claim on it. A cost the user stated (cost) is
   // no number of the source's, and stays the claim there. Every feature is judged all the same
   // (validation_doctrine.md, G5 for a feature): where neither is claimed, G5 shows that it is no slower.
   const ours = fallback || isTemplate(A.client_script);
   const claimOf = (c, cost) => (ours && cost !== true ? '' : String(c || '').trim()) || NO_SLOWER;
+  if (RESUME === 'verify') return resumeVerify(claimOf);
 
   // Resume after a human approved design.md (a run that stopped at Design).
   if (RESUME === 'implement') {
@@ -3556,6 +3860,7 @@ async function runCi() {
 async function runPerf() {
   const early = await start(true);
   if (early) return early;
+  if (RESUME === 'verify') return resumeVerify((c) => c || 'the planned gain');
 
   enter('Profile');
   const pf = await call('perf_engineer', 'profile', inputs(), PROFILE);
@@ -3578,8 +3883,7 @@ async function runPerf() {
   if (stopHere('Profile')) return finish('stopped', 'Profile');
 
   enter('Plan');
-  const applyPrs = Array.isArray(A.apply_prs) ? A.apply_prs : (A.apply_prs ? [String(A.apply_prs)] : []);
-  const plan = await call('architect', 'perf_plan', inputs({ opportunities: opps, apply_prs: applyPrs }), PERF_PLAN);
+  const plan = await call('architect', 'perf_plan', inputs({ opportunities: opps, apply_prs: APPLY_PRS }), PERF_PLAN);
   if (!plan || plan.gate_ok !== true) {
     note('Plan', 'fail', 'plan gate not met');
     return finish('blocked', 'Plan');

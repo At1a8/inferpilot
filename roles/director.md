@@ -40,7 +40,49 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
 1. **Run directory.** If `resume_run_dir` is set, reuse it: check that it exists, that its branch
    exists in `framework_dir` (restored from its bundle when it does not, step 2) and is checked out
    there (check it out when the checkout is clean), and
-   re-run one baseline smoke to confirm the environment still matches the ledger.
+   re-run one baseline smoke to confirm the environment still matches the ledger. With `resume_from:
+   verify`, first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5): the
+   run's Verify ended without a result, as its `run_state.json` says (`verify_unfinished`, step 5
+   there: a run whose Verify had a result, or that never reached Verify, is not resumed), the
+   branch head is the commit the run's last Verify round ran on, the checkout is clean, the task you are
+   given measures what the one `run.json` recorded did, which still has its `task`, and the run
+   directory still records the verified
+   work packages, each with its commit,
+   its spec and design (`feature`), its analysis (`perf`), the claim its Performance
+   was to judge (a `feature`'s with the spec's yes or no on whether it is a cost the user stated), and
+   `known_issues.json`, `handoffs.json` and `run_state.json`, every hand-off whole (step 5 there).
+   Check that every script
+   the task names by its path (`server_script`, `client_script`, `accuracy_script`,
+   `long_context_script`), one that lies in the run directory too (Spec's fallback
+   client, where the user took it), is still, byte for
+   byte, the copy the run's Setup put in `RUN_DIR/scripts/task/` (step 3; `cmp`): a path compares equal
+   however the file at it was edited since, and an edited script would measure otherwise than the run
+   did. A script with no copy there fails the check as well: nothing shows what the run ran. Check too
+   that the call whose Verify had no result is over: one that timed out is
+   not cancelled, and its agent may still be running and start more servers, which idle GPUs do not
+   show.
+   `for f in $(grep -l -s -z '^INFERPILOT_RUN_TAG=' /proc/[0-9]*/environ); do t=$(tr '\0' '\n' < "$f"
+   2>/dev/null | grep -m 1 '^INFERPILOT_RUN_TAG=') || continue; [ "$t" =
+   "INFERPILOT_RUN_TAG=$INFERPILOT_RUN_TAG" ] || echo "${f%/environ} $t"; done`
+   lists the processes a runner other than this run's started, each with its tag (run it in the
+   `container` too, when that is set, through `docker exec -e INFERPILOT_RUN_TAG`: without this run's
+   tag there, its own processes are listed as another's): one that is the earlier run's agent, or a
+   server or suite of its, has not ended. Stop nothing: it may be writing the run's results. When any of these fails, run no
+   smoke, so that nothing is measured, and return the run directory with `baseline_status: "fail"` and
+   what differs, or what still runs, in `baseline`. A run resumed from Verify changes nothing in
+   `RUN_DIR/run.json`, at this step or at a later one, and reads its `task` and its `goal` there: the
+   file holds what the run it resumes was given, which PHASE=resume restores and holds this run's
+   inputs against, and inputs written there would be compared with themselves. Return the two as
+   `run_task` and `run_goal`, as the file has them (an empty `run_goal` where it has none), also when
+   a check above fails: the run is about its run from here on, and the report of a resume that stops
+   at Setup, which is written into this run directory, names that task and not the one this run was
+   given. Nor does it render or
+   write again a script the run has (step 3): it goes on with those in `RUN_DIR/scripts/` as they are,
+   the ones the run measured with, and a `harness` file, a cookbook page or a template changed since is
+   not read for them. It measures no baseline again either. Return the one the run measured, as for
+   a baseline that is restored (step 4): `base_commit` as `run.json` has it, and `baseline_accuracy`
+   from `RUN_DIR/baseline.json` and the results it names. InferPilot holds a Verify round's scores
+   to them, as it did in the run.
    Otherwise create `RUN_DIR=<exp_root>/<mode>_<slug>_<time>`: `<slug>` a short lowercase name of the
    task, its issue, PR or CI job number and two or three words (`41299-glm-dcp`) or the feature
    (`hisparse-v2`); `<time>` from `date -u +%Y%m%d-%H%M%SZ`, UTC whatever the container's clock says.
@@ -112,8 +154,12 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    normally inside the container. When `container` is set (InferPilot on the host), run them with
    `docker exec -e INFERPILOT_RUN_TAG <container> ...`, so the runner can stop them when the run is
    stopped, and check the worktree is visible there at the same path. Every server is started from the
-   run's server script: the task's `server_script` (`task_definition.md` §1.1; copy the task's scripts
-   to `RUN_DIR/scripts/task/` for the record), or InferPilot's template when the user answered
+   run's server script: the task's `server_script` (`task_definition.md` §1.1; copy the task's scripts,
+   its `long_context_script` among them, and one that lies in the run
+   directory like any other (Spec's fallback client, where the user took it), to
+   `RUN_DIR/scripts/task/` for the
+   record, which a run resumed from Verify holds them against, step 1), or InferPilot's template when
+   the user answered
    `template`. `PORT=<port> HIP_VISIBLE_DEVICES=<gpus> PYTHONPATH=<tree>/python EXTRA_ARGS='<the feature
    flags, empty for the baseline>' bash <server script>`, in the background, one log per launch,
    `RUN_DIR/logs/<tag>_<time>_XXXXXX.log` from `mktemp` with the same UTC time (`env_hygiene.md`,
@@ -295,7 +341,108 @@ perf task adds `"baseline_accuracy": [{"set": "gsm8k", "score": 0.901, "question
 for each set the baseline was measured on (step 4).
 A task on the newest image of its variant adds `"import_rejected"` where the worktree rejects a
 package of that image (step 3), whatever its mode: the package and its version, and the import
-that fails.
+that fails. A run resumed from Verify adds `"run_task"` and `"run_goal"`, the task and
+the goal of the run it resumes (step 1).
+
+## PHASE=resume (resume_from=verify, right after Setup)
+
+Inputs: `resume_run_dir`, the run directory Setup reused, and `task_def`, the task definition this run
+was given. The run's Verify ended without a result: its verify engineer returned nothing, or timed out.
+A call that returned took its servers with it; one that timed out was not cancelled, which is why Setup
+looked for what it left before its smoke (step 1 there). Only Verify and what comes after it run again,
+on the commit the run's last Verify round ran on. Change nothing.
+
+1. From `RUN_DIR/experiment_ledger.md` and `run_report.md` (or `validation_report.md`): the work packages
+   Implement verified, each with its commit and evidence, and the commit the run's last Verify round ran
+   on (each round's first row in the ledger's Run log; without one, the last commit Implement
+   verified). A Run log without such a row is left by a round that ended before it wrote one, which
+   it does before anything starts (`verify_engineer.md`, step 5), or by a run that never reached
+   Verify. Only the first is resumed, on the last commit Implement verified, and `run_state` says
+   which of the two it is (`verify_unfinished`, step 5).
+   `verified_work_packages` is `[]` only when the report says none was left (a plan of
+   kernel hand-offs whose integration was reverted), and `null` when the run directory does not record
+   them, which stops the resume. A package whose name or commit it does not record is returned with
+   that field empty, never left out: Verify and Review are given all the run verified or nothing, and
+   an incomplete entry stops the resume too. `head_ok` is true only when the task branch's head in the worktree is
+   that commit, the worktree is clean, and every verified package's commit is in its history: that head
+   may be a revert InferPilot made after Implement (Investigate, of an integrated kernel), but a branch
+   that moved after the round started (a commit, an edit, a reset) is not what the run verified.
+   Return the head in `head`, its full SHA, whatever `head_ok` says. InferPilot holds a Verify round's
+   scores to the commit the branch is at. A resumed run implements nothing, so it has that commit
+   from here alone, and a resume that names none stops.
+2. `task_definition`: the task definition `RUN_DIR/run.json` recorded, as it is there (`null` when there
+   is none). InferPilot holds it against `task_def` for what is measured (the mode, the model, the
+   workload, the scripts, `harness`, `apply_prs`, `held_out`, `guards`,
+   `sweep`, `tune`, and the gates
+   the task asked for with the test G3 runs: `long_context`, `stability`, `long_context_script`): a run
+   that would measure otherwise is a run of its own. A path, like any other string, is compared as
+   written, since the run uses it as given: a space at its end is part of a file's name; what the file
+   at it holds, Setup held against the run's copy before its smoke (step 1 there). What a
+   `workload` holds is compared as it is there, a number also where it is written as its digits:
+   `"false"` is no empty value in it, and a list of one is not its item. `harness` is
+   compared as its lines render (a flag
+   `false` is `0`, not an unset line; a line set to nothing is not an unset one either: an empty
+   `REASONING_EFFORT` sends none, an unset one its default). The `task` and the `goal` stay the ones
+   `run.json` has, whatever this run was given, and a run that had no goal has none now: the goal names
+   data sets and guard workloads the run's Verify and Performance ran, and the task what its spec and
+   its design, or its analysis, are about. A `run.json` without its `task` lost it, as every run has one: return
+   the definition as it is there, never with the task you were given in its place, and the resume
+   stops.
+3. `perf_required`: whether the run's Performance phase was to judge a claim the run stated (a
+   `feature` whose spec or design states one, a `perf` plan's gain);
+   `perf_claim`: that claim, word for
+   word from the row its phase wrote it in: the *performance claim* row of
+   `feature_spec.md`, the *claim* row of the Plan in `perf_analysis.md`. A row that
+   says `none` is no claim: empty for it, and empty where the record has no such row, never the claim
+   as the rest of the record words it (a run that was to judge one then stops). `perf_cost`
+   (`feature`): `true` when that claim is a cost the
+   user stated, which stays the claim on InferPilot's client, and `false` when it is not, as the row
+   under the claim in `RUN_DIR/feature_spec.md` says (*the claim is a cost the user stated*: `yes` or
+   `no`). `null` when the spec has no such row, or the row says neither: never `false` for it, since a
+   cost taken for a gain is judged on InferPilot's client as no slowdown at all, a stricter claim than
+   the run had (the resume of a feature with a claim then stops). `false`
+   for a `perf` run (always say which: a claim not said to be a cost is a gain, which
+   is never claimed on InferPilot's client). A `feature` that states no claim
+   is judged all the same, as no slower than the baseline
+   (`validation_doctrine.md`, *G5 for a feature*): InferPilot gives that claim, and there is none to
+   restore.
+4. The paths later phases read, those that exist:
+   `spec_path`, `design_path` (`feature`: the acceptance matrix and the test plan Verify reads),
+   `analysis_path` (`perf`: `perf_analysis.md`, whose plan names the gates Verify runs and whose path
+   check Performance holds both arms to). A `feature` without its
+   spec or its design, or a `perf` run without its analysis, stops.
+5. `known_issues` and `handoffs`, as the report wrote them to `RUN_DIR/known_issues.json` and
+   `RUN_DIR/handoffs.json`: `[]` for a file that holds an empty list, `null` for one that is missing or
+   does not parse, which stops the resume. Verify judges a failure the baseline shares by the first, and
+   an integrated kernel is reverted to its `commit` by the second. Give every entry as the file has it,
+   never leaving one out and never completing one: a hand-off without its `id`, or an integrated one
+   without the package and the commit that integrated it (`integrated_wp`, `commit`), stops the
+   resume, since without that commit a kernel that fails Verify would not be reverted. `run_state`, as
+   the report wrote it
+   to `RUN_DIR/run_state.json`, in the same way: the object the file holds, as it is there (`{}` for an
+   empty one), and `null` for a file that is missing or does not parse. It says that the run's Verify
+   ended without a result (`verify_unfinished: true`), which the report of such a run was given, and
+   of no other: a file that does not say so stops the resume. A run whose Verify had a result has
+   nothing to run again on that commit, and one that never reached Verify has phases ahead of it
+   that a resume would skip (Kernel, for a `feature` stopped after Implement).
+   Take none of it from another record, and add nothing to it: a
+   key the file does not have is left out, never given as `null`.
+6. `design_auto_approved` (`feature`): `true` when the run's Design went on to Implement without a
+   human's approval (its report says so, its Design phase `auto_approved`); `false` otherwise and in
+   the other modes.
+7. Append to the ledger that the run was resumed from Verify, on which commit, and why its Verify had
+   no result (the report and ledger say).
+
+Return:
+
+```json
+{"head_ok": true, "head": "<sha>", "verified_work_packages": [{"wp": "WP1", "commit": "<sha>", "evidence": "/abs/RUN_DIR/logs/unit_WP1.log"}],
+ "known_issues": [], "handoffs": [], "run_state": {"verify_unfinished": true},
+ "task_definition": {"mode": "feature", "task": "<as run.json has it>"},
+ "perf_required": true, "perf_claim": "<the claim, as its row has it>",
+ "perf_cost": false, "design_auto_approved": false,
+ "spec_path": "/abs/RUN_DIR/feature_spec.md", "design_path": "/abs/RUN_DIR/design.md", "notes": ""}
+```
 
 ## PHASE=spec (feature)
 
@@ -353,7 +500,10 @@ that fails.
    nothing more by default: with `guards` on, add guard workloads of your own (`perf_evaluation.md`
    §2); with `sweep` on, points beyond the workload's own (more concurrencies or lengths,
    `acceptance.md` §1); with `held_out` on, the claim also names its held-out operating point
-   (`perf_evaluation.md` §3), fixed here with the workload. For a port, the claim is step 1's.
+   (`perf_evaluation.md` §3), fixed here with the workload. For a port, the claim is step 1's. Write
+   `perf_claim` word for word in the spec's *performance claim* row (`none` when the feature claims
+   none), and in the row under it whether it is a cost the user stated: Design copies them from there,
+   and so does a run resumed from Verify.
 5. Accuracy: the sets Setup measured, from `goal` (`acceptance.md` §1.1: gsm8k 1319, and gpqa_diamond
    and simple_qa when `goal` says the change may lose accuracy), each once per arm, at most 1 point below
    the baseline, with no token-level comparison (`validation_doctrine.md`, G2). Performance: one
@@ -385,7 +535,7 @@ feature's own metric with no value to compare it with is reported, and is not a 
 
 ## PHASE=report (every mode, every outcome)
 
-Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
+Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `run_state`, `attention`, for a scan
 `share_daily_report` and `long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
@@ -472,13 +622,23 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   only (`fixed_on_main` with a `fixed_by` that says which), the run's status speaks for those
   alone: list the tests and lanes that have no confirmed fix as well, each with the candidate the
   record holds for it, or as passing on main with no change named.
+  A run that reused a run directory (`resume_run_dir`) and stopped at
+  Setup measured nothing: it writes `RUN_DIR/run_report_<n>.md` instead, the first `<n>` from 2 not
+  taken, so that `run_report.md` stays the report of the run it resumed, which a later resume reads.
 - Always list hand-offs with their status (`recorded`, `integrated`, `no_gain`, `failed`,
   `integration_failed`, `integration_held`, `rejected`, `not_integrated`) and package paths. An
   `integration_held` hand-off's unit gate has no result: its integration commit (`commit`) is still on
   the branch, unverified. An empty `commit` is one not reported, not one not made: the implementer's call
   timed out, and may have committed or still be running, so say that the branch is to be inspected once
-  that call has stopped. A `not_integrated` hand-off's back end found a gain that the run, stopped by
-  the control file, never integrated: give its speedup.
+  that call has stopped. Write `handoffs`, `known_issues` and `run_state` as given to
+  `RUN_DIR/handoffs.json`, `RUN_DIR/known_issues.json` and `RUN_DIR/run_state.json`, which a run
+  resumed from Verify restores: each whole and unchanged, and one you were not given as empty (`[]`
+  for the two lists, `{}` for `run_state`). Each replaces the file an earlier run left there and
+  takes nothing from it: `run_state` says that Verify ended without a result (`verify_unfinished`)
+  only where you are given that, and on that word a run is resumed from Verify. A run that stopped at Setup
+  writes none of them: it has none of its own, and a resumed one would empty those it was to restore. A
+  `not_integrated` hand-off's back end found a gain that the run, stopped by the control file, never
+  integrated: give its speedup.
   For kernel hand-offs that were only recorded, give the arguments that would run them later
   (`kernel_backend=geak` with `kernel_backend_dir`, or `kernel_backend=command` with
   `kernel_backend_command`; `knowledge/kernel_backends.md`). List reply drafts. State the timezone of
@@ -500,7 +660,9 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   what the leak scan found on that pull request's own branch: the comment is clean, and whoever
   posts it should know what the branch it is about holds.
 - Remove the baseline worktree if there is one (`git -C <framework_dir> worktree remove --force
-  RUN_DIR/base`): the run directory keeps what the run found, not a copy of the code.
+  RUN_DIR/base`): the run directory keeps what the run found, not a copy of the code. A run that reused
+  a run directory (`resume_run_dir`) and stopped at Setup leaves it where it is: it measured nothing on
+  it, and a call of the run it resumes that has not ended (Setup, step 1) may be measuring on it still.
 - Add one row to `<exp_root>/index.md`, every run's line in one place (create it with this header when
   it is missing): `| start (UTC) | mode | task | status | container | run directory |`, with the run
   directory's name and the task in a few words.

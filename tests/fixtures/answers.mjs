@@ -15,7 +15,9 @@ export const soundG2 = (ins, head) => ({ commit: head || (((ins && ins.verified_
 // The commit the task branch is at after an answer, as a verify engineer would read it in the worktree: the
 // implementer's commit, or where its rollback left the branch (a revert is a commit of its own).
 export const headAfter = (key, ans, head) => (key === 'implementer:rollback' ? String((ans && ans.reset_to) || '')
-  : key === 'implementer:implement' && ans && ans.commit ? String(ans.commit) : head);
+  : key === 'implementer:implement' && ans && ans.commit ? String(ans.commit)
+    // A run resumed from Verify implements nothing: its branch is where the resume found it
+    : key === 'director:resume' && ans && ans.head_ok === true && ans.head ? String(ans.head) : head);
 
 // What Setup returns of the baseline it measured for a feature or a perf task: the commit it is on, and its
 // accuracy set by set, which G2 holds a round's numbers to. soundG2 gives the same baseline.
@@ -27,6 +29,14 @@ export const DEFAULTS = {
   'director:setup': () => ({ lock: 'acquired', run_dir: RUN, baseline_status: 'pass', baseline: '3/3 runs within spread', branch: 'inferpilot/task', worktree: `${RUN}/wt`, gpu_ids: '0,1',
     ...BASELINE,
     server_script: `${RUN}/scripts/server.sh`, accuracy_script: `${RUN}/scripts/accuracy.sh` }),
+  'director:resume': (ins) => ({ head_ok: true, head: 'c_WP2', verified_work_packages: [{ wp: 'WP1', commit: 'c_WP1', evidence: 'ok' }, { wp: 'WP2', commit: 'c_WP2', evidence: 'ok' }],
+    known_issues: [], handoffs: [], run_state: { verify_unfinished: true },
+    task_definition: ins.task_def || {},
+    design_auto_approved: false,
+    perf_required: true, perf_claim: '+20% output tok/s at equal HBM',
+    perf_cost: false,
+    ...(ins.mode === 'feature' ? { spec_path: `${RUN}/feature_spec.md`, design_path: `${RUN}/design.md` }
+      : ins.mode === 'perf' ? { analysis_path: `${RUN}/perf_analysis.md` } : {}) }),
   'director:spec': () => ({ spec_path: `${RUN}/feature_spec.md`, gates_measurable: true, perf_claim: '+20% output tok/s at equal HBM' }),
   'director:report': (ins) => ({ report_path: `${RUN}/run_report.md`, summary: 'done',
     ...('share_daily_report' in ins ? { daily_report_url: '', daily_report_action: '' } : {}) }),
