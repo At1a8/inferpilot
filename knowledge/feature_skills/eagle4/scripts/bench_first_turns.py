@@ -26,11 +26,20 @@ import argparse
 import concurrent.futures as cf
 import json
 import statistics
+import sys
 import time
 
 import requests
 
-from common import add_prompt_arguments, flush_cache, load_prompts, positive_int, raise_if_aborted
+from common import (
+    add_prompt_arguments,
+    flush_cache,
+    load_prompts,
+    over_capacity,
+    positive_int,
+    raise_if_aborted,
+    server_limits,
+)
 
 
 def one(port: int, ids: list[int], max_new_tokens: int) -> dict:
@@ -73,6 +82,9 @@ def main() -> None:
     args = ap.parse_args()
 
     _, prompts = load_prompts(args.data, args.prompts, args.tokenizer)
+    why = over_capacity(server_limits(args.port), args.concurrency)
+    if why:
+        print(f"warning: {why}; the passes measure a queue, not a batch of that size", file=sys.stderr, flush=True)
     if not args.no_warm:
         _, warm = run_pass(args.port, prompts, args.max_new_tokens, args.concurrency)
         print(f"warm pass {warm:.1f}s", flush=True)

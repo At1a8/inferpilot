@@ -1,5 +1,5 @@
-"""What the clients of this directory share: argument and reply checks, the plugin's prompts and its
-reference runs.
+"""What the clients of this directory share: argument and reply checks, the server's cache and capacity,
+the plugin's prompts and its reference runs.
 
 The prompts are the plugin's: its tools/greedy_parity.py loads the conversations and applies the chat template,
 so a client here sends what the plugin's own acceptance tools send. It is imported from the user's checkout
@@ -72,6 +72,41 @@ def flush_cache(port: int, wait: float = 30.0) -> None:
         if time.monotonic() >= deadline:
             raise RuntimeError(f"/flush_cache {reply.status_code}: {reply.text[:300]}")
         time.sleep(0.5)
+
+
+def server_limits(port: int) -> dict[str, int | None]:
+    """The server's capacity as /server_info tells it: the requests it runs at once and the tokens it holds,
+    each None where the server does not say."""
+    try:
+        info = requests.get(f"http://127.0.0.1:{port}/server_info", timeout=30).json()
+    except (requests.RequestException, ValueError):
+        info = None
+    if not isinstance(info, dict):
+        info = {}
+
+    def number(*names: str) -> int | None:
+        for name in names:
+            value = info.get(name)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        return None
+
+    return {
+        "max_running_requests": number("max_running_requests"),
+        "max_total_num_tokens": number("max_total_num_tokens", "max_total_tokens"),
+    }
+
+
+def over_capacity(limits: dict[str, int | None], concurrency: int, tokens_per_request: int | None = None) -> str | None:
+    """Why a server with these limits cannot run `concurrency` requests at once, or None where it can or does
+    not say. The requests beyond its capacity queue, and a number then is not that of the batch asked for."""
+    running, total = limits["max_running_requests"], limits["max_total_num_tokens"]
+    if running is not None and concurrency > running:
+        return f"the server runs at most {running} requests at once (--max-running-requests), not {concurrency}"
+    if total is not None and tokens_per_request is not None and concurrency * tokens_per_request > total:
+        return (f"the server holds {total} tokens (--max-total-tokens), and {concurrency} requests of about "
+                f"{tokens_per_request} need {concurrency * tokens_per_request}")
+    return None
 
 
 def raise_if_aborted(meta: dict) -> None:

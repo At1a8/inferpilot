@@ -9,8 +9,11 @@ chunk to the first request's last one), as the tokens all of them produced in it
   bench_context.py --port 30000 [--contexts 1000 4000 8000 16000 23000 30000] [--concurrency 8]
 
 The prompts are generated text (no data set): a context is "about N tokens", and each line prints the
-prompt tokens the server counted. A context that fails (too long for the server, an aborted request, no
-window in which all requests decode) is told and skipped, and the exit status is then 1.
+prompt tokens the server counted. Each context runs twice: a short run that warms the shape, then, after the
+prefix cache is emptied (knowledge/perf_evaluation.md), the measured one. A context that fails (too long for
+the server, an aborted or cut stream, no window in which all requests decode) is told and skipped, and the
+exit status is then 1; where /server_info shows that the server cannot run the requests at once, a warning
+says so first.
 
 A speed is a measurement only with no other job on any GPU of the machine, and with a server log that shows
 no out-of-memory retraction and no kernel compiled inside the measured run (knowledge/perf_evaluation.md).
@@ -27,7 +30,7 @@ import time
 
 import requests
 
-from common import positive_int, raise_if_aborted
+from common import flush_cache, over_capacity, positive_int, raise_if_aborted, server_limits
 
 CHUNK = (
     "The quarterly report covers revenue, logistics, staffing and research. "
@@ -66,6 +69,8 @@ def stream_one(port: int, text: str, new_tokens: int) -> tuple[int, list[float],
             prompt_tokens = meta["prompt_tokens"]
     if not times:
         raise RuntimeError("the server streamed no chunk")
+    if counts[-1] != new_tokens:  # ignore_eos: a stream that ran to its end has every token asked for
+        raise RuntimeError(f"the stream ended after {counts[-1]} of {new_tokens} tokens")
     return prompt_tokens, times, counts
 
 
@@ -81,7 +86,10 @@ def decode_speed(port: int, context: int, new_tokens: int, concurrency: int) -> 
     start = max(times[0] for _, times, _ in streams)
     end = min(times[-1] for _, times, _ in streams)
     if end <= start:
-        raise RuntimeError("the requests never decoded together; raise --new-tokens")
+        raise RuntimeError(
+            "the requests never decoded together: the server queued some of them (its capacity), or --new-tokens "
+            "is too small for the last one to start before the first one ends"
+        )
     tokens = 0
     for _, times, counts in streams:
         # What the request produced in the window: its count at the last chunk the window holds, less its count
@@ -99,12 +107,22 @@ def main() -> None:
                     help="prompt lengths in tokens, about")
     ap.add_argument("--new-tokens", type=positive_int, default=400, help="tokens generated after each prompt")
     ap.add_argument("--concurrency", type=positive_int, default=1, help="requests decoding together")
+    ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each measured run")
     args = ap.parse_args()
-    run_streams(args.port, 1000, 64, 1)  # warm
+    limits = server_limits(args.port)
+    try:
+        run_streams(args.port, 1000, 64, 1)  # warm
+    except (RuntimeError, requests.RequestException) as error:
+        sys.exit(f"the first request failed: {error}")
     failed = 0
     for context in args.contexts:
+        why = over_capacity(limits, args.concurrency, context + args.new_tokens)
+        if why:
+            print(f"warning, context ~{context} tokens: {why}; some will queue", file=sys.stderr, flush=True)
         try:
             run_streams(args.port, context, 64, args.concurrency)  # compile / warm this shape
+            if not args.no_flush:
+                flush_cache(args.port)  # the measured run prefills its prompts, as on a server that never saw them
             prompt_tokens, tokens, speed = decode_speed(args.port, context, args.new_tokens, args.concurrency)
         except (RuntimeError, requests.RequestException) as error:  # this context failed: go on with the next
             failed += 1

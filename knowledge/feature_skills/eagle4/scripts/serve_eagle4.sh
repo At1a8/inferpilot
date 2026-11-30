@@ -28,8 +28,9 @@
 #   EAGLE4_PADDING=1    graph padding with the runner's default buckets up to EAGLE4_MAX_BS
 #   EAGLE4_RADIX=1      keep the radix cache (add --mamba-radix-cache-strategy extra_buffer as an extra argument)
 #   EAGLE4_OVERLAP=1    keep the overlap scheduler
-#   EAGLE4_COST_CACHE   serve mode's cost cache (default ./eagle4_costs_gpu<gpu>; a new one explores first, and
-#                       one that exists keeps its decisions: give a gate a cache of its own)
+#   EAGLE4_COST_CACHE   serve mode's cost cache. Default: a new directory ./eagle4_costs_gpu<gpu>.XXXXXX for
+#                       this launch, so that it starts from no earlier launch's decisions: it explores first
+#                       (warm each concurrency before measuring). Name one to keep its decisions
 #   DRY_RUN=1           print the command and exit
 set -euo pipefail
 
@@ -113,9 +114,15 @@ case $MODE in
   nospec) ;;
   static) ARGS+=("${SPEC[@]}" "${TREE[@]}" --speculative-algorithm-config '{"mode":"static"}') ;;
   serve)
+    COST_CACHE=${EAGLE4_COST_CACHE:-}
+    if [[ -z $COST_CACHE && ${DRY_RUN:-0} == 1 ]]; then
+      COST_CACHE=$(mktemp -d -u "$PWD/eagle4_costs_gpu$GPU.XXXXXX")  # a dry run names one and makes none
+    elif [[ -z $COST_CACHE ]]; then
+      COST_CACHE=$(mktemp -d "$PWD/eagle4_costs_gpu$GPU.XXXXXX")  # a cache of this launch's own
+    fi
     # The cost cache is a path inside a JSON string: let Python quote it.
     CONFIG=$("$PYTHON" -c 'import json, sys; print(json.dumps({"mode": "serve", "cost_cache": sys.argv[1]}, separators=(",", ":")))' \
-      "${EAGLE4_COST_CACHE:-$PWD/eagle4_costs_gpu$GPU}")
+      "$COST_CACHE")
     ARGS+=("${SPEC[@]}" "${TREE[@]}" --speculative-algorithm-config "$CONFIG") ;;
   chain)  ARGS+=("${SPEC[@]}" --speculative-num-steps 7 --speculative-eagle-topk 1 --speculative-num-draft-tokens 8
                  --speculative-algorithm-config '{"mode":"static"}') ;;

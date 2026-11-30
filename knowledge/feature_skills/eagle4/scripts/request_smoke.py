@@ -76,10 +76,15 @@ class Client:
                 data = line[6:]
                 if data == b"[DONE]":
                     break
-                chunks.append(json.loads(data))
-                _raise_if_chat_aborted(chunks[-1])
+                chunk = json.loads(data)
+                if "error" in chunk:  # a stream that has started tells its error as an event, under 200
+                    raise RuntimeError(f"the stream told an error: {str(chunk['error'])[:300]}")
+                _raise_if_chat_aborted(chunk)
+                chunks.append(chunk)
                 if stop_after is not None and len(chunks) >= stop_after:
                     break  # closes the connection: the server must abort the request
+            else:
+                raise RuntimeError(f"the stream was cut after {len(chunks)} chunks, before [DONE]")
         return chunks
 
 
