@@ -29,7 +29,7 @@ skills:
     model_arch: [deepseek_v4]      # DeepSeek-V4.1-Flash with its bundled DSPARK block drafter (gamma 5)
     platforms: [rocm-gfx950]
   depends_on: [vllm-project/vllm#53987, vllm-project/vllm#66593]
-  validation_status: validated     # gates G0, G1, G2, G5; G3 / G4 not claimed
+  validation_status: validated     # gates G0, G1, G2, G5; G3 not claimed
 - id: dsv41-prefill-cp
   file: dsv41-prefill-cp/SKILL.md
   tags: [prefill context parallel, prefill context parallelism, prefill cp, pcp, context parallel, context parallelism, interleave cp, round robin split, long context prefill, decoder swa bounded replay]
@@ -40,7 +40,7 @@ skills:
     model_arch: [deepseek_v4]      # DeepSeek-V4.1-Flash on the dsv4 HIP backend; DeepSeek-V4 is dsv4-prefill-cp
     platforms: [rocm-gfx950]
   depends_on: [sgl-project/sglang#27928]
-  validation_status: validated     # gates G2, G5; G0, G1, G3 not claimed, G4 known to fail (#44730)
+  validation_status: validated     # gates G2, G5; G0, G1, G3 not claimed, G3's stability run known to fail (#44730)
 - id: dsv4-prefill-cp
   file: dsv4-prefill-cp/SKILL.md
   tags: [prefill context parallel, prefill context parallelism, prefill cp, pcp, context parallel, context parallelism, interleave cp, round robin split, long context prefill, unified kv, unified kv attention]

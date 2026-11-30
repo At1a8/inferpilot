@@ -76,19 +76,26 @@ nowhere, whatever the request says of a stop.
    - `harness`: the template parameters the request sets, by their names (`scripts/harness.py show`):
      a context length, thinking off. Only what the request states; the feature's source and the
      templates fill the rest at Setup. The accuracy sets come from `goal`, never from here.
-   - `long_context`, `stability`: `true` only when the request or an answer asks, in whatever words, for
-     the long-context gate (G3) or for the stability run of more than 48 hours (G4). Both are off by
-     default and never follow from the kind of change (`knowledge/validation_doctrine.md`). They are
-     fields of their own, so a `goal` the caller gave does not drop what the request asked. G4 keeps
-     the task's performance test running against one server, and the user who asks for it says what
-     it keeps up: with `stability` on, a task without a `server_script` or without a `client_script`
-     is asked for it, in any mode. An issue's or a ci task's question offers no `template` (a feature
-     and a perf task name both scripts anyway, by their mode). A task that names InferPilot's client
-     all the same (`client_script: template`) is asked for the `workload` it runs.
+   - `stress`: `true` only when the request or an answer asks, in whatever words, for the workload
+     stress test (G3): a stress test of the workload (workload 压测), a stability or soak run of more
+     than 48 hours. It is off by default and never follows from the kind of change
+     (`knowledge/validation_doctrine.md`). It is a field of its own, so a `goal` the caller gave does
+     not drop what the request asked. G3 keeps the task's performance test running against one
+     server, and the user who asks for it says what it keeps up: with `stress` on, a task without a
+     `server_script` or without a `client_script` is asked for it, in any mode. An issue's or a ci
+     task's question offers no `template` (a feature and a perf task name both scripts anyway, by
+     their mode). A task that names InferPilot's client all the same (`client_script: template`) is
+     asked for the `workload` it runs. Long context and stability were two gates with a field each,
+     `long_context` and `stability`, and are the two parts of this one: never set either. A request
+     that asks for a long-context test alone has asked for one part of the gate, and the gate keeps
+     the client up for more than 48 hours as well: ask whether the run should include it (`stress`),
+     and say so in the question.
    - `long_context_script` (`task_definition.md` §1.1): the user's own long-context test, which G3
-     runs. Set it when the request names one, and check that it exists and is readable. Never write
-     one for the user, and never answer `template`: InferPilot has no long-context test of its own.
-     With `long_context` on and no script, the run asks for it.
+     runs before its 48 hours when the task names one. Set it when the request names one, and check
+     that it exists and is readable. Never write one for the user, and never answer `template`:
+     InferPilot has no long-context test of its own. A request that asks for a long-context test
+     and names no script is asked for it. One that asks for the stress test and names none is not:
+     the gate then runs without such a test, and its report says so.
    - feature skills (feature mode): `python3 <inferpilot_dir>/scripts/find_skill.py "<request, task title>"`;
      list each candidate in `assumptions` as `feature skill candidate: <id> (<status>)`. The director
      makes the choice at Spec.

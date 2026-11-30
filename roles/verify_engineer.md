@@ -297,58 +297,74 @@ clock can start before your session does.
      run: with `unchecked`, name beside the gate's result what it does not cover); composability gates
      for every dimension the task touches (acceptance length for speculative decoding, accuracy bounds
      per KV dtype, PD transfer checks).
-   - **G3 only with `long_context` on, G4 only with `stability` on;** one the task did not ask for is
-     `not run: not asked` in `gates` (`validation_doctrine.md`). Never run either on your own reading of
-     the change or of `goal`.
-     - G3 long context is the task's own test, its `long_context_script` (`task_definition.md` §1.1),
-       run unchanged on both arms, each run in a directory of its own that you make first: `mkdir -p
-       RUN_DIR/logs/g3_<arm>_c<n>_<run>`, then `PORT=<port> OUT_DIR=RUN_DIR/logs/g3_<arm>_c<n>_<run>
-       CONCURRENCY=<n> bash <long_context_script>`, at two or more concurrencies, at least 4 runs each
-       (6 when an intermittent failure is being judged), the prefix cache flushed between runs. Never
-       write a long-context test of your own, and never change the task's: its prompts, their lengths,
-       the needles, the seed and the scoring are the user's. A script that does not read
-       `CONCURRENCY` runs at its own, and `gates` says that G3 ran at one concurrency. Count the passes
-       and classify the failures (step 3) from what it writes to `OUT_DIR`; a failure it gives no
-       output or logprobs for is counted unclassified. Where the feature did not engage on its prompts
-       (its counters, the server log), `gates` says so: G3 then showed the server's long-context path,
-       not the feature's.
-     - G4 stability is one run, not repeated and not taken to other concurrencies: the run's
+   - **G3, the workload stress test, only with `stress` on;** a task that did not ask for it has
+     `"G3": "not run: not asked"` in `gates` (`validation_doctrine.md`). Never run it, or a part of it,
+     on your own reading of the change or of `goal`. It puts the task's own workload to the server
+     under stress, in two parts, each by a script of the task's: the long-context test, when the task
+     names one (`long_context_script`), and the stability run, the run's `client_script` kept up for
+     more than 48 hours. Long context and stability were two gates, G3 and G4, and are the parts of
+     one: there is no G4 now, and `gates` gives G3 one result, which says how each part ended. The
+     gate passes when every part that ran passes.
+     - G3's long-context test is the task's own test, its `long_context_script` (`task_definition.md`
+       §1.1), run unchanged on both arms, each run in a directory of its own that you make first:
+       `mkdir -p RUN_DIR/logs/g3_<arm>_c<n>_<run>`, then `PORT=<port>
+       OUT_DIR=RUN_DIR/logs/g3_<arm>_c<n>_<run> CONCURRENCY=<n> bash <long_context_script>`, at two or
+       more concurrencies, at least 4 runs each (6 when an intermittent failure is being judged), the
+       prefix cache flushed between runs. Never write a long-context test of your own, and never change
+       the task's: its prompts, their lengths, the needles, the seed and the scoring are the user's. A
+       script that does not read `CONCURRENCY` runs at its own, and `gates` says that the test ran at
+       one concurrency. Count the passes and classify the failures (step 3) from what it writes to
+       `OUT_DIR`; a failure it gives no output or logprobs for is counted unclassified. Where the
+       feature did not engage on its prompts (its counters, the server log), `gates` says so: the test
+       then showed the server's long-context path, not the feature's. A task with `stress` on that
+       names no `long_context_script` has no such test, and you run none in its place: `gates` says
+       so with the stability run's result (`no long-context test: the task names none`), since
+       nothing then judged the outputs of the long-context path.
+     - G3's stability run is one run, not repeated and not taken to other concurrencies: the run's
        `client_script` (the task's, or InferPilot's `perf.sh`) run back to back for more than 48 hours
        against one server that is not restarted, on a workload sized so the feature engages. Run
        `bash <inferpilot_dir>/scripts/stability.sh <client_script>` with `PORT`,
-       `OUT_DIR=RUN_DIR/logs/g4_<arm>`, `HOURS=48` and `CONCURRENCY`, the highest of the task's workload
-       (a client of the task's own that does not read it runs as it is), started detached like any long
-       suite (step 1). It writes one line per pass to `OUT_DIR/stability.jsonl` (the client's result, the
-       memory in use on every GPU and on the host; the throughput of a client that appends no result to
-       `OUT_DIR/bench.jsonl` is read from its own logs), touches `OUT_DIR` after each, which shows the
-       machine lock that the run is alive, and ends at the first pass that fails. G4 starts after
-       everything else in the round, the other data sets included. Its length is set, so it needs no
-       reference run and is never `slow`.
-     - G4 passes when the server neither crashes, hangs nor runs out of memory, no request fails, and
-       nothing drifts: not the client's throughput, nor the memory in use on the run's GPUs or on the
-       host. Each hour of the run has one value of throughput and one of memory: the median of the passes
-       that ended in it, the first pass left out as warm-up. The median of the last 6 hours' values is no
-       lower in throughput, and no higher in memory, than the median of the first 6 hours' by more than
-       the range of those first 6 values. Never judge a drift by the spread of the whole run, which holds
-       the drift. Report with it how much of the run the client was running.
-     - **A failed G4 gets its control in this round:** the same test on the baseline, for its full
-       length unless the baseline fails sooner, written with the failure to the Controls section of the
-       ledger, where the investigator finds it; the failure's `counts` says how each arm ended and after
-       how long. One control serves the run: a later round uses the one in the ledger.
-     - **A known issue never turns a failed G4 into a pass** (step 4 does not apply to it): a server
-       that did not hold the load is not reported as stable. A G4 failure is blocking, and goes to the
-       investigator with its control, until `known_issues` holds it as the baseline's: from then on
-       report it as failed, with that issue, in `failures` with `blocking: false`.
-     - **G4 runs once in a run.** Write the commit it ran on with its result in the ledger
-       (`git -C <worktree> rev-parse --short HEAD`). A later round does not run it again, whether it
-       passed or `known_issues` holds its failure as the baseline's: report that result with its commit,
-       and when this round's commit is another, say in `gates` that this commit has not been through
-       G4. Only a G4 whose failure was the change's is run again, on the fix.
-     - **A round with G4 says what it needs first** (`needs_min`, below): it does not fit the default
-       limit, and its estimate counts G4 twice, its run and the control a failure would need, since no
-       later call has that time. InferPilot gives the round that limit, up to 7 days: the task asked
-       for G4. A timeout the task gave is the exception: it stays the limit, and a round that does
-       not fit in it says what it needs all the same, and the run stops there for a human.
+       `OUT_DIR=RUN_DIR/logs/g3_stability_<arm>`, `HOURS=48` and `CONCURRENCY`, the highest of the task's
+       workload (a client of the task's own that does not read it runs as it is), started detached like
+       any long suite (step 1). It writes one line per pass to `OUT_DIR/stability.jsonl` (the client's
+       result, the memory in use on every GPU and on the host; the throughput of a client that appends
+       no result to `OUT_DIR/bench.jsonl` is read from its own logs), touches `OUT_DIR` after each, which
+       shows the machine lock that the run is alive, and ends at the first pass that fails. The
+       stability run starts after everything else in the round, the long-context test and the other
+       data sets included: a long-context test that fails ends the round before the two days are spent.
+       Its length is set, so it needs no reference run and is never `slow`.
+     - The stability run passes when the server neither crashes, hangs nor runs out of memory, no
+       request fails, and nothing drifts: not the client's throughput, nor the memory in use on the
+       run's GPUs or on the host. Each hour of the run has one value of throughput and one of memory:
+       the median of the passes that ended in it, the first pass left out as warm-up. The median of the
+       last 6 hours' values is no lower in throughput, and no higher in memory, than the median of the
+       first 6 hours' by more than the range of those first 6 values. Never judge a drift by the spread
+       of the whole run, which holds the drift. Report with it how much of the run the client was
+       running.
+     - **A failed stability run gets its control in this round:** the same test on the baseline, for its
+       full length unless the baseline fails sooner, written with the failure to the Controls section of
+       the ledger, where the investigator finds it; the failure's `counts` says how each arm ended and
+       after how long. One control serves the run: a later round uses the one in the ledger.
+     - **A known issue never turns a failed stability run into a pass** (step 4 does not apply to it): a
+       server that did not hold the load is not reported as stable. Its failure is a blocking failure of
+       G3, and goes to the investigator with its control, until `known_issues` holds it as the
+       baseline's: from then on report it as failed, with that issue, in `failures` with `blocking:
+       false`. The long-context test is judged as any other suite is (step 4): a failure at the
+       baseline's rate does not fail it, and a rate or a class beyond the baseline's is a blocking
+       failure of G3. A failure of G3 names its part first in `counts` (`long-context test: 25/32,
+       31/32, 24/32, 30/32`; `stability run: crash at hour 31, the baseline's control at hour 27`).
+     - **The stability run happens once in a run.** Write the commit it ran on with its result in the
+       ledger (`git -C <worktree> rev-parse --short HEAD`). A later round does not run it again, whether
+       it passed or `known_issues` holds its failure as the baseline's: report that result with its
+       commit, and when this round's commit is another, say in `gates` that this commit has not been
+       through the stability run. Only a stability run whose failure was the change's is run again, on
+       the fix. The long-context test runs in every round, on the commit the round verifies.
+     - **A round with the stability run says what it needs first** (`needs_min`, below): it does not fit
+       the default limit, and its estimate counts the stability run twice, its run and the control a
+       failure would need, since no later call has that time. InferPilot gives the round that limit, up
+       to 7 days: the task asked for G3. A timeout the task gave is the exception: it stays the limit,
+       and a round that does not fit in it says what it needs all the same, and the run stops there for
+       a human.
    - **Other data sets last, one after another, and only when `goal` or the acceptance matrix asks:**
      gpqa_diamond and simple_qa (through evalscope) when `goal` says the change may lose accuracy, and the
      sets the goal adds; each once per arm, at most 1 point below the baseline.
@@ -375,7 +391,7 @@ clock can start before your session does.
      the limit, in minutes from the round's start, that the whole round needs (the estimate and half as
      much again, and the 30 minutes). InferPilot runs the round again with that limit, once; nobody is
      asked to choose a time. It gives at most twice the limit the round had, and up to 7 days to a
-     round with `stability` on. A suite that stopped making progress is a hang, never a reason for
+     round with `stress` on. A suite that stopped making progress is a hang, never a reason for
      more time.
 3. Classify every failure with the failure taxonomy (collapse / mild deviation / empty output / crash or
    hang; `slow` for a suite past its limit) and count each class per run. Attach engagement evidence
@@ -388,10 +404,10 @@ Return:
 
 ```json
 {"all_pass": false,
- "gates": {"G0": "pass", "G2": "pass 0.895 vs 0.901 (1319 q)", "G3": "fail", "G4": "not run: not asked"},
+ "gates": {"G0": "pass", "G2": "pass 0.895 vs 0.901 (1319 q)", "G3": "fail: the long-context test; the stability run not run"},
  "g2": {"commit": "<the commit measured: the task worktree's HEAD>", "base_commit": "<the baseline's commit>",
         "sets": [{"set": "gsm8k", "fix": 0.895, "base": 0.901, "questions": 1319, "answered": 1319, "base_answered": 1319}]},
- "failures": [{"gate": "G3", "failure_class": "catastrophic collapse", "counts": "25/32, 31/32, 24/32, 30/32", "evidence": "/abs/RUN_DIR/logs/g3_*.json", "blocking": true}],
+ "failures": [{"gate": "G3", "failure_class": "catastrophic collapse", "counts": "long-context test: 25/32, 31/32, 24/32, 30/32", "evidence": "/abs/RUN_DIR/logs/g3_*.json", "blocking": true}],
  "ledger_path": "/abs/RUN_DIR/experiment_ledger.md", "summary": "<one line per gate>",
  "left_running": ""}
 ```
@@ -421,7 +437,7 @@ arm left a question unanswered has no score: leave that arm's score out, give ho
 and report the failure. Where the harness ended without its report there is no count either: give
 the set by its name, and report the failure. A set reported under a gate of its own (an accuracy
 item of the acceptance matrix, `ACC-2`) names it in `gate`; without one the set is G2's. It is
-never another gate of the run's (G3, G4, the fix's own gates) nor another item of the matrix
+never another gate of the run's (G3, the fix's own gates) nor another item of the matrix
 (`STB-`, `PRF-`, `REQ-`): a stability failure that does not block excuses no loss of accuracy. A
 report-only item that you list in `failures` as one that does not block is your own report,
 whatever became of its run (a miss, a question unanswered, no report): give what you have of it,
@@ -448,10 +464,13 @@ had no `output_script` to compare them with, and `"text_model": true` when a mod
 such a one answers text questions after all. What you say replaces what Setup said, for the later
 rounds and the report; say nothing where you did not look.
 
-A G4 that ran in an earlier round is in `gates` with its commit:
-`"G4": "pass on 1a2b3c4; not run on this commit, 5d6e7f8"`. One whose failure `known_issues` holds as the
-baseline's is in `failures` with `"blocking": false`, and in `gates` as
-`"G4": "fail on 1a2b3c4: crash at hour 31, the baseline's control at hour 27 (KI-007)"`.
+G3 has one entry in `gates`, which gives each of its parts:
+`"G3": "pass: long-context test 32/32 in each of 8 runs at c8 and c16 (baseline 31/32 to 32/32); stability
+run 49.3 h at c64, nothing drifts"`. A stability run of an earlier round is there with its commit:
+`"G3": "pass: long-context test 32/32 in each of 8 runs; stability run pass on 1a2b3c4, not run on this
+commit, 5d6e7f8"`. One whose failure `known_issues` holds as the baseline's is in `failures` with
+`"blocking": false`, and in `gates` as `"G3": "fail: stability run on 1a2b3c4, crash at hour 31, the
+baseline's control at hour 27 (KI-007); long-context test pass"`.
 
 ## PHASE=recheck (issue, ci: before the pull request)
 

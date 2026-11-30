@@ -39,7 +39,7 @@ PR; its Motivation names that pull request and what it did not pass (`pr_playboo
      change to outputs carries one end-to-end accuracy test at the feature's defaults (sglang: GSM8K
      under `test/registered/amd/accuracy/...` with `register_amd_ci`, as its `write-sglang-test` skill
      describes). The
-     oracles and harnesses of InferPilot's gates (G1, G3–G5) stay in `RUN_DIR/tests`: a work package
+     oracles and harnesses of InferPilot's gates (G1, G3, G5) stay in `RUN_DIR/tests`: a work package
      takes them off the branch.
    - **The smallest diff:** every hunk is needed by the change. Code CUDA also runs changes only by
      addition: a new branch behind the switch or a module-level platform constant (sglang:

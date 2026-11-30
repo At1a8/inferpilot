@@ -234,8 +234,8 @@ sglang serve --model-path <model_dir>/Qwen3.5-397B-A17B-FP8 --trust-remote-code 
 | G0 | `--dcp-size 1` on the branch against main, GSM8K 1319, 3 runs (FP8) / 5 runs (MXFP4) | equal within noise (recorded at b2c8f7a22e) |
 | G1 | `test/registered/dcp/test_dcp_layout_unit.py`; #32858's four-rank GQA test; #34161's TP4/DCP4 mapping test | pass on main |
 | G2 | GSM8K 1319 with DCP against `--dcp-size 1` (`scripts/eval_accuracy.sh`); the CI test | b2c8f7a22e: equal within noise at DCP2; main: the CI test 0.953 at TP4 DCP4 (> 0.90) |
-| G3 | NIAH (`../hisparse-v2/scripts/niah_test.py --context-tokens ...`) at 64k, 256k and 1M, concurrency 1 / 8 / 16, dcp 1 against dcp 2 and 4 | not run |
-| G4 | many long prompts at high concurrency, both arms | not run |
+| G3, the long-context test | NIAH (`../hisparse-v2/scripts/niah_test.py --context-tokens ...`) at 64k, 256k and 1M, concurrency 1 / 8 / 16, dcp 1 against dcp 2 and 4 | not run |
+| G3, the stability run | many long prompts at high concurrency, both arms | not run |
 | G5 | one request per length from 1k to 1M, 1k output, TP8 against TP8 DCP2; then a concurrency sweep | recorded at b2c8f7a22e (frontmatter); no concurrency sweep |
 
 ITL and TTFT from the PR's runs (TP8 → TP8 DCP2): ITL 7.49 → 8.56 ms (1k), 8.21 → 8.94 (8k),
@@ -285,7 +285,7 @@ ITL and TTFT from the PR's runs (TP8 → TP8 DCP2): ITL 7.49 → 8.56 ms (1k), 8
   TTFT gain, none on main.
 - DCP shards only the full-attention layers' KV; the Gated DeltaNet state is per request and stays as
   under TP.
-- G1, G3 and G4 not recorded with the PR; on main, accuracy only from the nightly's DCP arm.
+- G1 and G3 not recorded with the PR; on main, accuracy only from the nightly's DCP arm.
 - Stale: re-run G0 and G2 with both arms on the target main before reusing the numbers.
 
 ## Porting checklist (another model or backend)
