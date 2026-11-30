@@ -122,6 +122,8 @@ Format: symptom · reproduction · what was excluded · workaround · status.
   steps of a tie, is the baseline's unless the same arrival orders show the baseline holding. With
   speculation on, one such row failed an fp32 comparison in 8 of 221 trials and was bisected to a
   commit that had only moved which order lands on the tie.
+- **Workaround:** compare tokens one request at a time, or under one fixed arrival order on both arms;
+  judge a feature under concurrency by its score (G2), not by a token.
 - **Status:** not confirmed on an untouched main. The control ran on the pull request's branch with no
   speculative algorithm set, where by the port's invariants the server takes none of the branch's new
   paths (`feature_skills/eagle4`), and the same arrival orders have not been put to main itself: until
@@ -142,8 +144,9 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 - **Reproduction:** the same launch with and without `SGLANG_ROCM_GDN_ONLINE_MXFP4=0`, with no
   speculative algorithm set. The numbers above were taken on the branch of sglang #53922, not on an
   untouched main; the default and the quantization are main's own code (sglang #43839).
+- **Excluded:** speculation (none set).
 - **Workaround:** set it to 0 for any comparison of tokens or logprobs. G2 runs at the default on both
   arms, where the 0.8 points are the baseline's too.
-- **Status:** by design: a speed optimization that is on by default, worth 4% to 11% on this model
-  (`feature_skills/eagle4/references/results.md` §2). Listed because the first token comparisons of a
-  port were read as the port's bug.
+- **Status:** by design: a speed optimization that is on by default, 4% to 11% faster on this model in
+  runs side by side that were not measured alone (`feature_skills/eagle4/references/results.md` §2).
+  Listed because the first token comparisons of a port were read as the port's bug.

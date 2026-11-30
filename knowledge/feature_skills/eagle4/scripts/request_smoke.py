@@ -6,11 +6,13 @@ JSON schema and regex, stops and limits, penalties, logit bias, batches, n, a mi
 an image, two turns, the prefix cache, an abort. No case fails because a token stream differs from another
 run's. Run it against the server without speculation too: a case that fails on both is not about speculation.
 
-  request_smoke.py --port 30000 [--ref-port 30001] [--tokenizer <model dir>] [--only name ...]
+  request_smoke.py --port 30000 [--ref-port 30001] [--tokenizer <model dir>] [--image served|refused]
+      [--only name ...]
 
 --ref-port: a server without speculation, for the two cases that compare logprobs with one
 (logprobs_long, prefix_cache). --tokenizer (default: $MODEL): the target's tokenizer, which prefix_cache
-needs. The image case needs Pillow; a text-only algorithm passes it by refusing the request (400).
+needs. The image case needs Pillow; a text-only algorithm passes it by refusing the request (400), and
+--image served or --image refused says which of the two the server must do.
 --only: run these cases alone (names as printed). Exit status 1 where a case failed.
 
 The logprob bounds of those two cases were measured with bf16 GDN projections: start every server they
@@ -403,11 +405,13 @@ def case_image(c: Client):
     ]
     r = c.chat(messages, temperature=0, max_tokens=200, chat_template_kwargs={"enable_thinking": False})
     if r["status"] == 200:
+        assert IMAGE != "refused", "the server served an image request it was to refuse (--image refused)"
         text = content(r)
         assert "red" in text.lower(), text
         return f"image request served: {text[:40]!r}"
     message = json.dumps(r["json"])[:300]
     assert r["status"] in (400, 422), r
+    assert IMAGE != "served", f"the server refused an image request it was to serve (--image served): {message}"
     return f"image request refused cleanly ({r['status']}): {message}"
 
 
@@ -464,6 +468,7 @@ def case_prefix_cache(c: Client):
 
 
 REF: Client | None = None  # the server without speculation (--ref-port)
+IMAGE = "either"  # --image: what the server must do with an image request
 TOKENIZER_PATH = os.environ.get("MODEL", "")  # --tokenizer
 
 
@@ -524,11 +529,13 @@ CASES = [
 
 
 def main() -> int:
-    global REF, TOKENIZER_PATH
+    global IMAGE, REF, TOKENIZER_PATH
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--ref-port", type=int, default=None, help="a server without speculation")
     ap.add_argument("--tokenizer", default=TOKENIZER_PATH, help="the target's tokenizer directory (default: $MODEL)")
+    ap.add_argument("--image", choices=("either", "served", "refused"), default="either",
+                    help="what the server must do with an image request (default: either passes)")
     ap.add_argument("--only", nargs="+", metavar="CASE", help="run these cases alone (names as printed)")
     args = ap.parse_args()
     names = [case.__name__[len("case_"):] for case in CASES]
@@ -536,6 +543,7 @@ def main() -> int:
     if unknown:
         ap.error(f"--only: no case named {', '.join(unknown)}; the cases are {', '.join(names)}")
     TOKENIZER_PATH = args.tokenizer
+    IMAGE = args.image
     client = Client(args.port)
     if args.ref_port is not None:
         REF = Client(args.ref_port)

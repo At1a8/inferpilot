@@ -15,6 +15,9 @@ verify rounds, from the replies' meta_info (none without speculation).
 
 --data: SPEED-Bench conversations as JSON lines (question_id, category, turns). Use the ones whose text the
 public files carry: the others are one placeholder sentence (SKILL.md, Pitfalls).
+
+A speed is a measurement only with no other job on any GPU of the machine, and with a server log that shows
+no out-of-memory retraction and no kernel compiled inside a timed pass (knowledge/perf_evaluation.md).
 """
 
 from __future__ import annotations
@@ -89,6 +92,8 @@ def main() -> None:
             "tok_per_s": tokens / wall,
             "accept_len": tokens / verify if verify else None,
             "mean_latency": statistics.mean(r["latency"] for r in rows),
+            "p50_latency": statistics.median(r["latency"] for r in rows),
+            "max_latency": max(r["latency"] for r in rows),
         }
         results.append(line)
         print(json.dumps(line), flush=True)

@@ -18,7 +18,7 @@ expects:
   stability: "not claimed (no G4 run)"
   perf: "a speed-up over no speculation near the source's on its MI355X recipe (3.51x at concurrency 1, about 2.1x at 8, on the source's own engine and the full SPEED-Bench set, which this validation did not have)"
 validation:
-  status: validated                  # for the gates claimed below: G0, G1, G2. G5 is reported, not claimed: its speeds were measured next to other jobs on the node (perf_evaluation.md). G3 and G4 not run
+  status: validated                  # for the gates claimed below: G0 and G2. G1 in part: the plugin's contract check and tests on the PR head and each path against float32 on an earlier commit, but no standalone test of the tree kernel on the PR head, and the accept length reported, not judged. G5 is reported, not claimed: its speeds were measured next to other jobs on the node (perf_evaluation.md). G3 and G4 not run
   last_verified: "2026-11-30"
   framework_commit: "a604cf6dff (sglang main 3cf39c1822 + the PR's 11 commits) for every number not marked otherwise; the unit directories, the plugin's checks, the gsm8k test, the serve-mode speeds and the divergence sets ran again after each merge of main: 9390a7f42b (main aa1fb7030b) and the PR head cec500ec72 (main 04b4556998)"
   model: "Qwen3.8-27B (bf16) with EAGLE-Corp/Qwen3.8-27B-EAGLE4; eagle-harness 0.1.5 (b88bd4c) with its sglang adapter patched for main"
@@ -236,11 +236,11 @@ SGLANG_USE_AITER=1 python3 -m sglang.launch_server --model-path "$MODEL" --tp-si
 | Gate | Command / setup | Expected (measured) |
 |---|---|---|
 | G0 | sglang's unit directories `managers spec speculative model_executor layers server_args mem_cache entrypoints attention models plugins` on untouched main and on the PR head, one process per file in `spec`, no test file changed | no test fails only on the PR head; the same counts in each directory |
-| G1 | `python -m eagle_harness.compat`; the plugin's own tests on the PR head | `ok, every hook matches`; failures only outside the sglang adapter (114, the same list on every engine revision) |
+| G1 | `python -m eagle_harness.compat`; the plugin's own tests on the PR head; each path's logprobs against the unmodified model in float32, teacher-forced along fixed token sequences (a tool of the validation that is not in this skill: it loads the model in float32 on a GPU of its own) | `ok, every hook matches`; failures only outside the sglang adapter (114, the same list on every engine revision); the split-KV tree mode is 0.0095 from float32 on average, the extend kernel 0.0096 and the target alone 0.0092, and at no position does a path's token cost float32 more than 0.5 (`references/results.md` §5, on `359daf808d`). The tree mode has no standalone test on the PR head: those of the first version went with the trim (Do-no-harm) |
 | G1, accept length | reported, not judged: the source gives none for its recipe, and its prompt set was not available | SPEED-Bench first turns, serve: 4.58 at concurrency 1, 3.71 at 8, 3.55 at 32; static tree 4.87 / 4.75; chain 3.46 / 3.26; gsm8k 5-shot at 8 running requests 7.6 to 7.7 |
 | G2 | the PR's test: gsm8k, 5 shots and 1314 questions, completion API, greedy, 512 new tokens, 128 client threads; a 64-question pass first, then `/flush_cache`; the target alone with the same client | at most 1 point below the target alone (`validation.measured.gsm8k_ci`); the test's thresholds 0.94 and 6.5 |
 | G5 | `scripts/bench_first_turns.py` at concurrency 1 (22 prompts, 1024 new tokens) and 8 (88 prompts, 512), one warm pass and two timed ones, against the same launch without the speculative flags; `scripts/bench_context.py` at 1k to 30k tokens | `validation.measured.speed`, `long_context`: reported, not claimed (below) |
-| requests | `scripts/request_smoke.py --port <spec> --ref-port <no speculation>`, both servers started with `SGLANG_ROCM_GDN_ONLINE_MXFP4=0` (KI-008): the bounds of its two logprob cases were measured there | 23 of 23 cases in each of the 7 configurations it ran on (`references/results.md` §5) |
+| requests | `scripts/request_smoke.py --port <spec> --ref-port <no speculation> --image refused` (Invariant 6), both servers started with `SGLANG_ROCM_GDN_ONLINE_MXFP4=0` (KI-008): the bounds of its two logprob cases were measured there | 23 of 23 cases in each of the 7 configurations it ran on (`references/results.md` §5) |
 
 - A diagnosis, not a gate (`../../validation_doctrine.md`, *G2 compares scores, not tokens*): the
   plugin's own acceptance compares tokens. Its `tools/greedy_parity.py run` sends 20 prompts greedily
@@ -252,6 +252,10 @@ SGLANG_USE_AITER=1 python3 -m sglang.launch_server --model-path "$MODEL" --tp-si
   about 500 trials to explain (Pitfalls, KI-007).
 - Engagement evidence in every gate: the `selected packaged MI355X cost profile` line, `accept len`
   above 1 with `cuda graph: True` in the decode log lines, `avg_spec_accept_length` in `/server_info`.
+- G1 is claimed in part. Shown: the plugin's contract and its tests against the PR head, and each path's
+  logprobs against float32 on `359daf808d`. Not shown: a standalone test of the split-KV tree mode
+  against the extend kernel on the PR head (the first version had twelve, which went with the PR's other
+  tests in the trim), and the accept length against the source's, which gives none for its recipe.
 - G5 is reported, not claimed. `../../perf_evaluation.md` takes a speed measured next to another job as
   no evidence, and these were: the two arms ran at the same time, each on its own GPU, and other users'
   jobs ran on the node's other GPUs during part of the runs. Repeats agreed within about 2%, and the
@@ -322,8 +326,9 @@ main has since brought the state scatter's `skip_ssm` itself).
 
 - TP1, bf16, Qwen3.8-27B only. No FP8 KV cache (the tree verify falls back to the extend kernel), no
   FlashInfer wiring, no Mamba2 verify extension, no sampled tree.
-- G5 is not claimed: no speed was measured alone (Validation recipe), nor on the source's prompt set.
-  G3 and G4 were not run.
+- G1 is claimed in part, and G5 is not claimed: the tree kernel has no standalone test on the PR head,
+  and no speed was measured alone, nor on the source's prompt set (Validation recipe). G3 and G4 were
+  not run.
 - The plugin needs its adapter patch to run on main, and the patch is not published with the PR: until
   the plugin follows main, the PR's test runs only where that patch is.
 - Sampled requests under tree verify are close to greedy on HIP (`../../platforms/rocm.md`).

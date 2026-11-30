@@ -17,7 +17,8 @@
 # /health (knowledge/env_hygiene.md, Servers).
 #
 # Environment:
-#   MODEL, DRAFT        local directories (the plugin reads both config.json files to pick its cost profile)
+#   MODEL, DRAFT        local directories (the plugin reads both config.json files to pick its cost profile).
+#                       The recipe passes --trust-remote-code: give it directories whose code you have read
 #   EAGLE_HARNESS       the plugin's checkout, with eagle_harness.egg-info/entry_points.txt (SKILL.md, Launch
 #                       configuration); not needed for nospec
 #   SGLANG_TREE         an sglang checkout to run instead of the installed one (its python/ goes on PYTHONPATH)

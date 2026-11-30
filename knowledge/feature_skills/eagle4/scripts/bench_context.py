@@ -11,6 +11,9 @@ chunk to the first request's last one), as the tokens all of them produced in it
 The prompts are generated text (no data set): a context is "about N tokens", and each line prints the
 prompt tokens the server counted. A context that fails (too long for the server, an aborted request, no
 window in which all requests decode) is told and skipped, and the exit status is then 1.
+
+A speed is a measurement only with no other job on any GPU of the machine, and with a server log that shows
+no out-of-memory retraction and no kernel compiled inside the measured run (knowledge/perf_evaluation.md).
 """
 
 from __future__ import annotations

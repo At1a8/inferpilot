@@ -84,4 +84,4 @@ skills:
     model_arch: [qwen3_5]          # Qwen3.8-27B (hybrid: GDN and attention layers) with the EAGLE-Corp/Qwen3.8-27B-EAGLE4 draft, through the eagle-harness plugin
     platforms: [rocm-gfx950]
   depends_on: [sgl-project/sglang#45750, vllm-project/vllm#63028]
-  validation_status: validated     # G0, G1, G2 on a604cf6dff and again on the PR head; G5 reported, not claimed (speeds measured next to other jobs); G3, G4 not run
+  validation_status: validated     # G0 and G2 on a604cf6dff and again on the PR head; G1 in part (no standalone test of the tree kernel on the PR head); G5 reported, not claimed (speeds measured next to other jobs); G3, G4 not run
