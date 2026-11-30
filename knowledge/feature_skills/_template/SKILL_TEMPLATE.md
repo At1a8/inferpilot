@@ -18,8 +18,8 @@ reference_pr: ""                    # the PR that landed this plan, if any
 # ---- what the gates must show ----
 expects:
   accuracy: REPLACE                 # e.g. "GSM8K within 0.01 of baseline"
-  long_context: REPLACE             # G3's long-context test, e.g. "NIAH pass rate within baseline spread"
-  stability: REPLACE                # G3's stability run, e.g. "no crash; failure taxonomy equal to same-pattern baseline"
+  long_context: REPLACE             # e.g. "NIAH pass rate within baseline spread"
+  stability: REPLACE                # e.g. "no crash; failure taxonomy equal to same-pattern baseline"
   perf: REPLACE                     # e.g. ">= +20% output tok/s vs <reference> at equal HBM"
 # ---- validation record (fill from real runs; never estimate) ----
 validation:

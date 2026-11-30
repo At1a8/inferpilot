@@ -130,8 +130,8 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    task without a `model_path` stops before any fix: prepare only what its reproduction needs, and
    render nothing.
    - **InferPilot's templates** (`task_definition.md` §1.2). The scripts the task brings
-     (`server_script`, `client_script`, `accuracy_script`, and `output_script` and
-     `long_context_script`, for which there is no template) run as given. From
+     (`server_script`, `client_script`, `accuracy_script`, and `output_script`, for which there is
+     no template) run as given. From
      `templates/harness/` into `RUN_DIR/scripts/`, render only the
      server or the client the user answered `template` for, and `accuracy.sh` unless the task brings an
      `accuracy_script`: `python3 <inferpilot_dir>/scripts/harness.py
@@ -360,17 +360,13 @@ that fails.
    A/B round on the task's workload (`perf_evaluation.md` §3). A result that misses is reproduced at
    most twice and judged on the median. The feature's knobs take the values of the target PR or design;
    only with `tune` on are they chosen by measurement (`perf_evaluation.md` §3).
-6. Workload stress: G3 is a criterion only with `stress` on (`validation_doctrine.md`: its stability
-   run, the run's `client_script` run back to back for more than 48 hours, and before it the task's
-   `long_context_script`, when the task names one). With the field off, G3's row says `not run: not
-   asked` and is no criterion; never add it from the kind of change, nor from `goal`. The row names
-   the workload the stability run keeps up, the task's at its highest concurrency, and says so when
-   the feature does not engage on it: the run then shows the server's stability, not the feature
-   path's. Where the task names a `long_context_script`, the row names that script as well and the
-   concurrencies it runs at, two or more, and says so when the feature does not engage on its
-   prompts: the test then shows the server's long-context path, not the feature's. Where the task
-   names none, the row says that G3 has no long-context test: nothing in it then judges the outputs
-   of the long-context path.
+6. Workload stress: G3 is a criterion only with `stress` on (`validation_doctrine.md`: the run's
+   `client_script`, on long prompts, run back to back for more than 48 hours). With the field off,
+   G3's row says `not run: not asked` and is no criterion; never add it from the kind of change, nor
+   from `goal`. G3's row names the workload it keeps up, the task's at its highest concurrency, with
+   the prompt and answer lengths the client runs, and says so when the feature does not engage on
+   it: G3 then shows the server's stability, not the feature's long-context path. It is one test:
+   the row names no long-context test beside it.
 
 Return:
 
@@ -436,11 +432,11 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   run's `client_script` is a `fallback_client.sh`), has its own record beside it, `fallback_client.json`:
   give the lengths and the concurrency it measured with from there, or from the script itself when
   it was written by hand at Spec.
-- G3 (`stress`): give its verdict part by part (the verify engineer's `gates`, the ledger): the
-  long-context test, or that the task named none, and the stability run with the commit it ran on.
-  The stability run happens once in a run: when the branch's head is a later commit, say near the top
-  that the code handed over has not been through the stability run, and since which commit. One that
-  failed where the baseline failed too is reported as failed, with the known issue.
+- G3 (`stress`): give its verdict with the commit it ran on and the load it kept up, the prompt and
+  answer lengths and the concurrency (the verify engineer's `gates`, the ledger). It runs once in a
+  run: when the branch's head is a later commit, say near the top that the code handed over has not
+  been through G3, and since which commit. A G3 that failed where the baseline failed too is reported
+  as failed, with the known issue.
 - A Design phase with the verdict `auto_approved` (`auto_approve_design`): no human approved the
   design. Say so near the top, with what the architect wanted a human to review, so the PR's reviewer
   checks it there.

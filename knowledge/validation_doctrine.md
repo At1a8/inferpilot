@@ -15,7 +15,7 @@ Which of these gates a task needs, how its acceptance criteria are written and w
 | G0 feature off | the change is inert when disabled | baseline suites on the feature branch with the switch off |
 | G1 unit / oracle | each new kernel or data structure does what it claims, and a port's own metric agrees with its source's | standalone tests vs a reference implementation, each able to fail: on the parent commit when the change alters behaviour, on a copy of the change broken in one way when it keeps behaviour (`reward_hacks.md` T1); for a port with a value to compare with, the feature's own metric (accept length for speculative decoding) against the source's, on the source's prompts and settings |
 | G2 accuracy | quality stays within its budget | every set at most 1 point below the baseline, once per arm (`scripts/eval_accuracy.sh`, evalscope): gsm8k (1319) by default; gpqa_diamond (198) and simple_qa (4326, LLM judge) as well when the user's request or goal says the change may lose accuracy; a set that misses its budget is reproduced at most twice and judged on the median; for the fix of a model that answers no text questions, the task's own output comparison in their place (`output_script`) |
-| G3 workload stress | the server holds the task's workload under stress: no crash, hang or out-of-memory under sustained load, and throughput and memory hold; where the task brings a long-context test, the feature's own data path is exercised and correct on it | when the task asks (`stress`): the task's performance test at high concurrency on long prompts, run back to back for more than 48 hours (`scripts/stability.sh`); before it, when the task names one, the task's own long-context test (`long_context_script`), needle-in-a-haystack, single and multi-needle |
+| G3 workload stress | no crash, hang or out-of-memory under sustained load on long prompts; throughput and memory hold | when the task asks (`stress`): the task's performance test at high concurrency on long prompts, run back to back for more than 48 hours (`scripts/stability.sh`) |
 | G5 performance | the claimed benefit exists on the task's workload, and a change that claims none is no slower there; the guards the task names hold | see `perf_evaluation.md`; a held-out point, more guards and sweeps only when the task asks (`held_out`, `guards`, `sweep`) |
 
 Notes per gate:
@@ -43,18 +43,19 @@ Notes per gate:
   tail goes unanswered and there is no score. Run both arms with `BATCH` at the server's limit
   (`templates/harness/accuracy.sh` reads it): the score is the same, the timeouts are gone (sglang
   #53652: 1319/1319 answered on each arm at batch 1).
-- **gsm8k first.** gsm8k (1319) runs before every other gate, and a blocking failure ends the round: an
-  hour of long-context runs on a build that already fails accuracy is wasted. Other data sets run last,
+- **gsm8k first.** gsm8k (1319) runs before every other gate, and a blocking failure ends the round: two
+  days of load on a build that already fails accuracy are wasted. Other data sets run last,
   one after another, only when the goal or the matrix asks. No gate has a fixed time cap: every limit
   comes from this run's measurements of healthy runs, never from the arm that fails (an issue's or a
   failing test's baseline), and a hang is judged on progress (`roles/verify_engineer.md`). A report-only
   item that misses is reported, never investigated, and stops nothing.
 - **G2 does not prove a long-context feature works.** Short prompts may never engage it (HiSparse V2
   only admits requests longer than its 5120-token reservation; GSM8K prompts are ~1k tokens). G2 is a
-  regression check for the non-feature path; G3 must exercise the feature path, and its long-context
-  test is what judges the outputs of that path. When G3 is not run, or runs without a long-context
-  test, nothing has checked those outputs, and the report says so: G3 as `not run`, or as run with no
-  long-context test.
+  regression check for the non-feature path. G3 engages the feature path, on long prompts, and shows
+  that the server holds the load: it judges no outputs. What judges the outputs of that path is an
+  accuracy set whose prompts reach it, which the user's request or `goal` names (`longbench_v2`;
+  `acceptance.md` §1.1), or G1's oracle test. Where a task has neither, nothing has checked those
+  outputs, whatever G2 and G3 show.
 - **G2 compares scores, not tokens.** Outputs need not match the baseline token for token: batch
   composition, kernel choice and speculative verification all flip near-ties, and chasing those flips
   costs runs without finding a defect. A token comparison is a diagnosis aid (the failure taxonomy
@@ -108,7 +109,7 @@ Notes per gate:
   an output comparison: the task's own test, its `output_script`, puts the same inputs with the same
   seeds to the base and to the fix, each once, and compares what comes back, by the measure and
   within the tolerance the script fixes (the PSNR of two images, the word error rate of a
-  transcript, the cosine of two embeddings). The test is the user's, as G3's is: InferPilot has no
+  transcript, the cosine of two embeddings). The test is the user's: InferPilot has no
   template for one, and no role writes one in its place. Setup says what the model is, and a task
   that can reach a fix on such a model without the script is asked for it then, before anything
   else runs. Setup judges by the model's files and the command that serves it, and can be wrong:
@@ -166,56 +167,48 @@ Notes per gate:
 - **Harness:** evalscope for every set, through `scripts/eval_accuracy.sh`, which samples every run
   afresh (never evalscope's cache), flushes the prefix cache before each set and reads the accept length
   after it; both arms use the same settings.
-- **G3 runs only when the task asks.** It is part of no task by default: its two days, and the
-  repeated runs of a long-context test, are spent only when the task sets `stress`, a field of the
-  task definition that is off by default (`templates/task_definition.md`). The intake sets it when the
-  user's request asks for the gate; no role infers it from the kind of change, and `goal` does not
-  turn a gate on. A gate the task did not ask for is reported `not run: not asked`.
-- **G3 is one gate with two parts, where there were two gates.** Long context and stability were G3
-  and G4, each with a field of its own (`long_context`, `stability`). Both ran only on request, and
-  both put the task's own workload to the server under stress, by the task's own scripts: they are one
-  gate, the workload stress test, which one field turns on. Its stability run is what G4 was, the
-  task's performance test kept up for more than 48 hours. Its long-context test is what G3 was, the
-  task's own test of outputs on long prompts, run when the task names one. The gate has one result,
-  which says how each part ended, and passes when every part that ran passes. There is no G4 now, and
-  the number is given to no other gate: a ledger, a report or a feature skill written before reads as
-  it was written, its G3 this gate's long-context test and its G4 this gate's stability run. A
-  definition that still sets `long_context` or `stability` is asked whether the run should include the
-  gate. Neither field is read as `stress`: a task that asked for its long-context test alone would be
-  given a load of more than two days.
-- **G3's long-context test is the task's own.** The task names it: its `long_context_script`,
-  needle-in-a-haystack prompts, single and multi-needle, long enough for the feature's path (next
-  notes). It runs unchanged on the baseline and on the change, in the same pattern, before the
-  stability run: a build that fails it is not kept under load for two days. InferPilot has no template
-  for a long-context test, and no role writes one in its place or changes the task's. Its prompts,
-  their lengths, the needles and the scoring are the user's, as a client's workload is. Where the
-  feature does not engage on them, the report says that the test showed the server's long-context
-  path, not the feature's. A task with `stress` on that names no script is not asked for one: G3 then
-  runs without a long-context test, and the report says that nothing in it judged the outputs of the
-  long-context path. A value that names no script (a path of blanks, `template`) is asked about.
-- **G3's stability run is the task's performance test, run back to back for more than 48 hours.** One
-  server, not restarted, under the run's performance client (the task's `client_script`, or InferPilot's
-  `perf.sh` on the task's workload), one pass after another, at the highest concurrency of the task's
-  workload: `scripts/stability.sh` runs it and writes one line per pass, with the client's result and
-  the memory in use. It is one run, not repeated and not taken to other concurrencies, after everything
-  else in its round. `perf.sh` keeps its concurrency full within a pass; the server is idle only while
-  one pass ends and the next starts, and the lines show how much of the run was under load. The server,
-  the client and the workload are the task's to bring: the user asked for G3, so a task with `stress`
-  on that lacks its `server_script` or its `client_script` is asked for it, in any mode, and no
-  template is taken for it. InferPilot's client is the run's load only where the task names it and
-  gives the workload it runs, never on lengths and a concurrency of its own. The load that shows most
-  is long prompts at high concurrency, on which the feature engages. Where it does not engage, the
-  report says that the run showed the server's stability, not the feature path's.
-- **The stability run passes on what it shows.** The server neither crashes, hangs nor runs out of
-  memory, no request fails, and nothing drifts: not the client's throughput, nor the memory in use on
-  the run's GPUs or on the host. Each hour of the run has one value of throughput and one of memory:
-  the median of the passes that ended in it, the first pass left out as warm-up. The median of the last
-  6 hours' values is no lower in throughput, and no higher in memory, than the median of the first 6
-  hours' by more than the range of those first 6 values. The spread of the whole run is no measure of a
-  drift: the drift is inside it. Throughput against the baseline is G5's.
-- **A failed stability run gets its baseline control in the same round, and stays failed.** The verify
-  engineer runs the same test on the baseline, for its full length unless the baseline fails sooner,
-  and the round asks for the time of both runs before it starts: no later call has two days
+- **G3 runs only when the task asks.** It is part of no task by default: its two days are spent
+  only when the task sets `stress`, a field of the task definition that is off by default
+  (`templates/task_definition.md`). The intake sets it when the user's request asks for the gate; no
+  role infers it from the kind of change, and `goal` does not turn a gate on. A gate the task did not
+  ask for is reported `not run: not asked`.
+- **G3 is one test, where there were two gates.** Long context and stability were G3 and G4, each
+  with a field of its own (`long_context`, `stability`): the task's own long-context test
+  (`long_context_script`), repeated at several concurrencies, and its performance test kept up for
+  more than 48 hours. Both ran only on request, and both put the task's workload to the server under
+  stress. They are one test now, the workload stress test: long prompts kept up for more than 48
+  hours, which one field turns on. There is no long-context test beside it, and no G4: the number is
+  given to no other gate, so that a ledger, a report or a feature skill written before reads as it
+  was written. A definition that still sets `long_context` or `stability` is asked whether the run
+  should include the gate. Neither field is read as `stress`: a task that asked for its long-context
+  test alone would be given a load of more than two days. A `long_context_script` such a definition
+  names is not run, and the run says so.
+- **G3 is the task's performance test, run back to back for more than 48 hours.** One server, not
+  restarted, under the run's performance client (the task's `client_script`, or InferPilot's `perf.sh` on
+  the task's workload), one pass after another, at the highest concurrency of the task's workload:
+  `scripts/stability.sh` runs it and writes one line per pass, with the client's result and the memory
+  in use. It is one run, not repeated and not taken to other concurrencies, after everything else in
+  its round. `perf.sh` keeps its concurrency full within a pass; the server is idle only while one pass
+  ends and the next starts, and the lines show how much of the run was under load. The server, the
+  client and the workload are the task's to bring: the user asked for G3, so a task with `stress` on
+  that lacks its `server_script` or its `client_script` is asked for it, in any mode, and no template is
+  taken for it. InferPilot's client is G3's load only where the task names it and gives the workload
+  it runs, never on lengths and a concurrency of its own. The load is long prompts at high
+  concurrency, on which the feature engages: concurrency 1 often passes where concurrency 8–32
+  fails, since the batch-level interactions are where bugs live. The long context is the workload's
+  own, and no test beside it: the result gives the prompt and answer lengths the client ran. Where
+  the feature does not engage on them, the report says that G3 showed the server's stability, not
+  the feature's long-context path.
+- **G3 passes on what its run shows.** The server neither crashes, hangs nor runs out of memory, no
+  request fails, and nothing drifts: not the client's throughput, nor the memory in use on the run's
+  GPUs or on the host. Each hour of the run has one value of throughput and one of memory: the median of
+  the passes that ended in it, the first pass left out as warm-up. The median of the last 6 hours'
+  values is no lower in throughput, and no higher in memory, than the median of the first 6 hours' by
+  more than the range of those first 6 values. The spread of the whole run is no measure of a drift: the
+  drift is inside it. Throughput against the baseline is G5's.
+- **A failed G3 gets its baseline control in the same round, and stays failed.** The verify engineer
+  runs the same test on the baseline, for its full length unless the baseline fails sooner, and the
+  round asks for the time of both runs before it starts: no later call has two days
   (`roles/verify_engineer.md`). The control says whose the failure is, never that there was none: a
   server that did not hold the load is not reported as stable. The failure is the baseline's too only
   when the control shows the same failure at a comparable time: the same signature for a crash, a hang
@@ -225,14 +218,12 @@ Notes per gate:
   about this failure. The investigator makes the call: with `baseline_bug` it records a known issue, and
   G3 is reported as failed with that issue, without blocking the change; a failure that is the change's
   is investigated; where the two runs do not allow the call, the verdict is `inconclusive`, and the run
-  stops for a human. The long-context test is judged as any other suite is, over its repeated runs: a
-  failure at the baseline's rate does not fail it (*Same-pattern baseline control*).
-- **The stability run happens once in a run, and its result names its commit.** A later Verify round
-  does not run it again, on that commit or on a later one: after a review's change it would cost two
-  more days, which the task did not ask for. The round reports the result with the commit it was
-  measured on, and when the commit under test is another, says that this commit has not been through
-  the stability run. Only a stability run whose failure was the change's is run again, on the fix. The
-  long-context test runs in every round, on the commit the round verifies.
+  stops for a human.
+- **G3 runs once in a run, and its result names its commit.** A later Verify round does not run it
+  again, on that commit or on a later one: after a review's change it would cost two more days, which
+  the task did not ask for. The round reports the result with the commit it was measured on, and when
+  the commit under test is another, says that this commit has not been through G3. Only a G3 whose
+  failure was the change's is run again, on the fix.
 - **G3 must be sized so the feature engages.** For a memory-tier feature that means total context
   well above the device pool (force eviction/demotion), and concurrency high enough that several engaged
   requests decode in the same batch. Log the engagement (e.g. demotion counters) and attach it.
@@ -270,8 +261,6 @@ Notes per gate:
   config's own 5e6: a correction, but a behaviour change outside the task's case, which this comparison
   would have reported and only the review's reading found. A short greedy smoke is a weak check here:
   one of three default-rope runs with identical built configs gave a different 16-token text.
-- **Run G3's long-context test at more than one concurrency.** Concurrency 1 often passes when
-  concurrency 8–32 fails; the batch-level interactions are where bugs live.
 - **G5 for a feature.** Every feature is measured against the baseline, whether it claims a gain or
   not. Whoever reviews a new feature asks what it does to accuracy and to speed, so its pull request
   shows both on the feature's scenarios: G2 and G5. A feature that claims a gain shows it there, beyond
@@ -377,8 +366,8 @@ How to tell them apart quickly:
 ## Noise characterization
 
 - Repeat every configuration **≥4 times** (≥6 when hunting an intermittent failure) and report the
-  distribution, e.g. `27/32, 31/32, 32/32, 25/32`, not an average. G3's stability run is the exception:
-  one run of more than 48 hours.
+  distribution, e.g. `27/32, 31/32, 32/32, 25/32`, not an average. G3 is the exception: one run of more
+  than 48 hours.
 - Use the same prompts in every configuration (fixed seed) and flush the prefix cache between runs.
 - A configuration "fixes" an intermittent failure only when its failing-run rate is clearly below the
   baseline rate; one clean run after three failing runs is not evidence.
@@ -395,11 +384,11 @@ Before instrumenting any failure, reproduce **the same scheduling pattern on bas
    pool with `--max-total-tokens`, send the same prompts in the same waves.
 3. Compare the failure taxonomy over repeated runs. Only a difference beyond the noise is attributable
    to the feature; a failure present on baseline goes to `known_issues.md` and the feature is judged on
-   the remainder. G3's stability run keeps its verdict even so: a failure the baseline shares does not
-   block the change, and G3 is still reported as failed (*Notes per gate*). One failure is never the
-   baseline's to keep: the one a fix is there to fix (an issue's reproduction, a CI failure's failing
-   test or the score it must restore). The base shows it by definition, and its showing with the fix
-   as well means that the fix does not fix.
+   the remainder. G3 keeps its verdict even so: a failure the baseline shares does not block the change,
+   and G3 is still reported as failed (*Notes per gate*). One failure is never the baseline's to keep:
+   the one a fix is there to fix (an issue's reproduction, a CI failure's failing test or the score it
+   must restore). The base shows it by definition, and its showing with the fix as well means that the
+   fix does not fix.
 
 Also run the **original upstream code** (an untouched checkout of the framework) when the branch carries
 other people's commits, so a failure can be pinned to "framework", "dependency PR" or "this change".
@@ -419,9 +408,8 @@ A debugging check that reports a false positive costs as much as a missed bug.
 The `hisparse-v2` skill records concrete settings and expected numbers; in short:
 
 - **G2:** gsm8k, all 1319 questions, once, with `scripts/eval_accuracy.sh` (its default set).
-- **G3, the long-context test:** NIAH single-needle and 8-needle prompts of ~30–37k tokens at
-  concurrency 1, 8 and 16.
-- **G3, the stability run:** not yet run there under this rule (`scripts/stability.sh` on the run's
-  performance client for more than 48 hours). What the skill records in its place is an earlier rule's:
-  short runs, at least four, of 32 prompts × ~37k tokens with 8 needles at concurrency 32, with the
-  same-pattern baseline control.
+- **G3:** not yet run there under this rule (`scripts/stability.sh` on the run's performance client for
+  more than 48 hours). What the skill records in its place are the earlier rules': long-context
+  retrieval, NIAH single-needle and 8-needle prompts of ~30–37k tokens at concurrency 1, 8 and 16, and
+  short stress runs, at least four, of 32 prompts × ~37k tokens with 8 needles at concurrency 32, with
+  the same-pattern baseline control.

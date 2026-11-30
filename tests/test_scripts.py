@@ -3321,14 +3321,14 @@ class HarnessTest(unittest.TestCase):
 
 
 class StabilityTest(unittest.TestCase):
-    """scripts/stability.sh, the load of G3's stability run, with a fake client and a fake DRM tree: the client
-    run back to back, one line a pass, until the hours have passed or a pass fails."""
+    """scripts/stability.sh, G3's load, with a fake client and a fake DRM tree: the client run back to back,
+    one line a pass, until the hours have passed or a pass fails."""
     SCRIPT = SCRIPTS / "stability.sh"
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.out = self.tmp / "logs" / "g3_stability_feature"
+        self.out = self.tmp / "logs" / "g3_feature"
         drm = self.tmp / "drm"
         for card, used in (("card1", "1000"), ("card2", "2000")):
             (drm / card / "device").mkdir(parents=True)
@@ -3408,8 +3408,8 @@ class StabilityTest(unittest.TestCase):
         self.assertIn("bash <inferpilot_dir>/scripts/stability.sh <client_script>", role)
         for name in ("PORT", "OUT_DIR", "HOURS", "CONCURRENCY"):
             self.assertRegex(role, r"`%s[=`]" % name, "the role does not give stability.sh its %s" % name)
-        # the two parts of G3 write to directories of their own: the long-context runs to g3_<arm>_c<n>_<run>
-        self.assertIn("`OUT_DIR=RUN_DIR/logs/g3_stability_<arm>`", role, "the stability run has no directory of its own")
+        self.assertIn("`OUT_DIR=RUN_DIR/logs/g3_<arm>`", role, "the role does not say where an arm's passes go")
+        self.assertNotIn("g4_<arm>", role, "the role still writes G3's passes to the directory of a gate that is gone")
 
 
 def git(*args, cwd=None):

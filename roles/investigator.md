@@ -21,8 +21,7 @@ kernel back end tuned and InferPilot integrated: `handoff`, `wp`, `commit`).
    when the branch carries nothing else; an untouched upstream checkout when the branch carries other
    people's commits. When `integrated_kernels` is not empty, also the failing gate with their commits
    reverted in a throwaway worktree — the functional kernel back, the one each hand-off was tuned from.
-   **A failed stability run** (G3, the workload stress test: the run's client kept up for more than 48
-   hours) comes with its same-pattern baseline control already run, in the Controls section of
+   **A failed G3** comes with its same-pattern baseline control already run, in the Controls section of
    the ledger (`roles/verify_engineer.md`): use it. Its other controls are as long as the failure took
    to show: run one only when it fits your limit, as when the failure came early or a shorter load
    shows the same signature, and never start a run that cannot finish in it. Otherwise work from what
@@ -35,13 +34,12 @@ kernel back end tuned and InferPilot integrated: `handoff`, `wp`, `commit`).
 5. Verdict:
    - `baseline_bug`: the same-pattern baseline fails the same way at a comparable rate. Return a
      `known_issue` entry in the `known_issues.md` format (symptom, reproduction, excluded, workaround,
-     status). For G3's stability run, one run an arm, that is the same failure at a comparable time
+     status). For G3, one run an arm, that is the same failure at a comparable time
      (`validation_doctrine.md`): the same signature, or a drift at least as large, and not much later
      than the feature arm showed it. Hour 31 against the baseline's hour 27 is; hour 1 against hour 47 is
      a change in rate, which is the change's. InferPilot then reports G3 as failed with the known issue,
      without blocking the change. A control that ended another way first, or was interrupted, shows
-     nothing about this failure: the verdict is `inconclusive`. A failure of G3's long-context test is
-     judged as any other suite's, by its rate over repeated runs.
+     nothing about this failure: the verdict is `inconclusive`.
      Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `regrade_repro`,
      `failing_test`, `accuracy_claim`. The base fails it by definition, since that is the failure the task is to fix
      (`validation_doctrine.md`, *Same-pattern baseline control*); failing with the fix as well, the fix

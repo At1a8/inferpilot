@@ -66,8 +66,7 @@
 |---|---|---|---|---|---|
 | G1 | | | | | |
 | G2 | | | | | |
-| G3, the long-context test (when the task names one) | | | | | |
-| G3, the stability run | | | | | |
+| G3 | | | | | |
 | G5 | | | | | |
 
 ## 11. Risks

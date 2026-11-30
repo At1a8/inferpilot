@@ -1,9 +1,8 @@
 #!/bin/bash
-# The load of G3's stability run (the workload stress test, knowledge/validation_doctrine.md): the run's
-# performance client, run back to back against one server until HOURS have passed. The pass then in progress
-# finishes, so the load lasts longer than HOURS.
+# G3's load (knowledge/validation_doctrine.md): the run's performance client, run back to back against one
+# server until HOURS have passed. The pass then in progress finishes, so the load lasts longer than HOURS.
 #
-#   PORT=30000 OUT_DIR=RUN_DIR/logs/g3_stability_feature HOURS=48 CONCURRENCY=64 \
+#   PORT=30000 OUT_DIR=RUN_DIR/logs/g3_feature HOURS=48 CONCURRENCY=64 \
 #     bash scripts/stability.sh RUN_DIR/scripts/perf.sh
 #
 # The client is the task's client_script, or InferPilot's templates/harness/perf.sh as rendered for the

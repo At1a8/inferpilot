@@ -15,7 +15,7 @@ until it does, the director and the reviewer apply this document by hand.
 | Correctness | the change does what it claims, and nothing when it is off | G0 feature off (a change with a switch), G1 unit / oracle, startup rejection of unsupported combinations; parity with a reference implementation for a new model, kernel or refactor (§1.1) |
 | Accuracy | model outputs keep their quality, or lose no more than a declared budget | §1.1 |
 | Performance | the claimed gain exists, and nothing else regresses | gain items and guard items, §1.2 |
-| Stability | no crash, hang or leak, under pressure and over time | G3's stability run, when the task asks (`stress`): the task's performance test at high concurrency on long prompts, run back to back for more than 48 hours, with no crash, hang or failed request and with throughput and memory flat (`validation_doctrine.md`); cancelled requests, oversized inputs, out-of-memory fallback; a restart; injected faults for a feature that spans instances, a network or storage (a timeout, a peer down, a backend unavailable): requests fail cleanly and nothing hangs |
+| Stability | no crash, hang or leak, under pressure and over time | G3, when the task asks (`stress`): the task's performance test at high concurrency on long prompts, run back to back for more than 48 hours, with no crash, hang or failed request and with throughput and memory flat (`validation_doctrine.md`); cancelled requests, oversized inputs, out-of-memory fallback; a restart; injected faults for a feature that spans instances, a network or storage (a timeout, a peer down, a backend unavailable): requests fail cleanly and nothing hangs |
 | Compatibility | other platforms, features and configurations behave as before | the CUDA path untouched by a HIP change (`pr_playbook.md`); the combinations in `composability.md`; the platform matrix the task asks for |
 | Engineering | upstream can take it | lint, tests registered in CI, docs, the PR description (`pr_playbook.md`), upstream CI green, a maintainer's approval |
 | Requirement | the requester's own definition of done | §1.3 |
@@ -59,9 +59,10 @@ Two rules hold across the dimensions:
   measured whatever its fix changes, a fix to the test alone included: G2 reads the score the fix
   must restore, with the failing test's own measurement, and a threshold moved in the test restores
   nothing (`validation_doctrine.md`, *G2 for an accuracy problem in CI*).
-- **Capability suites**, for what the change touches: long context (needle-in-a-haystack: G3's
-  long-context test, when the task asks with `stress`, on the task's own test, its
-  `long_context_script`), reasoning (GPQA, AIME), tool calls, multimodal input.
+- **Capability suites**, for what the change touches: long context (a long-context set that the
+  user's request or `goal` names: `longbench_v2` through `eval_accuracy.sh`, or the task's own
+  through its `accuracy_script`; G3 keeps long prompts under load and judges no outputs), reasoning
+  (GPQA, AIME), tool calls, multimodal input.
 - **Parity with a reference**, for a new model, a new kernel or a refactor: logprobs or the KL
   divergence against the reference implementation (Hugging Face, or the model's official one) on a fixed
   prompt set, and the official benchmark scores matched. sglang's own skills do this
@@ -183,8 +184,8 @@ this form after the fact:
   warm-up (`perf_evaluation.md` §3). A result that misses its expectation (accuracy below its budget,
   no performance gain, a slowdown where none is claimed) is reproduced at most twice, so three results
   at most, and the verdict is their median. Failure rates at least 4 per configuration
-  (`validation_doctrine.md`); G3's stability run one run of more than 48 hours; a flaky test passes in
-  every one of at least 10 runs.
+  (`validation_doctrine.md`); G3 one run of more than 48 hours; a flaky test passes in every one of at
+  least 10 runs.
 - **Distribution tests** (a goal that claims a sampler or a verification change keeps the target
   distribution exactly): per tested prompt, compare the sampled tokens with the target distribution
   using a stated test, sample size and significance level, e.g. a chi-square test on at least 10,000
