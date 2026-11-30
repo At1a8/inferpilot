@@ -5215,7 +5215,7 @@ const scenarios = [
     check(asked.result.status === 'ready_for_review' && sp && sp.ins.stress === true, 'on for the spec when the task sets it');
     check(ve && ve.ins.stress === true, 'on for the verify engineer, which runs G3 only then');
     check(ve && ve.ins.client_script === '/s/client.sh' && ve.ins.server_script, `which is given the client G3 keeps up, and the server: ${ve && ve.ins.client_script}`);
-    check(asked.result.task_def.stress === 'true', `the definition the run records has the field: ${JSON.stringify(asked.result.task_def)}`);
+    check(asked.result.task_def.stress === true, `the definition the run records has the field, as the word it is: ${JSON.stringify(asked.result.task_def)}`);
     check([sp, ve].every((c) => c && !gone(c).length), `with the gate on, no role is given a long-context test either: ${JSON.stringify([sp, ve].map((c) => c && gone(c)))}`);
   }],
   ['perf: measured win to a PR', async () => {
@@ -6272,6 +6272,49 @@ const scenarios = [
     check(answers.length === 2 && answers[0] === 'yes', `"yes" does not match the schema, and the intake answers again: ${JSON.stringify(answers)}`);
     const ve = r.calls.find((c) => c.key === 'verify_engineer:verify');
     check(ve && ve.ins.stress === true, 'the gate the request asked for is on');
+  }],
+  ['intake: the caller\'s word on the gate reaches the Intake as true or false, and an answer that copies it passes the schema', async () => {
+    // The Intake's schema takes the word as true or false and in no other form. " true " and "TRUE" are the word
+    // too (stressWord): given to the Intake as written, an answer that copied the field would fail the schema as a
+    // whole, and the reading of the request would be lost with it. So the Intake is given the word itself.
+    const copies = (seen) => ({ 'intake:define': (ins) => {
+      seen.push({ given: ins.given, answers: ins.answers });
+      return { status: 'ready', questions: [], assumptions: ['read from the request'],
+        task_def: { ...ins.answers, ...ins.given, mode: 'feature', task: 'the task the request names', client_script: '/s/client.sh', server_script: '/s/server.sh' } };
+    } });
+    for (const [written, want] of [[' true ', true], ['TRUE', true], ['\ttrue\n', true], [' False ', false], ['FALSE', false], ['true', true], [false, false]]) {
+      for (const how of ['field', 'answer']) {
+        const seen = [];
+        const said = how === 'field' ? { stress: written } : { answers: { stress: written } };
+        const r = await run({ request: 'port this PR', mode: 'feature', ...said }, copies(seen), { schemaRetries: 0 });
+        const got = seen[0] && (how === 'field' ? seen[0].given.stress : seen[0].answers.stress);
+        check(seen.length === 1 && got === want, `the Intake is given ${JSON.stringify(written)} (${how}) as ${want}: ${JSON.stringify(seen[0])}`);
+        const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+        check(r.result.status !== 'needs_input' && r.result.task_def.task === 'the task the request names' && r.result.task_def.stress === want
+          && v && v.ins.stress === want && (r.result.assumptions || []).includes('read from the request'),
+          `its answer, which copies the field, passes the schema, and the reading of the request is kept (${JSON.stringify(written)}, ${how}): `
+          + `${r.result.status}, ${JSON.stringify(r.result.task_def)}`);
+      }
+    }
+    // A value that is no such word is not given to the Intake, which could only copy it into an answer the schema
+    // refuses. The reading of the request is kept, and the run asks about the value itself, once.
+    for (const [value, how] of [['yes', 'field'], [['true'], 'field'], [1, 'answer'], ['on', 'answer']]) {
+      const seen = [];
+      const said = how === 'field' ? { stress: value } : { answers: { stress: value } };
+      const r = await run({ request: 'port this PR', mode: 'feature', ...said }, copies(seen), { schemaRetries: 0 });
+      check(seen.length === 1 && !('stress' in seen[0].given) && !('stress' in seen[0].answers),
+        `${JSON.stringify(value)} (${how}) is not handed to the Intake: ${JSON.stringify(seen[0])}`);
+      check(r.result.status === 'needs_input' && eqList((r.result.questions || []).map((q) => q.field), ['stress'])
+        && r.result.task_def.task === 'the task the request names',
+        `and is asked about, with the reading of the request kept: ${r.result.status}, ${JSON.stringify(r.result.task_def)}`);
+    }
+    // Without a request the definition has the word itself as well, and so has what a rerun is handed.
+    const plain = await run({ mode: 'issue', task: 't', stress: ' TRUE ', server_script: '/s/server.sh' });
+    check(plain.result.task_def.stress === true, `the definition the run records has the word, not how it was written: ${JSON.stringify(plain.result.task_def.stress)}`);
+    // The Intake's own word is kept as the word too.
+    const reads = await run({ request: 'port this PR and run the workload stress test', mode: 'feature', task: 't' }, {
+      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', stress: 'true' } }) });
+    check(reads.result.task_def.stress === true, `the Intake's "true" is recorded as true: ${JSON.stringify(reads.result.task_def.stress)}`);
   }],
   ['intake: a request outside InferPilot is rejected with what to do instead', async () => {
     const r = await run({ request: 'push my branch and comment on the PR' }, {

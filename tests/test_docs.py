@@ -1338,6 +1338,20 @@ class StressGateTest(unittest.TestCase):
         self.assertEqual(len(re.findall(r"\b[Aa]\.stress\b", src)), 5,
                          "the field is read somewhere else than by stressWord and the check for a value that is no word")
         self.assertNotRegex(src, r"\bon\(\s*[Aa]\.stress\b", "the gate is turned on by another reading than the check's")
+        # The Intake's schema takes the word as true or false and in no other form. The caller's word reaches it as
+        # the word itself, however it was written: an answer that copied " true " would fail the schema as a whole,
+        # and the reading of the request would be lost with it. A value that is no such word is not handed to it.
+        for line, broken in (
+                ("  const worded = (def) => {\n    if (stressWord(def.stress) !== null) def.stress = stressWord(def.stress);\n"
+                 "    return def;\n  };\n  worded(given);\n  worded(answers);\n",
+                 "the caller's word on the gate is handed on as it was written, which the Intake's schema refuses when copied"),
+                ("  const toIntake = (def) => Object.fromEntries(Object.entries(def).filter(([k, v]) => k !== 'stress' || "
+                 "stressWord(v) !== null));\n", "a value that is no word on the gate is given to the Intake to copy"),
+                ("{ request, given: toIntake(given), answers: toIntake(answers), inferpilot_dir: INFERPILOT },\n",
+                 "the Intake is given the caller's fields with a stress its schema refuses"),
+                ("const read = worded(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {});",
+                 "the Intake's own word on the gate is recorded as it was written")):
+            self.assertIn(line, src, broken)
         self.assertIn("args.%s" % self.FLAG, src, "inferpilot.js's whenToUse does not name %s" % self.FLAG)
         for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
             self.assertIn(self.FLAG, table_names(text), "%s has no row for %s" % (name, self.FLAG))
@@ -1584,7 +1598,8 @@ class StressGateTest(unittest.TestCase):
                                        r"48 hours \| ", "%s gives G3 another load than the gate's: %s" % (name, line[:160]))
         self.assertGreaterEqual(rows, 3, "no feature skill has a row for G3")
         dsv41 = self.flat("knowledge/feature_skills/dsv41-prefill-cp/SKILL.md")
-        for said in ("4. Stress regression: #44730's case",
+        for said in ('stability: "not claimed; a short stress load faults without Fix 1:',
+                     "4. Stress regression: #44730's case",
                      "These are short loads, not G3: the task's client kept up for more than 48 hours is a run of its own",
                      "| stress regression (short loads, not G3) | WP 4's loads, and the same pattern on TP8 | not run on #43465; #44730 "
                      "faulted without Fix 1 and ran clean with it |",

@@ -15,7 +15,7 @@ reference_pr: "sgl-project/sglang#43465"
 expects:
   accuracy: "GSM8K (1319) with CP within 0.01 of TP alone"
   long_context: "not claimed: no NIAH run; GSM8K's ~1k-token prompts never reach a long prefix"
-  stability: "not claimed, and known to fail without Fix 1: a request group with no rows on a rank faults the FP4 prefill indexer kernel (#44730); neither main c86973c11c nor aiter (ROCm/aiter#6562, open) guards it"
+  stability: "not claimed; a short stress load faults without Fix 1: a request group with no rows on a rank faults the FP4 prefill indexer kernel (#44730); neither main c86973c11c nor aiter (ROCm/aiter#6562, open) guards it"
   perf: "100k input / 500 output, TP8 CP8 vs TP8: >= 1.2x total tok/s with lower TTFT and TPOT at concurrency 8-64"
 validation:
   status: validated                  # for the gates claimed: G2, G5 (G0, G1, G3 not claimed)

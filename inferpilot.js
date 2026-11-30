@@ -163,7 +163,8 @@ const TASK_DEF = S({
   kernel_backend_dir: str,
   kernel_backend_command: str,
   // set only when the request asks for the gate: true or false, as a word too; any other value ("yes", 1)
-  // is asked for again, since it would be read as off and the run would leave the gate out
+  // is asked for again, since it would be read as off and the run would leave the gate out. The caller's own
+  // word reaches the Intake as true or false, whatever it was written as (intakeStage): copied, it matches
   stress: { enum: [true, false, 'true', 'false', ''] },
 });
 const INTAKE = S({
@@ -453,6 +454,16 @@ async function intakeStage(raw) {
   const request = String(raw.request || '').trim();
   const given = pick(raw, TASK_KEYS);
   const answers = pick(asObject(raw.answers), TASK_KEYS);
+  // The word on G3 is kept as the word it is, true or false, however it was written (" true ", "TRUE"): in the
+  // definition the run records and hands on, and in what the Intake is given. The Intake's schema takes the word
+  // in no other form: an answer that copied the caller's " true " would fail it as a whole, and the reading of
+  // the request would be lost with it.
+  const worded = (def) => {
+    if (stressWord(def.stress) !== null) def.stress = stressWord(def.stress);
+    return def;
+  };
+  worded(given);
+  worded(answers);
   // A stop the caller set to nothing is the caller's word too: the result of a run whose stop was lifted hands
   // that on (next.rerun_with), and the stop the request's words name, which the Intake reads again, does not
   // come back over it. An answer does: an empty field is also how a value the run asked about makes room for one.
@@ -480,11 +491,15 @@ async function intakeStage(raw) {
     return { args: { ...raw, ...callers }, assumptions: unread() };
   }
   enter('Intake');
-  const res = await call('intake', 'define', { request, given, answers, inferpilot_dir: INFERPILOT }, INTAKE, 'intake');
+  // A value of stress that is no such word is not given to the Intake, which could only copy it into an answer
+  // that its schema refuses: the check below asks about it.
+  const toIntake = (def) => Object.fromEntries(Object.entries(def).filter(([k, v]) => k !== 'stress' || stressWord(v) !== null));
+  const res = await call('intake', 'define', { request, given: toIntake(given), answers: toIntake(answers), inferpilot_dir: INFERPILOT },
+    INTAKE, 'intake');
   // What the Intake returns is its reading, and the user's word on the model (text_model) is not its to give:
   // taken from its definition, the word would go into the run's record, and from there into a follow-up or a
   // rerun as the caller's own.
-  const read = res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {};
+  const read = worded(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {});
   // Nor does the Intake ask against that word. With the caller's word that the model answers text questions, a
   // question for its output comparison is not put: an Intake that takes the model for another kind, as Setup
   // did, would stop the run before Setup hears the word.
