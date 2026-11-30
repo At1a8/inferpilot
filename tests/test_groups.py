@@ -304,7 +304,7 @@ class RunAllTest(unittest.TestCase):
     def run_all(self, *args, fail=""):
         """Its exit status, the steps it ran as (ok or FAIL, name), the commands of those steps, and its output."""
         self.calls.write_text("")
-        r = subprocess.run(["bash", str(ROOT / "tests" / "run_all.sh"), *args], capture_output=True, text=True,
+        r = subprocess.run(["bash", str(ROOT / "tests" / "run_all.sh"), *args], capture_output=True, text=True, timeout=120,
                            stdin=subprocess.DEVNULL, env={"PATH": str(self.bin), "CALLS": str(self.calls), "FAKE_FAIL": fail})
         steps = re.findall(r"^(ok|FAIL) +(.*?) +(?:\d+\.\d s|exit \d+)", r.stdout, re.M)
         calls = [c for c in self.calls.read_text().splitlines() if re.match(r"(node tests/|python3 -B .*unittest|shellcheck )", c)]
@@ -331,10 +331,24 @@ class RunAllTest(unittest.TestCase):
                           "python3 -B -m unittest discover -s tests"])
         self.assertIn("all 8 steps passed", out)
 
+    def test_every_step_it_takes_runs_when_named_and_the_steps_named_one_by_one_are_the_whole_run(self):
+        names = re.search(r'^STEPS="(.*)"$', (ROOT / "tests" / "run_all.sh").read_text(encoding="utf-8"), re.M).group(1).split()
+        self.assertGreater(len(names), 1)
+        _, whole, _, _ = self.run_all()
+        ran = []
+        for name in names:
+            code, steps, _, out = self.run_all("--step", name)
+            self.assertEqual(code, 0, out)
+            self.assertTrue(steps, "--step %s is taken and runs nothing" % name)
+            ran += steps
+        self.assertEqual(sorted(ran), sorted(whole), "a step no name runs, or one that two names run")
+        self.assertEqual(self.run_all("--step", ",".join(names))[1], whole)
+
     def test_step_leaves_only_the_steps_it_names_whichever_groups_run(self):
         code, steps, calls, out = self.run_all("--step", "unit,runner")
         self.assertEqual((code, [name for _, name in steps]), (0, ["runner (tests/runtime_selftest.mjs)", "unit tests: all"]), out)
-        self.assertEqual(self.run_all("--step", "unit runner")[:2], (0, steps), "names a space keeps apart pass as steps and run none")
+        for between in (" ", "\t", "\n", ",\t", " , ", ",,"):  # however they are kept apart, the names checked are the names run
+            self.assertEqual(self.run_all("--step", "unit%srunner" % between)[:2], (0, steps), repr(between))
         code, steps, calls, out = self.run_all("--group", "perf,kernel", "--step", "dry-run")
         self.assertEqual((code, steps), (0, [("ok", "dry run: basic and those groups")]), out)
         self.assertEqual(calls, ["node tests/dry_run.mjs --only setup,scan"])
@@ -364,7 +378,9 @@ class RunAllTest(unittest.TestCase):
     def test_what_it_cannot_do_as_asked_stops_it_before_any_step(self):
         usage, unit = "the steps: syntax shellcheck runner backends dry-run unit", "give it with --step unit"
         for args, said in ((["--step", "nope"], "no step nope; " + usage), (["--step", "runner,units"], "no step units; " + usage),
-                           (["--step", ","], usage), (["--step"], usage), (["--step", "unit", "--step", "runner"], usage),
+                           (["--step", "unit\trunne"], "no step runne; " + usage), (["--step", "*"], "no step *; " + usage),
+                           (["--step", ","], usage), (["--step", " \t\n"], usage), (["--step"], usage),
+                           (["--step", "unit", "--step", "runner"], usage),
                            (["--shard", "1/3"], unit), (["--step", "runner", "--shard", "1/3"], unit),
                            (["--step", "unit", "--shard", "1/3", "--shard", "2/3"], usage), (["--step", "unit", "--shard"], usage),
                            (["--group"], usage), (["--group", "perf", "--changed"], usage), (["--changed", "base", "--group", "perf"], usage),
@@ -372,6 +388,10 @@ class RunAllTest(unittest.TestCase):
             code, steps, calls, out = self.run_all(*args)
             self.assertEqual((code, steps, calls), (2, [], []), args)
             self.assertIn(said, out, args)
+        # What it prints of its own use is taken from the lines at its head by their numbers: these are those lines.
+        self.assertEqual([line.split("#")[0].strip() for line in self.run_all("--all")[3].splitlines()],
+                         ["tests/run_all.sh", "tests/run_all.sh --changed [<base>]", "tests/run_all.sh --group perf,kernel",
+                          "... --step runner,unit", "... --step unit --shard 2/3", usage])
 
     def test_a_run_of_no_step_fails(self):
         (self.bin / "shellcheck").unlink()

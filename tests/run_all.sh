@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
     --group) { [ -z "$pick" ] && [ -n "${2:-}" ]; } || usage
              pick=$1 of=$2; shift ;;
     --step) { [ -z "$steps" ] && [ -n "${2:-}" ]; } || usage
-            steps=${2// /,}; shift ;;  # "runner unit" as runner,unit: the names are checked and looked up alike
+            steps=${2//[[:space:]]/,}; shift ;;  # "runner unit" as runner,unit: the one list the names are checked and looked up in
     --shard) { [ -z "$shard" ] && [ -n "${2:-}" ]; } || usage
              shard=$2; shift ;;
     *) usage ;;
@@ -42,7 +42,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$steps" ] || [ -n "${steps//,/}" ] || usage
-for s in ${steps//,/ }; do
+rest=${steps:+$steps,}
+while [ -n "$rest" ]; do  # every name between its commas, as runs looks them up: none is split again, and a * names no file
+  s=${rest%%,*} rest=${rest#*,}
+  [ -n "$s" ] || continue
   case " $STEPS " in
     *" $s "*) ;;
     *) echo "tests/run_all.sh: no step $s; the steps: $STEPS" >&2; exit 2 ;;
