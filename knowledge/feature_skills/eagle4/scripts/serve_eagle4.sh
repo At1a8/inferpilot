@@ -11,30 +11,44 @@
 #   gpu:  HIP device number (default 0); rocm-smi may number the cards differently
 #   port: default 30000
 #
+# The server runs in the foreground and writes to stdout, after three lines that record the launch (the time,
+# the sglang it imports, the command). Start it detached with a log of its own, one per launch, and poll
+# /health (knowledge/env_hygiene.md, Servers).
+#
 # Environment:
 #   MODEL, DRAFT        local directories (the plugin reads both config.json files to pick its cost profile)
 #   EAGLE_HARNESS       the plugin's checkout, with eagle_harness.egg-info/entry_points.txt (SKILL.md, Launch
 #                       configuration); not needed for nospec
 #   SGLANG_TREE         an sglang checkout to run instead of the installed one (its python/ goes on PYTHONPATH)
-#   LOG_DIR             where server.log and cmd.txt go (default ./eagle4_<mode>_gpu<gpu>)
+#   PYTHON              the interpreter (default python3)
 #   EAGLE4_ATTN         target attention backend: aiter (default) or triton
 #   EAGLE4_MAX_BS       running requests and captured decode batch sizes 1..N (default 8)
 #   EAGLE4_PADDING=1    graph padding with the runner's default buckets up to EAGLE4_MAX_BS
 #   EAGLE4_RADIX=1      keep the radix cache (add --mamba-radix-cache-strategy extra_buffer as an extra argument)
 #   EAGLE4_OVERLAP=1    keep the overlap scheduler
-#   EAGLE4_COST_CACHE   serve mode's cost cache (default LOG_DIR/costs: a new one explores first)
+#   EAGLE4_COST_CACHE   serve mode's cost cache (default ./eagle4_costs_gpu<gpu>; a new one explores first, and
+#                       one that exists keeps its decisions: give a gate a cache of its own)
 #   DRY_RUN=1           print the command and exit
 set -euo pipefail
 
-MODE=${1:?usage: serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port] [extra args]}
+USAGE='usage: serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port] [extra sglang args...]'
+MODE=${1:?$USAGE}
+case $MODE in
+  nospec | serve | static | chain) ;;
+  *) echo "unknown mode $MODE; $USAGE" >&2; exit 2 ;;
+esac
 GPU=${2:-0}
 PORT=${3:-30000}
 shift $(( $# < 3 ? $# : 3 ))
 
 : "${MODEL:?set MODEL to the local target directory}"
+PYTHON=${PYTHON:-python3}
 ATTN=${EAGLE4_ATTN:-aiter}
 MAX_BS=${EAGLE4_MAX_BS:-8}
-LOG_DIR=${LOG_DIR:-$PWD/eagle4_${MODE}_gpu${GPU}}
+if ! [[ $MAX_BS =~ ^[1-9][0-9]*$ ]]; then
+  echo "EAGLE4_MAX_BS must be a positive integer, not '$MAX_BS'" >&2
+  exit 2
+fi
 
 if [[ -n ${SGLANG_TREE:-} ]]; then
   export PYTHONPATH="$SGLANG_TREE/python${PYTHONPATH:+:$PYTHONPATH}"
@@ -42,6 +56,10 @@ fi
 if [[ $MODE != nospec ]]; then
   : "${DRAFT:?set DRAFT to the local draft directory}"
   : "${EAGLE_HARNESS:?set EAGLE_HARNESS to the plugin checkout}"
+  if [[ ! -f $EAGLE_HARNESS/eagle_harness.egg-info/entry_points.txt ]]; then
+    # Without it sglang's plugin loader does not see the checkout, and the algorithm is unknown at startup.
+    echo "warning: no $EAGLE_HARNESS/eagle_harness.egg-info/entry_points.txt (SKILL.md, Launch configuration)" >&2
+  fi
   export PYTHONPATH="$EAGLE_HARNESS${PYTHONPATH:+:$PYTHONPATH}"
 fi
 
@@ -56,12 +74,15 @@ export SGLANG_MOE_PADDING=1 SGLANG_ROCM_FUSED_DECODE_MLA=1
 # For token comparisons add SGLANG_ROCM_GDN_ONLINE_MXFP4=0 to the caller's environment (known_issues.md).
 
 RADIX=${EAGLE4_RADIX:-0}
-MAMBA_CACHE=$(( RADIX == 1 ? MAX_BS * 4 : MAX_BS ))  # with the radix cache the Mamba cache holds cached prefixes too
+MAMBA_CACHE=$MAX_BS
+if [[ $RADIX == 1 ]]; then
+  MAMBA_CACHE=$(( MAX_BS * 4 ))  # with the radix cache the Mamba cache holds cached prefixes too
+fi
 if [[ ${EAGLE4_PADDING:-0} == 1 ]]; then
   GRAPH_BS=(--cuda-graph-max-bs-decode "$MAX_BS")
 else
-  # shellcheck disable=SC2046
-  GRAPH_BS=(--disable-cuda-graph-padding --cuda-graph-bs-decode $(seq 1 "$MAX_BS"))
+  GRAPH_BS=(--disable-cuda-graph-padding --cuda-graph-bs-decode)
+  for (( bs = 1; bs <= MAX_BS; bs++ )); do GRAPH_BS+=("$bs"); done
 fi
 ARGS=(
   --model-path "$MODEL" --tp-size 1 --dtype bfloat16 --host 127.0.0.1 --port "$PORT" --trust-remote-code
@@ -83,26 +104,29 @@ TREE=(--speculative-num-steps 12 --speculative-eagle-topk 4 --speculative-num-dr
 case $MODE in
   nospec) ;;
   static) ARGS+=("${SPEC[@]}" "${TREE[@]}" --speculative-algorithm-config '{"mode":"static"}') ;;
-  serve)  ARGS+=("${SPEC[@]}" "${TREE[@]}"
-                 --speculative-algorithm-config "{\"mode\":\"serve\",\"cost_cache\":\"${EAGLE4_COST_CACHE:-$LOG_DIR/costs}\"}") ;;
+  serve)
+    # The cost cache is a path inside a JSON string: let Python quote it.
+    CONFIG=$("$PYTHON" -c 'import json, sys; print(json.dumps({"mode": "serve", "cost_cache": sys.argv[1]}, separators=(",", ":")))' \
+      "${EAGLE4_COST_CACHE:-$PWD/eagle4_costs_gpu$GPU}")
+    ARGS+=("${SPEC[@]}" "${TREE[@]}" --speculative-algorithm-config "$CONFIG") ;;
   chain)  ARGS+=("${SPEC[@]}" --speculative-num-steps 7 --speculative-eagle-topk 1 --speculative-num-draft-tokens 8
                  --speculative-algorithm-config '{"mode":"static"}') ;;
-  *) echo "unknown mode $MODE" >&2; exit 2 ;;
 esac
 
-if [[ ${DRY_RUN:-0} == 1 ]]; then
-  printf 'python -m sglang.launch_server'
+command_line() {  # the launch, quoted so that a shell reads it back
+  printf '%q -m sglang.launch_server' "$PYTHON"
   printf ' %q' "${ARGS[@]}" "$@"
   printf '\n'
+}
+
+if [[ ${DRY_RUN:-0} == 1 ]]; then
+  command_line "$@"
   exit 0
 fi
 
-mkdir -p "$LOG_DIR"
-{
-  echo "# $(date -u '+%F %TZ')  mode=$MODE gpu=$GPU port=$PORT attn=$ATTN"
-  echo "# sglang: $(python -c 'import sglang, os; print(os.path.dirname(sglang.__file__))' 2> /dev/null | tail -1)"
-  echo "# args: ${ARGS[*]} $*"
-} | tee "$LOG_DIR/cmd.txt"
+# The record of the launch, at the head of the launch's own log.
+echo "# $(date -u '+%F %TZ')  mode=$MODE gpu=$GPU port=$PORT attn=$ATTN"
+echo "# sglang: $("$PYTHON" -c 'import sglang, os; print(os.path.dirname(sglang.__file__))' 2> /dev/null | tail -1)"
+command_line "$@"
 
-# Runs in the foreground; start it detached and poll /health (knowledge/env_hygiene.md, Servers).
-exec python -m sglang.launch_server "${ARGS[@]}" "$@" > "$LOG_DIR/server.log" 2>&1
+exec "$PYTHON" -m sglang.launch_server "${ARGS[@]}" "$@"

@@ -18,16 +18,16 @@ expects:
   stability: "not claimed (no G4 run)"
   perf: "a speed-up over no speculation near the source's on its MI355X recipe (3.51x at concurrency 1, about 2.1x at 8, on the source's own engine and the full SPEED-Bench set, which this validation did not have)"
 validation:
-  status: validated                  # for the gates claimed below: G0, G1, G2, G5 (G5's arms ran side by side on one node); G3 and G4 not run
+  status: validated                  # for the gates claimed below: G0, G1, G2. G5 is reported, not claimed: its speeds were measured next to other jobs on the node (perf_evaluation.md). G3 and G4 not run
   last_verified: "2026-11-30"
   framework_commit: "a604cf6dff (sglang main 3cf39c1822 + the PR's 11 commits) for every number not marked otherwise; the unit directories, the plugin's checks, the gsm8k test, the serve-mode speeds and the divergence sets ran again after each merge of main: 9390a7f42b (main aa1fb7030b) and the PR head cec500ec72 (main 04b4556998)"
   model: "Qwen3.8-27B (bf16) with EAGLE-Corp/Qwen3.8-27B-EAGLE4; eagle-harness 0.1.5 (b88bd4c) with its sglang adapter patched for main"
   gpu: "MI355X (gfx950) x1, TP1"
   measured:
     gsm8k_ci: "serve mode 0.951 to 0.957 at accept length 7.65 to 7.73 over 4 runs at the upstream defaults (the target alone 0.953), 0.960 and 0.961 at 7.58 and 7.60 with SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (the target alone 0.961); at the upstream defaults after the merges of main, 0.956 at 7.74 on 9390a7f42b and 0.954 at 7.64 on cec500ec72 (5-shot, 1314 questions, greedy, 8 running requests; test_qwen38_27b_eagle4_eval_mi35x.py, thresholds 0.94 / 6.5)"
-    speed: "serve mode over no speculation on SPEED-Bench first turns (the 386 conversations with text), bf16 GDN projections, two timed passes: concurrency 1 265.2 / 265.5 against 82.4 tok/s (3.22x, accept length 4.58); concurrency 8 1231.7 / 1239.4 against 543.9 (2.27x, 3.71); concurrency 32 with graph padding 2425.1 / 2397.7 against 1207.6 measured on 359daf808d (2.0x, 3.55); on 9390a7f42b 3.24x and 2.26x; on cec500ec72 271.8 / 271.7 against 81.7 (3.33x) and 1218.3 / 1231.9 against 539.9 (2.26x, 2.28x)"
-    long_context: "one request, decode speed after a prompt of 900 / 3759 / 7863 / 16071 / 23253 / 30435 tokens: 238.3 / 244.2 / 254.1 / 219.1 / 213.6 / 209.9 tok/s against 82.7 / 81.4 / 80.6 / 80.2 / 79.1 / 78.8; with the hooks alone, before the split-KV tree verify: 252.9 / 195.1 / 166.5 / 116.7 / 101.2 / 79.8; on cec500ec72 249.5 / 277.6 / 245.2 / 223.0 / 232.2 / 246.8 against 82.0 / 81.0 / 80.3 / 80.0 / 78.6 / 78.2"
-    oracle: "the plugin's contract check: every hook matches; its own tests: 1881 passed, 72 skipped, 114 failed, the same 114 on every engine revision, none in the sglang adapter (120 after the merge of main 04b4556998, the 6 more in the adapter's logprob test, until a stub of that test followed main's sampling refactor); first divergences from the server without speculation in 7 configurations: none failed the plugin's fp32 arbiter but one row, which the baseline shows too (KI-007)"
+    speed: "reported, not a G5 result: the two arms ran at the same time, each on its own GPU, on a node whose other GPUs ran other jobs during part of it. Serve mode over no speculation on SPEED-Bench first turns (the 386 conversations with text), bf16 GDN projections, two timed passes: concurrency 1 265.2 / 265.5 against 82.4 tok/s (3.22x, accept length 4.58); concurrency 8 1231.7 / 1239.4 against 543.9 (2.27x, 3.71); concurrency 32 with graph padding 2425.1 / 2397.7 against 1207.6 measured on 359daf808d (2.0x, 3.55); on 9390a7f42b 3.24x and 2.26x; on cec500ec72 271.8 / 271.7 against 81.7 (3.33x) and 1218.3 / 1231.9 against 539.9 (2.26x, 2.28x)"
+    long_context: "reported as the speeds above: one request, decode speed after a prompt of 900 / 3759 / 7863 / 16071 / 23253 / 30435 tokens: 238.3 / 244.2 / 254.1 / 219.1 / 213.6 / 209.9 tok/s against 82.7 / 81.4 / 80.6 / 80.2 / 79.1 / 78.8; with the hooks alone, before the split-KV tree verify: 252.9 / 195.1 / 166.5 / 116.7 / 101.2 / 79.8; on cec500ec72 249.5 / 277.6 / 245.2 / 223.0 / 232.2 / 246.8 against 82.0 / 81.0 / 80.3 / 80.0 / 78.6 / 78.2"
+    oracle: "the plugin's contract check: every hook matches; its own tests: 1881 passed, 72 skipped, 114 failed, none of the 114 in the sglang adapter and the same 114 on every engine revision (after the merge of main 04b4556998, once a stub of the plugin's logprob test had followed main's sampling refactor: 6 more failed before that); first divergences from the server without speculation in 8 configurations: none failed the plugin's fp32 arbiter but one row, which the baseline shows too (KI-007)"
     feature_off: "sglang's unit directories on main 3cf39c1822 and on a604cf6dff, no test file changed: the same counts in each (layers 301 failed and 1829 passed on both, spec 542 passed and 7 failed on both), no test failing only with the PR; again at each merge: on cec500ec72 against main 04b4556998, 313 unit test files and 47 attention, GDN and Mamba kernel test files, none failing only on the PR head"
   artifact: "sglang PR #53922 (At1a8/sglang branch fangyuan/eagle4); the commit messages of b6ac402a6a, 994d0b0a15 and a604cf6dff hold the A/B and gsm8k tables; references/results.md"
 role: advisory_prior
@@ -199,16 +199,18 @@ entry-point metadata sglang's loader reads (`eagle_harness.egg-info/entry_points
 eagle_harness = eagle_harness.sglang.plugin:register
 ```
 
-The source's MI355X recipe (`scripts/serve_eagle4.sh serve`), eight running requests:
+The source's MI355X recipe (`docs/quickstart-amd.md` of EAGLE-4), eight running requests.
+`scripts/serve_eagle4.sh serve` runs these flags under the recipe's environment variables, with a
+`cost_cache` in the working directory added to the config string:
 
 ```bash
-SGLANG_USE_AITER=1 python -m sglang.launch_server --model-path "$MODEL" --tp-size 1 --dtype bfloat16 \
-  --trust-remote-code --attention-backend aiter --page-size 1 --disable-overlap-schedule \
-  --disable-radix-cache --disable-prefill-cuda-graph --disable-cuda-graph-padding \
-  --cuda-graph-backend-decode full --cuda-graph-bs-decode 1 2 3 4 5 6 7 8 \
-  --max-running-requests 8 --max-mamba-cache-size 8 --mamba-ssm-dtype bfloat16 \
+SGLANG_USE_AITER=1 python3 -m sglang.launch_server --model-path "$MODEL" --tp-size 1 --dtype bfloat16 \
+  --host 127.0.0.1 --port 30000 --trust-remote-code --attention-backend aiter --page-size 1 \
+  --disable-prefill-cuda-graph --cuda-graph-backend-decode full --disable-cuda-graph-padding \
+  --cuda-graph-bs-decode 1 2 3 4 5 6 7 8 --max-running-requests 8 --max-mamba-cache-size 8 \
   --mem-fraction-static 0.90 --context-length 32768 --chunked-prefill-size 8192 \
-  --max-total-tokens 65536 \
+  --max-total-tokens 65536 --mamba-ssm-dtype bfloat16 --reasoning-parser qwen3 --random-seed 721 \
+  --skip-server-warmup --disable-radix-cache --disable-overlap-schedule \
   --speculative-algorithm EAGLE_HARNESS --speculative-draft-model-path "$DRAFT" \
   --speculative-draft-model-quantization unquant --speculative-draft-attention-backend triton \
   --speculative-attention-mode prefill --speculative-num-steps 12 --speculative-eagle-topk 4 \
@@ -224,7 +226,8 @@ SGLANG_USE_AITER=1 python -m sglang.launch_server --model-path "$MODEL" --tp-siz
   `Served chain rates at batch key 8 ...: {0: (...), 32: (...)} -> ('decide', 32, None)` says that
   batch key speculates from then on. Warm each concurrency once before measuring.
 - Of the recipe's environment only `SGLANG_USE_AITER=1` is needed: the test passed with the image's
-  other `SGLANG_*` variables unset (0.9551 at 7.73).
+  other `SGLANG_*` variables unset (0.9551 at 7.73). The recipe skips the server's warm-up request;
+  the PR's test does not, and its server starts with it (Design as built, 2).
 - Also validated: Triton target attention, the radix cache with `--mamba-radix-cache-strategy
   extra_buffer`, the overlap scheduler, graph padding with up to 32 running requests.
 
@@ -236,8 +239,8 @@ SGLANG_USE_AITER=1 python -m sglang.launch_server --model-path "$MODEL" --tp-siz
 | G1 | `python -m eagle_harness.compat`; the plugin's own tests on the PR head | `ok, every hook matches`; failures only outside the sglang adapter (114, the same list on every engine revision) |
 | G1, accept length | reported, not judged: the source gives none for its recipe, and its prompt set was not available | SPEED-Bench first turns, serve: 4.58 at concurrency 1, 3.71 at 8, 3.55 at 32; static tree 4.87 / 4.75; chain 3.46 / 3.26; gsm8k 5-shot at 8 running requests 7.6 to 7.7 |
 | G2 | the PR's test: gsm8k, 5 shots and 1314 questions, completion API, greedy, 512 new tokens, 128 client threads; a 64-question pass first, then `/flush_cache`; the target alone with the same client | at most 1 point below the target alone (`validation.measured.gsm8k_ci`); the test's thresholds 0.94 and 6.5 |
-| G5 | `scripts/bench_first_turns.py` at concurrency 1 (22 prompts, 1024 new tokens) and 8 (88 prompts, 512), one warm pass and two timed ones, against the same launch without the speculative flags; `scripts/bench_context.py` at 1k to 30k tokens | `validation.measured.speed`, `long_context` |
-| requests | `scripts/request_smoke.py --port <spec> --ref-port <no speculation>` | 23 of 23 cases in each of the 6 configurations it ran on |
+| G5 | `scripts/bench_first_turns.py` at concurrency 1 (22 prompts, 1024 new tokens) and 8 (88 prompts, 512), one warm pass and two timed ones, against the same launch without the speculative flags; `scripts/bench_context.py` at 1k to 30k tokens | `validation.measured.speed`, `long_context`: reported, not claimed (below) |
+| requests | `scripts/request_smoke.py --port <spec> --ref-port <no speculation>` | 23 of 23 cases in each of the 7 configurations it ran on (`references/results.md` §5) |
 
 - A diagnosis, not a gate (`../../validation_doctrine.md`, *G2 compares scores, not tokens*): the
   plugin's own acceptance compares tokens. Its `tools/greedy_parity.py run` sends 20 prompts greedily
@@ -249,9 +252,11 @@ SGLANG_USE_AITER=1 python -m sglang.launch_server --model-path "$MODEL" --tp-siz
   about 500 trials to explain (Pitfalls, KI-007).
 - Engagement evidence in every gate: the `selected packaged MI355X cost profile` line, `accept len`
   above 1 with `cuda graph: True` in the decode log lines, `avg_spec_accept_length` in `/server_info`.
-- G5's arms ran at the same time, each on its own GPU of one node, not alone
-  (`../../perf_evaluation.md`); repeats agreed within about 2%, which the 2x to 3x does not depend on
-  and the trim decisions below do not either. Measure alone before quoting a digit.
+- G5 is reported, not claimed. `../../perf_evaluation.md` takes a speed measured next to another job as
+  no evidence, and these were: the two arms ran at the same time, each on its own GPU, and other users'
+  jobs ran on the node's other GPUs during part of the runs. Repeats agreed within about 2%, and the
+  gain is 2x to 3x; the trim decisions below rest on speeds of the same kind. A port that claims G5
+  measures its arms alone.
 - G3 and G4 were not run.
 
 ## Trimming by measurement
@@ -316,7 +321,8 @@ main has since brought the state scatter's `skip_ssm` itself).
 
 - TP1, bf16, Qwen3.8-27B only. No FP8 KV cache (the tree verify falls back to the extend kernel), no
   FlashInfer wiring, no Mamba2 verify extension, no sampled tree.
-- G5 was not measured alone, and not on the source's prompt set; G3 and G4 were not run.
+- G5 is not claimed: no speed was measured alone (Validation recipe), nor on the source's prompt set.
+  G3 and G4 were not run.
 - The plugin needs its adapter patch to run on main, and the patch is not published with the PR: until
   the plugin follows main, the PR's test runs only where that patch is.
 - Sampled requests under tree verify are close to greedy on HIP (`../../platforms/rocm.md`).
@@ -343,17 +349,22 @@ main has since brought the state scatter's `skip_ssm` itself).
 
 ## Scripts
 
-Clients of a running server, with nothing of the plugin's code in them. Those marked * load their
-prompts with the plugin's `tools/greedy_parity.py`, so that they send what its own tools send: set
-`EAGLE_HARNESS_TOOLS` to that directory, and `MODEL` to the target's directory for the tokenizer.
+A launcher and clients of the server it starts, with nothing of the plugin's code in them. The clients
+marked * load their prompts with the plugin's `tools/greedy_parity.py`, so that they send what its own
+tools send: set `EAGLE_HARNESS_TOOLS` to that directory, and `MODEL` to the target's directory for the
+tokenizer. Each client prints its options with `--help`. They are the clients of the validation above
+with their argument and error checks tightened in review; the tightened versions ran against a stand-in
+server, not on the model again.
 
 - `scripts/serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port]`: the launch above (`MODEL`,
-  `DRAFT`, `EAGLE_HARNESS`, optional `SGLANG_TREE`; `EAGLE4_ATTN`, `EAGLE4_MAX_BS`, `EAGLE4_PADDING`,
-  `EAGLE4_RADIX`, `EAGLE4_OVERLAP`; `DRY_RUN=1` prints the command).
+  `DRAFT`, `EAGLE_HARNESS`, optional `SGLANG_TREE` and `PYTHON`; `EAGLE4_ATTN`, `EAGLE4_MAX_BS`,
+  `EAGLE4_PADDING`, `EAGLE4_RADIX`, `EAGLE4_OVERLAP`, `EAGLE4_COST_CACHE`; `DRY_RUN=1` prints the
+  command). The server's output goes to stdout: give each launch a log of its own
+  (`../../env_hygiene.md`, Servers).
 - `scripts/request_smoke.py`: 23 request features against a speculative server (streaming, sampling,
   logprobs, JSON schema and regex, stops and limits, penalties, logit bias, batches, `n`, a mixed
   batch, 13k and 28k prompts, an image, two turns, the prefix cache, an abort); `--ref-port` for the
-  cases that compare with a server without speculation.
+  cases that compare with a server without speculation, `--only` for some of the cases.
 - `scripts/bench_first_turns.py` *: tok/s and accept length on first turns at a client concurrency.
 - `scripts/bench_context.py`: decode speed after a prompt of about N tokens, one request or several.
 - `scripts/parity_trials.py` *: sends a set at once, again and again, and tallies where the outputs
@@ -361,6 +372,8 @@ prompts with the plugin's `tools/greedy_parity.py`, so that they send what its o
 - `scripts/probe_order.py` *, `scripts/probe_orders.py` *: one row's token and top logprobs at a position
   under a fixed arrival order of the set; the gap between two tokens over many orders, on several
   servers.
+- `scripts/common.py`: what the clients share (argument checks, the plugin's prompts and reference
+  runs); not run by itself.
 
 ## Sources
 

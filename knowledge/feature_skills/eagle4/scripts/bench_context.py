@@ -22,6 +22,8 @@ import time
 
 import requests
 
+from common import positive_int
+
 CHUNK = (
     "The quarterly report covers revenue, logistics, staffing and research. "
     "Section {i} lists the figures for region {i}: sales rose {i} percent while costs fell. "
@@ -56,40 +58,48 @@ def stream_one(port: int, text: str, new_tokens: int) -> tuple[int, list[float],
             times.append(now)
             counts.append(meta["completion_tokens"])
             prompt_tokens = meta["prompt_tokens"]
+    if not times:
+        raise RuntimeError("the server streamed no chunk")
     return prompt_tokens, times, counts
+
+
+def run_streams(port: int, context: int, new_tokens: int, concurrency: int) -> list[tuple[int, list[float], list[int]]]:
+    """`concurrency` requests at once, each with its own prompt of about `context` tokens."""
+    with cf.ThreadPoolExecutor(concurrency) as pool:
+        return list(pool.map(lambda k: stream_one(port, prompt_of(context, k), new_tokens), range(concurrency)))
 
 
 def decode_speed(port: int, context: int, new_tokens: int, concurrency: int) -> tuple[int, int, float]:
     """(prompt tokens of a request, tokens counted, tokens per second) of `concurrency` requests decoding together."""
-    with cf.ThreadPoolExecutor(concurrency) as pool:
-        streams = list(
-            pool.map(lambda k: stream_one(port, prompt_of(context, k), new_tokens), range(concurrency))
-        )
+    streams = run_streams(port, context, new_tokens, concurrency)
     start = max(times[0] for _, times, _ in streams)
     end = min(times[-1] for _, times, _ in streams)
     if end <= start:
         raise RuntimeError("the requests never decoded together; raise --new-tokens")
     tokens = 0
     for _, times, counts in streams:
-        first = bisect.bisect_left(times, start)
-        last = bisect.bisect_right(times, end) - 1
-        tokens += counts[last] - counts[first]
+        # What the request produced in the window: its count at the last chunk the window holds, less its count
+        # when the window opened. Every request has a chunk at or before `start`, so neither index is negative.
+        opened = bisect.bisect_right(times, start) - 1
+        closed = bisect.bisect_right(times, end) - 1
+        tokens += counts[closed] - counts[opened]
     return streams[0][0], tokens, tokens / (end - start)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--contexts", type=int, nargs="+", default=[1000, 8000, 16000, 30000])
-    ap.add_argument("--new-tokens", type=int, default=400)
-    ap.add_argument("--concurrency", type=int, default=1)
+    ap.add_argument("--contexts", type=positive_int, nargs="+", default=[1000, 8000, 16000, 30000],
+                    help="prompt lengths in tokens, about")
+    ap.add_argument("--new-tokens", type=positive_int, default=400, help="tokens generated after each prompt")
+    ap.add_argument("--concurrency", type=positive_int, default=1, help="requests decoding together")
     args = ap.parse_args()
-    decode_speed(args.port, 1000, 64, 1)  # warm
+    run_streams(args.port, 1000, 64, 1)  # warm
     for context in args.contexts:
         try:
-            decode_speed(args.port, context, 64, args.concurrency)  # compile / warm this shape
+            run_streams(args.port, context, 64, args.concurrency)  # compile / warm this shape
             prompt_tokens, tokens, speed = decode_speed(args.port, context, args.new_tokens, args.concurrency)
-        except RuntimeError as error:
+        except (RuntimeError, requests.RequestException) as error:  # this context failed: go on with the next
             print(f"context ~{context} tokens: {error}", flush=True)
             continue
         at = f" x {args.concurrency} requests" if args.concurrency > 1 else ""

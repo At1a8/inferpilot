@@ -5,9 +5,9 @@ own qualification workload.
 Sends the first user turn of N conversations, spread over the set's categories, through /generate (chat
 template applied client side, temperature 0) at a fixed client concurrency, after a warm pass over the same
 prompts. Throughput is generated tokens divided by the elapsed time of a timed pass; the accept length is
-generated tokens divided by verify rounds, from the replies' meta_info.
+generated tokens divided by verify rounds, from the replies' meta_info (none without speculation).
 
-  EAGLE_HARNESS_TOOLS=<plugin>/tools bench_first_turns.py --port 30000 --data <conversations.jsonl> \
+  EAGLE_HARNESS_TOOLS=<plugin>/tools bench_first_turns.py --port 30000 --data <conversations.jsonl> \\
       --tokenizer <model dir> --concurrency 1 --prompts 22 --max-new-tokens 1024 --passes 2 [--out result.json]
   ... --concurrency 8 --prompts 88 --max-new-tokens 512 --passes 2
 
@@ -20,20 +20,12 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
-import os
 import statistics
-import sys
 import time
 
 import requests
 
-# The prompts are the plugin's: its tools/greedy_parity.py loads the conversations and applies the chat
-# template, so that a run here sends what its own acceptance tools send.
-TOOLS = os.environ.get("EAGLE_HARNESS_TOOLS", "")
-if not os.path.isfile(os.path.join(TOOLS, "greedy_parity.py")):
-    sys.exit("set EAGLE_HARNESS_TOOLS to the tools/ directory of an eagle-harness checkout")
-sys.path.insert(0, TOOLS)
-import greedy_parity as gp  # noqa: E402
+from common import add_prompt_arguments, load_prompts, positive_int
 
 
 def one(port: int, ids: list[int], max_new_tokens: int) -> dict:
@@ -53,7 +45,8 @@ def one(port: int, ids: list[int], max_new_tokens: int) -> dict:
     }
 
 
-def run_pass(port: int, prompts: list[list[int]], max_new_tokens: int, concurrency: int):
+def run_pass(port: int, prompts: list[list[int]], max_new_tokens: int, concurrency: int) -> tuple[list[dict], float]:
+    """(one row per prompt, elapsed seconds) of the prompts sent at the client concurrency."""
     start = time.perf_counter()
     with cf.ThreadPoolExecutor(concurrency) as pool:
         rows = list(pool.map(lambda ids: one(port, ids, max_new_tokens), prompts))
@@ -63,25 +56,20 @@ def run_pass(port: int, prompts: list[list[int]], max_new_tokens: int, concurren
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--data", required=True, help="conversations as JSON lines")
-    ap.add_argument("--tokenizer", default=os.environ.get("MODEL"), required="MODEL" not in os.environ,
-                    help="the target's tokenizer directory (default: $MODEL)")
-    ap.add_argument("--prompts", type=int, default=22)
-    ap.add_argument("--max-new-tokens", type=int, default=1024)
-    ap.add_argument("--concurrency", type=int, default=1)
-    ap.add_argument("--no-warm", action="store_true")
-    ap.add_argument("--passes", type=int, default=1, help="timed passes (each reported)")
-    ap.add_argument("--out", default=None)
+    add_prompt_arguments(ap)
+    ap.add_argument("--prompts", type=positive_int, default=22)
+    ap.add_argument("--max-new-tokens", type=positive_int, default=1024)
+    ap.add_argument("--concurrency", type=positive_int, default=1)
+    ap.add_argument("--no-warm", action="store_true", help="no warm pass before the timed ones")
+    ap.add_argument("--passes", type=positive_int, default=1, help="timed passes (each reported)")
+    ap.add_argument("--out", default=None, help="a JSON file for the results and the last timed pass's rows")
     args = ap.parse_args()
 
-    from transformers import AutoTokenizer
-
-    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer)
-    prompts = [gp.encode_prompt(tokenizer, row) for row in gp.load_prompts(args.data, args.prompts)]
+    _, prompts = load_prompts(args.data, args.prompts, args.tokenizer)
     if not args.no_warm:
         _, warm = run_pass(args.port, prompts, args.max_new_tokens, args.concurrency)
         print(f"warm pass {warm:.1f}s", flush=True)
-    results = []
+    results, rows = [], []
     for _ in range(args.passes):
         rows, wall = run_pass(args.port, prompts, args.max_new_tokens, args.concurrency)
         tokens = sum(r["tokens"] for r in rows)
@@ -99,7 +87,7 @@ def main() -> None:
         results.append(line)
         print(json.dumps(line), flush=True)
     if args.out:
-        with open(args.out, "w") as f:
+        with open(args.out, "w", encoding="utf-8") as f:
             json.dump({"args": vars(args), "results": results, "rows": rows}, f)
 
 

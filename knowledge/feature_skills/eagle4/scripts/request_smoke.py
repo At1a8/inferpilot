@@ -3,14 +3,15 @@
 
 Each case sends real requests and checks the reply's shape and content: streaming, sampling, logprobs,
 JSON schema and regex, stops and limits, penalties, logit bias, batches, n, a mixed batch, long prompts,
-an image, two turns, the prefix cache, an abort. None compares token streams with another run. Run it
-against the server without speculation too: a case that fails on both is not about speculation.
+an image, two turns, the prefix cache, an abort. No case fails because a token stream differs from another
+run's. Run it against the server without speculation too: a case that fails on both is not about speculation.
 
   request_smoke.py --port 30000 [--ref-port 30001] [--tokenizer <model dir>] [--only name ...]
 
 --ref-port: a server without speculation, for the two cases that compare logprobs with one
 (logprobs_long, prefix_cache). --tokenizer (default: $MODEL): the target's tokenizer, which prefix_cache
 needs. The image case needs Pillow; a text-only algorithm passes it by refusing the request (400).
+--only: run these cases alone (names as printed). Exit status 1 where a case failed.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import concurrent.futures as cf
 import io
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -175,10 +177,14 @@ def case_logprobs_long(c: Client):
     note = "300 tokens, each the top-1 of its row"
     if REF is not None:
         ref = REF.generate(**body)
+        assert ref["status"] == 200, ref
         ref_ids = ref["json"]["output_ids"]
         ref_lp = ref["json"]["meta_info"]["output_token_logprobs"]
-        common = next((k for k in range(300) if ids[k] != ref_ids[k]), 300)
+        shared = min(len(ids), len(ref_ids))
+        common = next((k for k in range(shared) if ids[k] != ref_ids[k]), shared)
         worst = max((abs(token_lp[k][0] - ref_lp[k][0]) for k in range(common)), default=0.0)
+        # Every bf16 path measured is within 0.25 of the float32 model at each position (references/results.md §5),
+        # so two that are right are within 0.5 of each other.
         assert worst < 0.5, (common, worst)
         note += f"; {common} tokens shared with the no-spec server, max logprob difference {worst:.3f}"
     return note
@@ -214,8 +220,6 @@ def case_regex(c: Client):
         sampling_params={"temperature": 0, "max_new_tokens": 32, "regex": r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}"},
     )
     assert r["status"] == 200, r
-    import re
-
     assert re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", r["json"]["text"]), r["json"]["text"]
     return r["json"]["text"]
 
@@ -225,9 +229,9 @@ def case_stop_and_limits(c: Client):
     assert r["status"] == 200, r
     assert " 9" not in r["json"]["text"] and "8" in r["json"]["text"], r["json"]["text"]
     one = c.generate(text="The sky is", sampling_params={"temperature": 0, "max_new_tokens": 1})
-    assert len(one["json"]["output_ids"]) == 1, one["json"]
+    assert one["status"] == 200 and len(one["json"]["output_ids"]) == 1, one
     three = c.generate(text="The sky is", sampling_params={"temperature": 0, "max_new_tokens": 3})
-    assert len(three["json"]["output_ids"]) == 3, three["json"]
+    assert three["status"] == 200 and len(three["json"]["output_ids"]) == 3, three
     assert three["json"]["output_ids"][0] == one["json"]["output_ids"][0]
     return f"stop text ok; max_new_tokens 1 and 3 exact ({three['json']['meta_info']['finish_reason']})"
 
@@ -249,6 +253,7 @@ def case_penalties(c: Client):
 
 def case_logit_bias(c: Client):
     base = c.generate(text="The opposite of hot is", sampling_params={"temperature": 0, "max_new_tokens": 1})
+    assert base["status"] == 200, base
     token = base["json"]["output_ids"][0]
     r = c.generate(
         text="The opposite of hot is",
@@ -259,7 +264,7 @@ def case_logit_bias(c: Client):
     return f"token {token} suppressed"
 
 
-def case_min_tokens_ignore_eos(c: Client):
+def case_ignore_eos(c: Client):
     r = c.generate(
         text="Say OK.", sampling_params={"temperature": 0, "max_new_tokens": 96, "ignore_eos": True}
     )
@@ -394,45 +399,51 @@ def case_prefix_cache(c: Client):
     sampling = {"temperature": 0, "max_new_tokens": 700, "ignore_eos": True}
     first = c.generate(text=prompt, sampling_params=sampling)
     assert first["status"] == 200, first
-    for cut in (700, 640, 300, 41):
-        ids = first["json"]["output_ids"][:cut]
-        probe = dict(
-            input_ids=_prompt_ids(c, prompt) + ids,
+    prompt_ids = _prompt_ids(prompt)
+    cuts = (700, 640, 300, 41)
+    probes = [
+        dict(
+            input_ids=prompt_ids + first["json"]["output_ids"][:cut],
             sampling_params={"temperature": 0, "max_new_tokens": 1},
             return_logprob=True,
             top_logprobs_num=5,
         )
-        cached = c.generate(**probe)
+        for cut in cuts
+    ]
+    # Every probe of the cached states first: a flush, and the fresh prefill after it, would put a prefill's
+    # states where the speculative rounds' own were, and the later cuts would read those.
+    cached_replies = [c.generate(**probe) for probe in probes]
+    notes = []
+    for cut, probe, cached in zip(cuts, probes, cached_replies):
         assert cached["status"] == 200, cached
         hit = cached["json"]["meta_info"].get("cached_tokens", 0)
-        ref = REF.generate(**probe) if REF is not None else None
-        if ref is None:
-            requests.post(f"{c.base}/flush_cache", timeout=60)
+        if REF is not None:
+            ref = REF.generate(**probe)
+        else:
+            flushed = requests.post(f"{c.base}/flush_cache", timeout=60)
+            assert flushed.ok, (flushed.status_code, flushed.text[:300])
             time.sleep(0.5)
             ref = c.generate(**probe)
+        assert ref["status"] == 200, ref
         a, b = _top(cached), _top(ref)
         best = max(b, key=b.get)
         assert best in a, (cut, a, b)
+        # Tighter than the bound of logprobs_long: both sides prefill the same ids, this one from cached states
+        # where the radix cache is on.
         assert abs(a[best] - b[best]) < 0.35, (cut, hit, a, b)
         notes.append(f"cut {cut}: {hit} cached tokens, top-1 logprob {a[best]:.3f} vs {b[best]:.3f}")
-    out, notes[:] = "; ".join(notes), []
-    return out
+    return "; ".join(notes)
 
 
-notes: list = []
-REF: Client | None = None
-TOKENIZER_PATH = os.environ.get("MODEL", "")
-_TOKENIZER = None
+REF: Client | None = None  # the server without speculation (--ref-port)
+TOKENIZER_PATH = os.environ.get("MODEL", "")  # --tokenizer
 
 
-def _prompt_ids(c: Client, text: str) -> list:
-    global _TOKENIZER
-    if _TOKENIZER is None:
-        from transformers import AutoTokenizer
+def _prompt_ids(text: str) -> list[int]:
+    from transformers import AutoTokenizer
 
-        assert TOKENIZER_PATH, "prefix_cache needs the target's tokenizer: --tokenizer or $MODEL"
-        _TOKENIZER = AutoTokenizer.from_pretrained(TOKENIZER_PATH)
-    return _TOKENIZER.encode(text)
+    assert TOKENIZER_PATH, "prefix_cache needs the target's tokenizer: --tokenizer or $MODEL"
+    return AutoTokenizer.from_pretrained(TOKENIZER_PATH).encode(text)
 
 
 def case_multi_turn(c: Client):
@@ -470,7 +481,7 @@ CASES = [
     case_stop_and_limits,
     case_penalties,
     case_logit_bias,
-    case_min_tokens_ignore_eos,
+    case_ignore_eos,
     case_batch_generate,
     case_n_choices,
     case_mixed_batch,
@@ -490,26 +501,31 @@ def main() -> int:
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--ref-port", type=int, default=None, help="a server without speculation")
     ap.add_argument("--tokenizer", default=TOKENIZER_PATH, help="the target's tokenizer directory (default: $MODEL)")
-    ap.add_argument("--only", nargs="*", help="case names, without the case_ prefix")
+    ap.add_argument("--only", nargs="+", metavar="CASE", help="run these cases alone (names as printed)")
     args = ap.parse_args()
+    names = [case.__name__[len("case_"):] for case in CASES]
+    unknown = [name for name in args.only or [] if name not in names]
+    if unknown:
+        ap.error(f"--only: no case named {', '.join(unknown)}; the cases are {', '.join(names)}")
     TOKENIZER_PATH = args.tokenizer
     client = Client(args.port)
     if args.ref_port is not None:
         REF = Client(args.ref_port)
-    failed = 0
-    for case in CASES:
-        name = case.__name__[5:]
+    ran = failed = 0
+    for name, case in zip(names, CASES):
         if args.only and name not in args.only:
             continue
+        ran += 1
         start = time.time()
         try:
             note = case(client)
             print(f"PASS {name:<22} {time.time() - start:6.1f}s  {note}", flush=True)
         except Exception as exc:  # noqa: BLE001 - report every case
             failed += 1
-            detail = traceback.format_exc().strip().splitlines()[-1]
-            print(f"FAIL {name:<22} {time.time() - start:6.1f}s  {type(exc).__name__}: {str(exc)[:600]} [{detail[:200]}]", flush=True)
-    print(f"\n{len(CASES) - failed if not args.only else '?'} passed, {failed} failed")
+            here = [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__]  # this file's frames
+            where = f" at line {here[-1]}" if here else ""
+            print(f"FAIL {name:<22} {time.time() - start:6.1f}s  {type(exc).__name__}{where}: {str(exc)[:600]}", flush=True)
+    print(f"\n{ran - failed} passed, {failed} failed")
     return 1 if failed else 0
 
 

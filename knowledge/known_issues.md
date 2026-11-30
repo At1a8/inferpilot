@@ -122,7 +122,11 @@ Format: symptom · reproduction · what was excluded · workaround · status.
   steps of a tie, is the baseline's unless the same arrival orders show the baseline holding. With
   speculation on, one such row failed an fp32 comparison in 8 of 221 trials and was bisected to a
   commit that had only moved which order lands on the tie.
-- **Status:** expected behaviour of bf16 numerics that depend on batch composition, as KI-003.
+- **Status:** not confirmed on an untouched main. The control ran on the pull request's branch with no
+  speculative algorithm set, where by the port's invariants the server takes none of the branch's new
+  paths (`feature_skills/eagle4`), and the same arrival orders have not been put to main itself: until
+  they have, read it as the likely cause of such a flip, not as an established one. If it holds on
+  main, it is expected behaviour of bf16 numerics that depend on batch composition, as KI-003.
 
 ## KI-008 — sglang main on gfx950: the GDN projections of Qwen3.5 / Qwen3.8 are quantized to MXFP4 online by default
 
@@ -134,9 +138,10 @@ Format: symptom · reproduction · what was excluded · workaround · status.
   no near-tie; its logprobs are about 0.09 from an fp32 reference on average, against 0.009 with the
   variable at 0, and its argmax is not fp32's at about 8% of positions. gsm8k (5 shots, 1314 questions,
   greedy) scores 0.953 at the default and 0.961 at 0, one run each; with EAGLE-4 on, 0.951 to 0.957
-  (6 runs) and 0.960 to 0.963 (3 runs).
-- **Reproduction:** the same launch with and without `SGLANG_ROCM_GDN_ONLINE_MXFP4=0`; no feature is
-  involved.
+  (6 runs) and 0.960 to 0.963 (5 runs).
+- **Reproduction:** the same launch with and without `SGLANG_ROCM_GDN_ONLINE_MXFP4=0`, with no
+  speculative algorithm set. The numbers above were taken on the branch of sglang #53922, not on an
+  untouched main; the default and the quantization are main's own code (sglang #43839).
 - **Workaround:** set it to 0 for any comparison of tokens or logprobs. G2 runs at the default on both
   arms, where the 0.8 points are the baseline's too.
 - **Status:** by design: a speed optimization that is on by default, worth 4% to 11% on this model

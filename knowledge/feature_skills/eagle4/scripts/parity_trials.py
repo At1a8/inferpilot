@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Repeat a parity set at a client concurrency and tally where the outputs leave the reference.
 
-  EAGLE_HARNESS_TOOLS=<plugin>/tools parity_trials.py --port 30000 --data <conversations.jsonl> \
-      --tokenizer <model dir> --prompts 6 --concurrency 6 --ref <reference run.json> --trials 40 \
+  EAGLE_HARNESS_TOOLS=<plugin>/tools parity_trials.py --port 30000 --data <conversations.jsonl> \\
+      --tokenizer <model dir> --prompts 6 --concurrency 6 --ref <reference run.json> --trials 40 \\
       [--max-new-tokens 256] [--out trials.json]
 
 --ref: a run of the plugin's tools/greedy_parity.py against the server without speculation, recorded with
---top-logprobs.
+--top-logprobs and the same --data, --prompts and --max-new-tokens.
 
-Each trial sends the whole set at once (as parity_run.py does). For every row the first divergence from the
-reference is classified by the reference's own bf16 logprob gap to the candidate's token at that position
-(the reference run was recorded with --top-logprobs): at most --tie-gap is a near tie, more is "other" (what the
-fp32 arbiter would have to decide), "out" means the candidate's token is not among the reference's top 5.
+Each trial sends the whole set at once. A row whose tokens are the reference's is "identical"; one that agrees
+with it until one of the two ends is "length". For every other row the first divergence is classified by the
+reference's own bf16 logprob gap between its token and the candidate's at that position: at most --tie-gap is
+a "near_tie", more is "other" (what the plugin's fp32 arbiter would have to decide), and "out" means the
+candidate's token is not among the reference's top logprobs there.
 """
 
 from __future__ import annotations
@@ -20,44 +21,43 @@ import argparse
 import collections
 import concurrent.futures as cf
 import json
-import os
-import sys
 import time
 
 import requests
 
-# The prompts are the plugin's: its tools/greedy_parity.py loads the conversations and applies the chat
-# template, so that a run here sends what its own acceptance tools send.
-TOOLS = os.environ.get("EAGLE_HARNESS_TOOLS", "")
-if not os.path.isfile(os.path.join(TOOLS, "greedy_parity.py")):
-    sys.exit("set EAGLE_HARNESS_TOOLS to the tools/ directory of an eagle-harness checkout")
-sys.path.insert(0, TOOLS)
-import greedy_parity as gp  # noqa: E402
+from common import add_prompt_arguments, load_prompts, load_reference, positive_int
+
+
+def classify(base: dict, out: list[int], tie_gap: float) -> tuple[str, int | None, float | None]:
+    """(kind, first divergence, the reference's logprob gap there) of one output against its reference row."""
+    expected = base["output_ids"]
+    first = next((i for i, (a, b) in enumerate(zip(expected, out)) if a != b), None)
+    if first is None:
+        return ("identical" if len(expected) == len(out) else "length"), None, None
+    ranked = {token: logprob for logprob, token in base["top"][first]}  # the reference's top logprobs there
+    if out[first] not in ranked:
+        return "out", first, None
+    gap = max(ranked.values()) - ranked[out[first]]  # the reference's own token is its best one (greedy)
+    return ("near_tie" if gap <= tie_gap else "other"), first, gap
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, required=True)
-    ap.add_argument("--data", required=True)
-    ap.add_argument("--prompts", type=int, default=6)
-    ap.add_argument("--concurrency", type=int, default=6)
-    ap.add_argument("--ref", required=True)
-    ap.add_argument("--trials", type=int, default=20)
-    ap.add_argument("--max-new-tokens", type=int, default=256)
-    ap.add_argument("--tie-gap", type=float, default=0.13)
-    ap.add_argument("--tokenizer", default=os.environ.get("MODEL"), required="MODEL" not in os.environ,
-                    help="the target's tokenizer directory (default: $MODEL)")
-    ap.add_argument("--out", default=None)
+    add_prompt_arguments(ap)
+    ap.add_argument("--prompts", type=positive_int, default=6, help="rows of the set")
+    ap.add_argument("--concurrency", type=positive_int, default=6)
+    ap.add_argument("--ref", required=True, help="the reference run (see above)")
+    ap.add_argument("--trials", type=positive_int, default=20)
+    ap.add_argument("--max-new-tokens", type=positive_int, default=256)
+    ap.add_argument("--tie-gap", type=float, default=0.13, help="the largest gap counted as a near tie")
+    ap.add_argument("--out", default=None, help="a JSON file for the counts and every divergence")
     args = ap.parse_args()
 
-    from transformers import AutoTokenizer
+    rows, inputs = load_prompts(args.data, args.prompts, args.tokenizer)
+    ref = load_reference(args.ref, rows, top_logprobs=True)
 
-    tok = AutoTokenizer.from_pretrained(args.tokenizer)
-    rows = gp.load_prompts(args.data, args.prompts)
-    ref = {r["question_id"]: r for r in json.load(open(args.ref))["results"]}
-    inputs = [gp.encode_prompt(tok, row) for row in rows]
-
-    def gen(ids):
+    def gen(ids: list[int]) -> list[int]:
         payload = {
             "input_ids": ids,
             "sampling_params": {"temperature": 0, "top_k": 1, "max_new_tokens": args.max_new_tokens},
@@ -75,31 +75,26 @@ def main() -> None:
             outs = list(pool.map(gen, inputs))
             line = []
             for row, out in zip(rows, outs):
-                base = ref[row["question_id"]]
-                a = base["output_ids"]
-                n = min(len(a), len(out))
-                first = next((i for i in range(n) if a[i] != out[i]), None)
-                if first is None:
-                    counts["identical"] += 1
-                    line.append("=")
-                    continue
-                ranked = {t: lp for lp, t in base["top"][first]}
-                gap = base["top"][first][0][0] - ranked[out[first]] if out[first] in ranked else None
-                kind = "out" if gap is None else ("near_tie" if gap <= args.tie_gap else "other")
+                qid = row["question_id"]
+                base = ref[qid]
+                kind, first, gap = classify(base, out, args.tie_gap)
                 counts[kind] += 1
+                if first is None:
+                    line.append("=" if kind == "identical" else "<")
+                    continue
+                expected, got = base["output_ids"][first], out[first]
                 line.append(f"{first}{'~' if kind == 'near_tie' else '!'}")
                 if kind != "near_tie":
-                    key = (row["question_id"], first, a[first], out[first], None if gap is None else round(gap, 4))
-                    others[key] += 1
-                events.append((trial, row["question_id"], first, a[first], out[first], gap))
+                    others[(qid, first, expected, got, None if gap is None else round(gap, 4))] += 1
+                events.append((trial, qid, first, expected, got, gap))
             ended = time.strftime("%H:%M:%S", time.gmtime())
             print(f"trial {trial:3d} [{started}-{ended} UTC]: {' '.join(line)}", flush=True)
     total = sum(counts.values())
     print(f"rows {total}: {dict(counts)}")
     for key, n in others.most_common():
-        print(f"  other x{n}: question {key[0]} at {key[1]}: ref {key[2]} vs {key[3]}, ref bf16 gap {key[4]}")
+        print(f"  {'out' if key[4] is None else 'other'} x{n}: question {key[0]} at {key[1]}: ref {key[2]} vs {key[3]}, ref bf16 gap {key[4]}")
     if args.out:
-        with open(args.out, "w") as f:
+        with open(args.out, "w", encoding="utf-8") as f:
             json.dump({"counts": dict(counts), "events": events}, f)
 
 

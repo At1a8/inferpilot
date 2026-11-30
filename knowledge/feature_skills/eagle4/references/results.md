@@ -10,8 +10,9 @@ Qwen3.8-27B (bf16) with the EAGLE-Corp/Qwen3.8-27B-EAGLE4 draft, TP1 on one MI35
   `994d0b0a15` its three steps, `a604cf6dff` with the test (the engine of `994d0b0a15` but for the
   profile trace tag), `9390a7f42b` after main `aa1fb7030b` was merged in, `cec500ec72` after main
   `04b4556998`, which had taken the lossless tuple verify of chains (sglang #42388).
-- The arms of a table ran at the same time, each on its own GPU of one node, not alone
-  (`../../../perf_evaluation.md`): read differences under about 2% as none.
+- No speed here was measured alone, as `../../../perf_evaluation.md` asks: the arms of a table ran at the
+  same time, each on its own GPU, and other users' jobs ran on the node's other GPUs during part of the
+  runs. Read the tables for the size of a gain, and differences under about 2% as none.
 
 ## 1. gsm8k
 
@@ -103,7 +104,9 @@ On `359daf808d`, serve mode, one piece switched off per arm.
 | no GDN verify extension | 226.4 / 226.5 | 20.20 | 1183.1 / 1171.5 | 206.1 / 216.8 / 188.3 / 167.4 |
 
 The GQA-packed prefix stage of the tree verify (the query heads of one KV head in one program, from 4
-requests up), all requests' tok/s:
+requests up), all requests' tok/s. The rows of 4 and 8 requests were counted by the first version of
+`scripts/bench_context.py`, which left out of the window each request's first chunk in it: about 1% low
+(one verify round's tokens of the 400 a request generates), in both arms alike.
 
 | | Concurrency 8, first turns | 4 requests after 3759 / 7863 / 16071 / 30435 tokens | 8 requests after 3759 / 7863 / 16071 |
 |---|---|---|---|
