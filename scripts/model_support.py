@@ -21,10 +21,11 @@ the previous report carries, which its scan did not decide. Without --repo-dir i
 says so.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
-of it (--no-github keeps it as written); one a lead found as a commit of main may be written as on main. Of each
-lead named with --lead, and of each whose pull request the cell now cites, it decides this cell: a lead is decided
-with the last of the cells it lists. It prints the cell as the report will give it: `was`, as the scan started with
-it, and `changed`.
+of it (--no-github keeps it as written); one a lead found as a commit of main may be written as on main, and a
+number GitHub has no pull request for is refused. Of each lead named with --lead, and of each whose pull request the
+cell now cites, it decides this cell: a lead is decided with the last of the cells it lists. It prints the cell as
+the report will give it: `was`, as the scan started with it, and `changed`. set, skip and render take the scan's
+dashboard one at a time (a lock file beside it): commands sent together do not overwrite one another.
 skip: leads that change no cell, or whose other cells stay as they are, with why: the lead is decided whole. A lead
 neither set nor skipped is not lost: the report carries it to the next scan, with the cells still to decide.
 render: the dashboard as section 5 of the daily report: what changed since the dashboard the scan started from (the
@@ -44,6 +45,7 @@ written, 2 when set is given a model, platform, feature or cell it cannot read. 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime as dt
 import http.client
@@ -54,6 +56,11 @@ import subprocess
 import sys
 import urllib.error
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: no lock to take
+    fcntl = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _github as gh  # noqa: E402
@@ -303,8 +310,10 @@ class Dashboard:
         self.platform_re = {p["id"]: phrases(p.get("keywords", [])) for p in self.platforms}
         # pulls: when the pull requests were last read. commits: the commit of each repository that was read up to,
         # and commits_at when that was, where it is not the same time (a scan without a checkout reads no commit).
+        # at: when the scan made this dashboard. A scan that could not read GitHub leaves `pulls` where it was, so
+        # that what it did not read is read again, and its dashboard is the newer one all the same.
         self.as_of = {"pulls": str(d["as_of"]["pulls"]), "commits": dict(d["as_of"].get("commits", {})),
-                      **({"commits_at": str(d["as_of"]["commits_at"])} if d["as_of"].get("commits_at") else {})}
+                      **({k: str(d["as_of"][k]) for k in ("commits_at", "at") if d["as_of"].get(k)})}
         self.cells = {}
         known = {(m["id"], p["id"], f["id"]) for m in self.models for p in self.platforms for f in self.features}
         for m, rows in d.get("cells", {}).items():
@@ -431,7 +440,7 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
     if not block:
         raise Unreadable("it has no %s: the block from `%s -->` to `%s`" % (NAME, OPEN, CLOSE))
     attrs = dict(_ATTR.findall(block.group("attrs")))
-    pulls, commits_at, written = attrs.pop("pulls", ""), attrs.pop("commits_at", ""), attrs.pop("cells", "")
+    pulls, commits_at, written, made = attrs.pop("pulls", ""), attrs.pop("commits_at", ""), attrs.pop("cells", ""), attrs.pop("at", "")
     if not _STAMP.fullmatch(pulls):
         raise Unreadable("its %s is not filled in: the opening marker does not say when it was read (pulls=<UTC time>)" % NAME)
     features = {f["name"].lower(): f["id"] for f in dash.features}
@@ -498,7 +507,10 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
             if cell:
                 cells[key] = cell
     missing = [k for k in dash.keys() if k not in seen]
-    if not seen or (strict and missing):
+    # With nothing this table knows but names it never had (which only a reading that is not strict gets to): a
+    # newer table's, whole for all that is known here, and the caller's to stop for (start), not a damaged report
+    # to pass over for an older one.
+    if (not seen and not unknown) or (strict and missing):
         m, p, f = (missing or dash.keys())[0]
         raise Unreadable("its %s lacks %d of the dashboard's %d cells, %s / %s / %s among them" % (
             NAME, len(missing), len(dash.keys()), dash.name("model", m), dash.name("platform", p), dash.name("feature", f)))
@@ -515,7 +527,8 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
         leads[name or item.strip()] = [tuple(k.split("/")) for k in keys.split(",") if name and k.count("/") == 2]
     # A commit is given to git as it is read here: only what is a commit's hash, of a repository of the dashboard's.
     commits = {r: sha for r, sha in attrs.items() if r in dash.repos.values() and _SHA.fullmatch(sha)}
-    as_of = {"pulls": pulls, "commits": commits, **({"commits_at": commits_at} if _STAMP.fullmatch(commits_at) else {})}
+    as_of = {"pulls": pulls, "commits": commits, **({"commits_at": commits_at} if _STAMP.fullmatch(commits_at) else {}),
+             **({"at": made} if _STAMP.fullmatch(made) else {})}
     return {"cells": cells, "seen": seen, "as_of": as_of, "skipped": skipped, "unknown": unknown,
             "leads": {k: v for k, v in leads.items() if k}}
 
@@ -641,7 +654,9 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
     # checkout reads no commit, and one that could not read GitHub reads commits all the same.
     apart = dash.as_of.get("commits_at") not in (None, "", dash.as_of["pulls"])
     # cells: how many cells the tables below hold. A report that reads back with fewer has lost rows or columns.
+    made = dash.as_of.get("at") not in (None, "", dash.as_of["pulls"])  # when the scan made it, where that is another time
     attrs = " ".join(["pulls=%s" % dash.as_of["pulls"]] + (["commits_at=%s" % dash.as_of["commits_at"]] if apart else [])
+                     + (["at=%s" % dash.as_of["at"]] if made else [])
                      + ["cells=%d" % len(dash.keys())] + ["%s=%s" % (r, commits[r]) for r in dash.repos.values() if commits.get(r)])
     read_at = ", ".join("%s main `%s`" % (r.split("/")[-1], commits[r][:10]) for r in dash.repos.values() if commits.get(r))
     first = dash.platforms[0]
@@ -1245,18 +1260,22 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
     for n, report in enumerate(reports):
         try:
             got = read_report(report, store, strict=False) if report else None
-            if got and got["as_of"]["pulls"] > (at or now()):
-                raise Unreadable("its %s says its pull requests were read at %s, a time that has not come" % (
-                    NAME, spoken(got["as_of"]["pulls"])))
+            # When the scan made it, which is when its pull requests were read unless the report says otherwise.
+            made = got and (got["as_of"].get("at") or got["as_of"]["pulls"])
+            if got and max(made, got["as_of"]["pulls"]) > (at or now()):
+                raise Unreadable("its %s says it was read at %s, a time that has not come" % (
+                    NAME, spoken(max(made, got["as_of"]["pulls"]))))
         except Unreadable as e:
             if n == 0 and BLOCK.search(report):
                 unread = one_line(e)
             continue
         if got and got["as_of"]["pulls"] >= store.as_of["pulls"]:
-            found.append((got["as_of"]["pulls"], -n, got))
+            found.append((made, bool(got["unknown"]), -n, got))
     if found:
-        # The newest one; of two read at the same time, the one given first.
-        _pulls, n, got = max(found, key=lambda f: f[:2])
+        # The newest one, by when its scan made it: a scan that could not read GitHub leaves the time of its pull
+        # requests where it was, and has decided cells and leads all the same. Of two of one time, one a newer
+        # table wrote (which stops the scan: it may be the newer), then the one given first.
+        _made, _newer, n, got = max(found, key=lambda f: f[:3])
         n = -n
         if got["unknown"]:
             raise Outdated("%s report's dashboard has what this checkout's table does not define (%s): a newer table wrote it, "
@@ -1267,7 +1286,8 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
         for key in got["seen"]:
             dash.put(key, got["cells"].get(key, []))
         dash.as_of = {"pulls": got["as_of"]["pulls"], "commits": {**store.as_of["commits"], **got["as_of"]["commits"]},
-                      "commits_at": got["as_of"].get("commits_at") or got["as_of"]["pulls"]}
+                      "commits_at": got["as_of"].get("commits_at") or got["as_of"]["pulls"],
+                      **({"at": got["as_of"]["at"]} if got["as_of"].get("at") else {})}
         state["base_from"], state["carried"] = "the previous report" if n == 0 else "an earlier report", got["leads"]
         if n:
             state["notes"].append("The previous report %s: this one goes on from the newest dashboard among the other reports "
@@ -1297,6 +1317,7 @@ def refresh(store: Dashboard, previous="", repo_dir: str = "", github: bool = Tr
     if github and not read:  # GitHub does not answer: nothing more is asked of it, each request would wait in turn
         state["notes"].append("Nor were the pull requests opened since then looked at for the dashboard.")
     read = find_leads(dash, state, repo_dir, github and read, at=stamp) and read
+    dash.as_of["at"] = stamp  # this dashboard is this scan's, whatever it could read
     if read:
         dash.as_of["pulls"] = stamp
     elif not github:
@@ -1318,7 +1339,27 @@ def read_state(path: str) -> tuple:
 
 
 def write_state(path: str, dash: Dashboard, state: dict) -> None:
-    Path(path).write_text(json.dumps(to_json(dash, state), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    """The scan's dashboard, whole or as it was: written beside the file and put in its place."""
+    beside = "%s.%d.tmp" % (path, os.getpid())
+    Path(beside).write_text(json.dumps(to_json(dash, state), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(beside, path)
+
+
+@contextlib.contextmanager
+def held(path: str):
+    """One command at a time on a scan's dashboard. A command reads the file, changes what it read and writes it
+    whole: two that ran together, as a scout does that sends its decisions at once, would each write what the
+    other had not read yet, and the cells and leads of one would be gone without a word. The lock is a file of its
+    own beside the dashboard's (<file>.lock), since the dashboard's is replaced with every write."""
+    if fcntl is None:
+        yield
+        return
+    with open("%s.lock" % path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: str, text: str, why: str,
@@ -1351,6 +1392,12 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
         if pull is None or pull.get("partial"):  # not read, or read from a listing, which does not give its base
             try:
                 pull = state["pulls"][name] = (fetch or get_pull)(dash.repo_of(e), e["number"])
+            except urllib.error.HTTPError as err:
+                if err.code in (404, 410):  # an issue's number, or a slip of the hand: nothing reads a merged entry again
+                    raise Unreadable("%s is no pull request on GitHub (HTTP %d): check the number; --no-github keeps a cell as "
+                                     "written" % (name, err.code))
+                notes.append("GitHub could not be read for %s (HTTP %d): it is kept as written" % (name, err.code))
+                continue
             except GITHUB_ERRORS as err:
                 notes.append("GitHub could not be read for %s (%s): it is kept as written" % (name, one_line(err) or type(err).__name__))
                 continue
@@ -1465,7 +1512,8 @@ def main(argv=None) -> int:
             # A report that is not there keeps its place: the first one given is the previous report.
             previous = [Path(f).read_text(encoding="utf-8") if Path(f).is_file() else "" for f in a.previous]
             dash, state = refresh(load_store(a.store), previous, a.repo_dir, not a.no_github)
-            write_state(a.out, dash, state)
+            with held(a.out):
+                write_state(a.out, dash, state)
             print(worklist(dash, state))
             return 0
         if a.cmd == "check":
@@ -1482,24 +1530,25 @@ def main(argv=None) -> int:
             Path(a.store).write_text(store_text(dash), encoding="utf-8")
             print(json.dumps({"store": a.store, "cells": len(dash.cells)}))
             return 0
-        dash, state = read_state(a.state)
-        if a.cmd in ("set", "skip"):
-            try:
-                got = (set_cell(dash, state, a.model, a.platform, a.feature, a.cell, a.why, not a.no_github, leads=a.lead)
-                       if a.cmd == "set" else {"undecided": skip_leads(state, a.lead, a.why)})
-            except Unreadable as e:
-                print("model_support: %s" % e, file=sys.stderr)
-                return 2
-            write_state(a.state, dash, state)
-            print(json.dumps(got, ensure_ascii=False))
+        with held(a.state):  # from the reading to the writing: see held
+            dash, state = read_state(a.state)
+            if a.cmd in ("set", "skip"):
+                try:
+                    got = (set_cell(dash, state, a.model, a.platform, a.feature, a.cell, a.why, not a.no_github, leads=a.lead)
+                           if a.cmd == "set" else {"undecided": skip_leads(state, a.lead, a.why)})
+                except Unreadable as e:
+                    print("model_support: %s" % e, file=sys.stderr)
+                    return 2
+                write_state(a.state, dash, state)
+                print(json.dumps(got, ensure_ascii=False))
+                return 0
+            block = render(state, dash)
+            if not a.into:
+                print(block)
+                return 0
+            Path(a.into).write_text(place(Path(a.into).read_text(encoding="utf-8"), block), encoding="utf-8")
+            print(json.dumps({"into": a.into, "chars": len(block), **summary(state, dash)}, ensure_ascii=False))
             return 0
-        block = render(state, dash)
-        if not a.into:
-            print(block)
-            return 0
-        Path(a.into).write_text(place(Path(a.into).read_text(encoding="utf-8"), block), encoding="utf-8")
-        print(json.dumps({"into": a.into, "chars": len(block), **summary(state, dash)}, ensure_ascii=False))
-        return 0
     except (Unreadable, OSError) as e:
         print("model_support: %s" % e, file=sys.stderr)
         return 1

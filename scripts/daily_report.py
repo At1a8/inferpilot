@@ -14,7 +14,8 @@ reads back whole (scripts/model_support.py render writes it, and the next scan g
 is longer than a GitHub issue allows.
 latest: the shared report of the latest date in InferPilot's repository (the origin of this checkout), an issue that
 carries the report's marker and was opened by an account that can write to the repository (anyone can open an issue
-there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set.
+there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set. What an account other
+than the owner may do there GitHub says to a token that can itself write: without one, only the owner's issues count.
 shared: the shared reports of the latest dates, --limit of them (5), each saved under --out-dir as <date>_<issue>.md;
 it prints them, the latest first, with the file of each. A scan's model support dashboard goes on from the newest
 one that carries a dashboard which reads, and the newest report is not always that one.
@@ -33,6 +34,7 @@ import socket
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,9 +44,10 @@ API = "https://api.github.com"
 MARKER = "<!-- inferpilot:daily-report -->"
 ISSUE_LIMIT = 65536  # characters GitHub accepts in an issue body
 # Whose issue is a report. Anyone can open an issue in a public repository, with the report's marker and a title of
-# any date. A scan goes on from the report it finds: its queue, and its model support dashboard, which is kept in the
-# reports and nowhere else. Only an issue of an account that can write to the repository is a report: its owner, a
-# member of its organization, a collaborator (GitHub's author_association).
+# any date, and change it afterwards. A scan goes on from the report it finds: its queue, and its model support
+# dashboard, which is kept in the reports and nowhere else. Only an issue of an account that can write to the
+# repository is a report. GitHub's author_association says who may be such an account: the owner, a member of the
+# owner's organization, a collaborator. What the last two may do there it says when asked (writes).
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")
 # The system's own top-level directories, whatever is mounted on them (a host's /var, a container's /etc/hosts).
 SYSTEM_ROOTS = {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32", "media", "proc", "run", "sbin", "snap",
@@ -207,17 +210,43 @@ def report_date(issue: dict) -> str:
     return m.group(1) if m else ""
 
 
+def writes(repo: str, issue: dict, asked: dict) -> bool:
+    """Whether the account that opened an issue can write to the repository: only its issue is a report. The owner
+    can. A member of the owner's organization may have no access to this repository, and a collaborator may have
+    been let in to read or to triage: GitHub is asked what the account may do there, once for each (`asked`). It
+    answers a token that can itself write to the repository; where it does not answer, the account's issues are
+    no reports, and only the owner's count."""
+    login, association = (issue.get("user") or {}).get("login") or "", issue.get("author_association")
+    if association == "OWNER":
+        return True
+    if association not in WRITERS or not login:
+        return False
+    if login not in asked:
+        try:
+            may = get("/repos/%s/collaborators/%s/permission" % (repo, urllib.parse.quote(login, safe="")))
+            asked[login] = isinstance(may, dict) and may.get("permission") in ("admin", "write")
+        except urllib.error.HTTPError as e:
+            if e.code not in (401, 403, 404):
+                raise
+            asked[login] = False
+            if e.code != 404 and "" not in asked:  # said once: an account's login is never empty
+                asked[""] = False
+                print("daily_report: GitHub does not say what an account may do in %s (HTTP %d: GITHUB_TOKEN is not set, or "
+                      "its account cannot write there): of the issues marked as reports, only the owner's count"
+                      % (repo, e.code), file=sys.stderr)
+    return asked[login]
+
+
 def shared(repo: str, limit: int = 0, pages: int = 10) -> list:
     """The shared reports, the latest date first (by its title; one shared late is older all the same), `limit` of
     them at most, all of them when 0: the issues that carry the marker and whose author can write to the
-    repository (WRITERS), among the newest issues, a page of 100 at a time and `pages` of them at most. The issues
+    repository (writes), among the newest issues, a page of 100 at a time and `pages` of them at most. The issues
     come in the order they were opened in, which is not the order of the reports' dates: a report shared late sits
     before newer ones, so the first page that holds a report is not the last word, and every page is read."""
-    items = []
+    items, asked = [], {}
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
-        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")
-                  and i.get("author_association") in WRITERS]
+        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "") and writes(repo, i, asked)]
         if len(batch) < 100:
             break
     items.sort(key=lambda i: (report_date(i), i.get("created_at") or ""), reverse=True)

@@ -504,9 +504,10 @@ the container with its status. A run directory holds:
 A scan's `daily_report.md` is written to be shared, and `scripts/daily_report.py check` has made sure
 it names nothing about this machine and carries its model support dashboard. With a `GITHUB_TOKEN` that can write there (step 1) the director
 shares it as an issue in InferPilot's repository titled `InferPilot daily report <date>`, unless that day's
-is there already, and the result names it. Without one, and when that day's is not there yet, open a new
-issue there on GitHub, give it that title and paste the whole file, or run
-`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set. A scan
+is there already, and the result names it. Without one, and when that day's is not there yet, run
+`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or open a new
+issue there on GitHub, give it that title and paste the whole file. Run the check on it first when the
+director did not share it: the script does, and by hand no report goes out before it passes. A scan
 whose Dispatch failed shares nothing: the report it left may be partial. Its first line, a hidden marker, lets the next scan, in any container, find it
 there and mark what changed since.
 

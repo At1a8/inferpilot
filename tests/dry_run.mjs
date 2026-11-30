@@ -5129,8 +5129,14 @@ const scenarios = [
     for (const scan of [late, r]) {
       const told = (scan.result.next.user || []).filter((u) => u.includes(`${RUN}/daily_report.md`));
       check(told.length === 1 && told[0].includes('with an account that can write to InferPilot\'s repository (an issue of any other account is no '
-        + 'report to the next scan), as a new issue there, unless that day\'s is there already'),
+        + 'report to the next scan), once python3 '),
       `the user is told whose issue is a report: ${JSON.stringify(told)}`);
+      // Nothing says that a report the director did not share may go out: one whose dashboard is missing must not
+      // go around the check by being shared by hand.
+      check(told.length === 1 && told[0].includes(`once python3 ${INFERPILOT}/scripts/daily_report.py check ${RUN}/daily_report.md passes (no report `
+        + 'goes out without its model support dashboard; exit 7 says how it gets one), as a new issue there, unless that day\'s is there already; '
+        + `python3 ${INFERPILOT}/scripts/share_daily_report.py ${RUN}/daily_report.md does all of it`),
+      `the user is told to check the report before sharing it by hand: ${JSON.stringify(told)}`);
     }
   }],
   ['scan: the effort and long mark the dispatcher gives each task reach the tasks to start', async () => {

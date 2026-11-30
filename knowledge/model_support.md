@@ -115,11 +115,13 @@ needs no judgement:
 1. **Start** (`refresh`). From the dashboard of the previous report, the newer of this container's last
    scan and the last report shared. Where that report carries none that reads (a scan whose Dispatch
    failed leaves a partial report), from the newest dashboard among the reports the scout gives after
-   it, by the time each was read: those of the scans before it in this container, and the last ones
-   shared (`daily_report.py shared`); from the repository's table for the first scan, and for one that
-   finds no report with a dashboard as new as that table. A shared report is an issue of an account
-   that can write to InferPilot's repository: anyone can open an issue there, and the dashboard is
-   kept nowhere else. One that says it was read at a time that has not come is passed over. What the scan reports as changed is changed against that. A report
+   it, by the time its scan made it (a scan that could not read GitHub leaves the time of its pull
+   requests where it was, and decides cells all the same): those of the scans before it in this
+   container, and the last ones shared (`daily_report.py shared`); from the repository's table for the
+   first scan, and for one that finds no report with a dashboard as new as that table. A shared report
+   is an issue of an account that can write to InferPilot's repository, as GitHub says of the account:
+   anyone can open an issue there, and the dashboard is kept nowhere else. One that says it was made
+   at a time that has not come is passed over. What the scan reports as changed is changed against that. A report
    is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
    it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
    does not say how many. And only when this checkout's table is no older than the report's: a report
@@ -159,7 +161,9 @@ needs no judgement:
    next scan lists them again.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
-   characters at most, which the report gives as it is), a lead that changes none with why (`skip`). A
+   characters at most, which the report gives as it is), a lead that changes none with why (`skip`).
+   A number GitHub has no pull request for is not written into a cell, and the commands take the
+   scan's dashboard one at a time, so that none overwrites what another decided. A
    lead is decided cell by cell: a cell set with the lead's pull request is decided, and so is one set
    for a lead the scout names (a changed check and a revert have no pull request a cell could cite),
    and the lead with the last of the cells it lists. Only `skip` decides a lead whole. What is not

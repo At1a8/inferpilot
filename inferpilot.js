@@ -1511,10 +1511,17 @@ function nextSteps(status, at) {
     // takes one for a report only when its account can write (daily_report.py latest), as the script does when it
     // looks for the day's. It is also why the script shared nothing with a token whose account cannot.
     const who = 'with an account that can write to InferPilot\'s repository (an issue of any other account is no report to the next scan)';
-    const how = `${who}, as a new issue there, unless that day's is there already (README step 5)`;
+    // Nothing says that this report may go out: a director that failed or timed out may have left one whose model
+    // support dashboard is missing or does not read back, and no report is shared without it. Whoever shares it
+    // by hand runs the check first; the script that shares it runs the same check.
+    const file = `${C.run_dir}/daily_report.md`;
+    const checked = `once python3 ${INFERPILOT}/scripts/daily_report.py check ${file} passes (no report goes out without its model support `
+      + 'dashboard; exit 7 says how it gets one)';
+    const how = `${who}, ${checked}, as a new issue there, unless that day's is there already; python3 ${INFERPILOT}/scripts/share_daily_report.py `
+      + `${file} does all of it (README step 5)`;
     user.push(TIMED_OUT_CALLS.has('director:report')
-      ? `the director timed out and may still share ${C.run_dir}/daily_report.md: once it has stopped, share it ${how}`
-      : `share ${C.run_dir}/daily_report.md ${how}`);
+      ? `the director timed out and may still share ${file}: once it has stopped, share it ${how}`
+      : `share ${file} ${how}`);
   }
   if (R.reply_draft_path) {
     const left = R.reply_findings || [];

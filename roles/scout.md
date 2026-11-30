@@ -102,10 +102,11 @@ it would lose the cells and the leads the newer one decided.
      request the cell does not cite (a changed check, a revert), add `--lead <id>`. Either way the
      lead is decided with the last of the cells it lists, so read each of them; where the others stay
      as they are, `skip` the lead, which decides it whole. It gives each pull request the state GitHub
-     has, says what it cannot read (exit 2), and prints the cell as the report will give it (`was`: as
-     the scan started with it) and the leads still to decide. The reason goes into the daily report as
-     it is, which is public and has a length: 400 characters at most, and a file by its path in the
-     repository, never by a local one.
+     has, says what it cannot read and refuses a number that is no pull request there (exit 2), and
+     prints the cell as the report will give it (`was`: as the scan started with it) and the leads
+     still to decide. The commands take the dashboard one at a time: several sent at once each wait
+     for the one before. The reason goes into the daily report as it is, which is public and has a
+     length: 400 characters at most, and a file by its path in the repository, never by a local one.
    - A lead that changes no cell: `python3 <inferpilot_dir>/scripts/model_support.py skip --state
      RUN_DIR/model_support.json --lead <id> [<id> ...] --why '<one line: why>'`.
    - A lead you neither set nor skipped is not lost: the report carries it to the next scan. Leave it
