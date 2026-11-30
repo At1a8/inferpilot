@@ -880,8 +880,8 @@ const SETUP = S({
   import_rejected: str,
   // the moment Setup began (date -u +%Y%m%dT%H%M%SZ). A run without a clock names what this invocation writes by
   // it, and stops at Setup without it where the run has such a thing to write (setup); one with a clock does
-  // not read it. Not among the fields an answer must have: see there
-  started_utc: str,
+  // not read it. Not among the fields an answer must have, and null for it is none, not a wrong answer: see there
+  started_utc: { type: ['string', 'null'] },
 }, ['lock', 'run_dir', 'baseline_status', 'gpu_ids']);
 // workload_gap: the task's client does not run the scenarios the source measured its gain on; the run asks.
 // perf_cost: perf_claim is a cost the user stated (a bound), not a gain: it is the claim on any client.
@@ -1743,9 +1743,10 @@ async function setup(requireBaseline) {
   enter('Setup');
   // A run without a clock names what this invocation writes by the moment Setup began (clockMs). The fix of an
   // issue or a ci task is checked on the latest main under that name (recheckOnMain), so such a run does not go
-  // on unless its Setup says it. The answer is not held to it as a field it must have (SETUP): one without it
-  // would be discarded whole, its run directory with it, and the run would end with no report, and with the
-  // machine lock that Setup took still held. The run directory is kept first, and the moment looked for after.
+  // on unless its Setup says it. The answer is not held to it as a field it must have, and null is taken for
+  // none (SETUP): an answer discarded for either would be discarded whole, its run directory with it, and the
+  // run would end with no report, and with the machine lock that Setup took still held, also where the run has
+  // a clock and never reads the field. The run directory is kept first, and the moment looked for after.
   const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];
   // The caller's word on the model goes to Setup with the rest of the task: the run's record of its inputs has
   // it, and a retry is matched on it. Setup still says what it finds itself (below).

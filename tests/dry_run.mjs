@@ -1604,7 +1604,8 @@ const scenarios = [
       // Without the moment the record would have no name of its own: the run stops before any work, and says why.
       // So does one whose Setup left the moment out. Either has its run directory, which Setup made and took the
       // machine's lock for: the report is called on it, which says why the run stopped and frees the machine.
-      for (const said of ['', 'just now', '1767323045', '2026-01-02', undefined]) {
+      // Null is no moment either, and no wrong answer: one discarded for it would lose the run directory too.
+      for (const said of ['', 'just now', '1767323045', '2026-01-02', undefined, null]) {
         const bare = await run({ mode, task: 't' }, { ...silent, ...setupAt(said) }, tool);
         const why = bare.result.phases.filter((p) => p.phase === 'Setup' && p.verdict === 'fail').map((p) => p.summary).join(' ');
         const shown = said === undefined ? 'nothing' : JSON.stringify(said);
@@ -1630,11 +1631,18 @@ const scenarios = [
       check(timed.length >= 3 && timed.every((c) => !Number.isNaN(Date.parse(c.ins.deadline_utc))),
         `${mode}: and every limit comes with the moment it ends: ${timed.map((c) => `${c.key} ${c.ins.deadline_utc}`).join(', ')}`);
       check(!mustHave(runner, 'director:setup').includes('started_utc'), `${mode}: with a clock, Setup's answer need not say when it started: ${mustHave(runner, 'director:setup')}`);
+      // A Setup that says null for the moment has given none, which a run with a clock never reads: the answer
+      // is kept, and the run goes on with the run directory it names.
+      const nulled = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, { ...silent, ...setupAt(null) });
+      const nulledAs = record(nulled, 'verify_engineer:recheck') || '';
+      check(nulled.result.status === 'ready_for_review' && nulled.calls.filter((c) => c.key === 'director:setup').length === 1
+        && new RegExp(`^${RUN}/recheck_env\\.[0-9a-z]+\\.txt$`).test(nulledAs),
+      `${mode}: under the runner a Setup that says null for the moment is not asked again, and the run goes on: ${ended(nulled)}, ${nulledAs}`);
     }
     // A feature or a perf run makes no check on main and writes no such record: its Setup is not held to say when
-    // it began, and the run goes on whatever it said.
+    // it began, and the run goes on whatever it said, null among it.
     for (const mode of ['feature', 'perf']) {
-      for (const how of [setupAt('just now'), setupAt(undefined)]) {
+      for (const how of [setupAt('just now'), setupAt(undefined), setupAt(null)]) {
         const r = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, how, tool);
         const limited = r.calls.filter((c) => c.ins.time_limit_min > 0);
         check(r.result.status === 'ready_for_review' && limited.length >= 2 && limited.every((c) => !('deadline_utc' in c.ins))

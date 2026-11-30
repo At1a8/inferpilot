@@ -1033,6 +1033,8 @@ class RecheckOnMainTest(unittest.TestCase):
                 # the moment is asked for after the run directory is kept, not as a field the answer must have
                 ("    image_ok: IMAGE_OK }), SETUP);\n  if (s && s.lock === 'skipped')",
                  "an answer without the moment is discarded whole: no run directory, no report, and the lock Setup took stays"),
+                ("  started_utc: { type: ['string', 'null'] },\n}, ['lock', 'run_dir', 'baseline_status', 'gpu_ids']);",
+                 "an answer that says null for the moment is discarded whole, as one without it was, also in a run with a clock"),
                 ("    RECHECK_ENV_ID = stampOf(s.started_utc);\n    if (!RECHECK_ENV_ID) {", "a record without a name of its own is taken for another invocation's"),
                 ("const envRecord = `${C.run_dir}/recheck_env.${RECHECK_ENV_ID}.txt`;", "the record is not this invocation's"),
                 ("RECHECK, label, ONE_SESSION);", "an answer that cannot be used is asked for again under what is left of the same limit"),
