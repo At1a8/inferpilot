@@ -31,10 +31,12 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to the
    next scan (with `--no-github`, when that fails as well, it is the dashboard as it was); say so in
    the report's Notes. Either way give it, after `RUN_DIR/previous_report.md`, the reports before that
-   one as the scout's step 4 has them (`RUN_DIR/shared_report.md` when the scout saved it, and the
-   `daily_report.md` of the scans before under `exp_root`, the one whose scan started latest first):
-   its first line says which report it started from, and one that starts from the repository's table
-   though an earlier report has the dashboard loses what was decided since. `scout_notes` is what the
+   one as the scout's step 4 has them, in any order: the last ones shared (`RUN_DIR/shared/*.md`; where
+   the scout saved none, `python3 <inferpilot_dir>/scripts/daily_report.py shared --out-dir
+   RUN_DIR/shared` does) and the `daily_report.md` of the scans before under `exp_root`. It goes on
+   from the newest dashboard among them: its first line says which report it started from, and one
+   that starts from the repository's table though a report has the dashboard loses what was decided
+   since. `scout_notes` is what the
    scout said of its collection, why it left no dashboard among it. When your `dashboard_outdated` is
    true (the scout's own `refresh` stopped with `Update the InferPilot checkout`), or yours stops so
    (exit 1), make no dashboard, in no other way either: the report says in its Notes that this

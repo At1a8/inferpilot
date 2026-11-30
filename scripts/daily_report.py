@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check a scan's daily report before it is shared, and find the last one shared. Read only: the report goes to
-InferPilot's repository as an issue through scripts/share_daily_report.py, or by a human's hand.
+"""Check a scan's daily report before it is shared, and find the last ones shared. It reads GitHub and posts nothing:
+the report goes to InferPilot's repository as an issue through scripts/share_daily_report.py, or by a human's hand.
 
     python3 scripts/daily_report.py check RUN_DIR/daily_report.md   # public-safe, titled and short enough?
     python3 scripts/daily_report.py latest                          # the newest shared report: date, URL, age, body
+    python3 scripts/daily_report.py shared --out-dir RUN_DIR/shared # the newest shared reports, each saved as a file
 
 check: exit 3 when a line holds a secret (a token or key by its form) or names a local path (under one of the usual
 roots or one this machine mounts storage on, or the root itself), this machine or a sibling, or the company's network
@@ -12,7 +13,11 @@ number alone, without its title (the lines are listed), exit 7 when the report h
 reads back whole (scripts/model_support.py render writes it, and the next scan goes on from it), exit 4 when the body
 is longer than a GitHub issue allows.
 latest: the shared report of the latest date in InferPilot's repository (the origin of this checkout), an issue that
-carries the report's marker, `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set.
+carries the report's marker and was opened by an account that can write to the repository (anyone can open an issue
+there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set.
+shared: the shared reports of the latest dates, --limit of them (5), each saved under --out-dir as <date>_<issue>.md;
+it prints them, the latest first, with the file of each. A scan's model support dashboard goes on from the newest
+one that carries a dashboard which reads, and the newest report is not always that one.
 Standard library only.
 """
 from __future__ import annotations
@@ -36,6 +41,11 @@ import model_support  # noqa: E402
 API = "https://api.github.com"
 MARKER = "<!-- inferpilot:daily-report -->"
 ISSUE_LIMIT = 65536  # characters GitHub accepts in an issue body
+# Whose issue is a report. Anyone can open an issue in a public repository, with the report's marker and a title of
+# any date. A scan goes on from the report it finds: its queue, and its model support dashboard, which is kept in the
+# reports and nowhere else. Only an issue of an account that can write to the repository is a report: its owner, a
+# member of its organization, a collaborator (GitHub's author_association).
+WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")
 # The system's own top-level directories, whatever is mounted on them (a host's /var, a container's /etc/hosts).
 SYSTEM_ROOTS = {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32", "media", "proc", "run", "sbin", "snap",
                 "sys", "usr", "var"}
@@ -197,32 +207,56 @@ def report_date(issue: dict) -> str:
     return m.group(1) if m else ""
 
 
-def latest(repo: str, pages: int = 10) -> dict:
-    """The shared report of the latest date (by its title; one shared late is older all the same), from the
-    newest issues on, a page of 100 at a time until a page holds one."""
+def shared(repo: str, limit: int = 0, pages: int = 10) -> list:
+    """The shared reports, the latest date first (by its title; one shared late is older all the same), `limit` of
+    them at most, all of them when 0: the issues that carry the marker and whose author can write to the
+    repository (WRITERS), among the newest issues, a page of 100 at a time and `pages` of them at most. The issues
+    come in the order they were opened in, which is not the order of the reports' dates: a report shared late sits
+    before newer ones, so the first page that holds a report is not the last word, and every page is read."""
     items = []
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
-        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")]
-        if items or len(batch) < 100:
+        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")
+                  and i.get("author_association") in WRITERS]
+        if len(batch) < 100:
             break
-    if not items:
-        return {}
-    i = max(items, key=lambda i: (report_date(i), i.get("created_at") or ""))
-    stamp = i.get("created_at") or ""
-    return {"date": report_date(i), "number": i["number"], "url": i.get("html_url", ""),
-            "state": i.get("state", ""), "created_at": stamp, "age_hours": age_hours(stamp) if stamp else None,
-            "body": i.get("body", "")}
+    items.sort(key=lambda i: (report_date(i), i.get("created_at") or ""), reverse=True)
+    return [{"date": report_date(i), "number": i["number"], "url": i.get("html_url", ""), "state": i.get("state", ""),
+             "created_at": i.get("created_at") or "", "age_hours": age_hours(i["created_at"]) if i.get("created_at") else None,
+             "body": i.get("body", "")} for i in (items[:limit] if limit else items)]
+
+
+def latest(repo: str, pages: int = 10) -> dict:
+    """The shared report of the latest date, {} when there is none (shared)."""
+    found = shared(repo, 1, pages)
+    return found[0] if found else {}
+
+
+def save(reports: list, out_dir: str) -> list:
+    """Each report's text as a file of its own under out_dir, <date>_<issue>.md; the reports with `path` for `body`."""
+    os.makedirs(out_dir, exist_ok=True)
+    out = []
+    for r in reports:
+        path = os.path.join(out_dir, "%s_%d.md" % (r["date"] or "undated", r["number"]))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(r["body"])
+        out.append({**{k: v for k, v in r.items() if k != "body"}, "path": path})
+    return out
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Check a daily report, or find the last one shared. Read only.")
+    ap = argparse.ArgumentParser(description="Check a daily report, or find the last ones shared. It reads GitHub only.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="is the report public-safe, every pull request and issue titled, its model support "
                                      "dashboard there, short enough for an issue?")
     c.add_argument("file")
     lt = sub.add_parser("latest", help="the newest shared report in InferPilot's repository")
     lt.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
+    sh = sub.add_parser("shared", help="the newest shared reports, each saved as a file: what a scan's model support "
+                                       "dashboard may go on from")
+    sh.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
+    sh.add_argument("--out-dir", required=True, help="where each is saved, as <date>_<issue>.md (RUN_DIR/shared)")
+    sh.add_argument("--limit", type=int, default=5, help="how many, of the latest dates (default: 5)")
     a = ap.parse_args(argv)
     if a.cmd == "check":
         r = check(open(a.file, encoding="utf-8").read(), this_host())
@@ -233,7 +267,7 @@ def main(argv=None) -> int:
         print("daily_report: no GitHub repository (set --repo owner/name)", file=sys.stderr)
         return 1
     try:
-        print(json.dumps(latest(repo), indent=1))
+        print(json.dumps(latest(repo) if a.cmd == "latest" else save(shared(repo, max(1, a.limit)), a.out_dir), indent=1))
         return 0
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         print("daily_report: %s" % e, file=sys.stderr)

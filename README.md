@@ -703,8 +703,10 @@ in a request or task title, best match first (the intake and the director run it
 keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/daily_report.py check`
 tells whether a daily report can be made public (no secret, local path, hostname or internal site), names every
 pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; `latest` finds the
-newest report shared in InferPilot's repository, which the next scan, in any container, continues from.
-Both only read. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
+newest report shared in InferPilot's repository, which the next scan, in any container, continues from,
+and `shared` saves the last few as files, for the dashboard to go on from where the newest has none.
+Only an issue opened by an account that can write to the repository counts as a report: anyone can
+open an issue there. None of them posts. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
 InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, unless that day's
 report is there already (the director runs it at the end of a scan whose Dispatch passed).
 `scripts/model_support.py` keeps the model support dashboard: `refresh` starts a scan's from the

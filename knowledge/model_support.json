@@ -12,7 +12,7 @@
  "models": [
   {"id": "muse-spark-open", "name": "Muse Spark Open", "checked_as": "Muse Spark Open 816B-A42B", "aliases": ["muse spark*"]},
   {"id": "deepseek-v4.1", "name": "DeepSeek-V4.1", "checked_as": "DeepSeek-V4.1-Flash", "aliases": ["deepseek v4*", "dsv4*", "v4.1"]},
-  {"id": "minimax-m3.1", "name": "MiniMax-M3.1", "checked_as": "MiniMax-M3.1-Flash", "aliases": ["minimax m3*", "minimax"], "not": ["minimax h*"]},
+  {"id": "minimax-m3.1", "name": "MiniMax-M3.1", "checked_as": "MiniMax-M3.1-Flash", "aliases": ["minimax m3*", "minimax"], "not": ["minimax h*", "minimax m1*", "minimax m2*"]},
   {"id": "kimi-k3.1", "name": "Kimi-K3.1", "checked_as": "Kimi-K3.1-Pro", "aliases": ["kimi k3*"]},
   {"id": "qwen3.8-flash", "name": "Qwen3.8 Flash", "checked_as": "Qwen3.8-Flash-Next", "aliases": ["qwen 3.8*", "qwen38*", "qwen4*", "qsa"], "not": ["qwen 3.8 27b*"]},
   {"id": "glm-5.3-flash", "name": "GLM-5.3-Flash", "checked_as": "GLM-5.3-Flash", "aliases": ["glm 5.3*", "glm53*", "glm5 next*", "glm5"]}

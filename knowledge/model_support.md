@@ -114,9 +114,12 @@ needs no judgement:
 
 1. **Start** (`refresh`). From the dashboard of the previous report, the newer of this container's last
    scan and the last report shared. Where that report carries none that reads (a scan whose Dispatch
-   failed leaves a partial report), from the first earlier report that does, which the scout gives
-   after it; from the repository's table for the first scan, and for one that finds no report with a
-   dashboard as new as that table. What the scan reports as changed is changed against that. A report
+   failed leaves a partial report), from the newest dashboard among the reports the scout gives after
+   it, by the time each was read: those of the scans before it in this container, and the last ones
+   shared (`daily_report.py shared`); from the repository's table for the first scan, and for one that
+   finds no report with a dashboard as new as that table. A shared report is an issue of an account
+   that can write to InferPilot's repository: anyone can open an issue there, and the dashboard is
+   kept nowhere else. One that says it was read at a time that has not come is passed over. What the scan reports as changed is changed against that. A report
    is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
    it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
    does not say how many. And only when this checkout's table is no older than the report's: a report

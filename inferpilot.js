@@ -1507,9 +1507,14 @@ function nextSteps(status, at) {
       + 'no model support dashboard, since the last report was written with a newer table of it, and is not to be shared');
   } else if (status === 'queued' && !R.daily_report_url) {
     // A director that timed out may still be running, and may still share it.
+    // Whoever shares it must be able to write to the repository: anyone can open an issue there, and the next scan
+    // takes one for a report only when its account can write (daily_report.py latest), as the script does when it
+    // looks for the day's. It is also why the script shared nothing with a token whose account cannot.
+    const who = 'with an account that can write to InferPilot\'s repository (an issue of any other account is no report to the next scan)';
+    const how = `${who}, as a new issue there, unless that day's is there already (README step 5)`;
     user.push(TIMED_OUT_CALLS.has('director:report')
-      ? `the director timed out and may still share ${C.run_dir}/daily_report.md: once it has stopped, share it as a new issue in InferPilot's repository unless that day's is there already (README step 5)`
-      : `share ${C.run_dir}/daily_report.md as a new issue in InferPilot's repository, unless that day's is there already (README step 5)`);
+      ? `the director timed out and may still share ${C.run_dir}/daily_report.md: once it has stopped, share it ${how}`
+      : `share ${C.run_dir}/daily_report.md ${how}`);
   }
   if (R.reply_draft_path) {
     const left = R.reply_findings || [];

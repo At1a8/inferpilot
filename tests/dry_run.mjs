@@ -5124,6 +5124,14 @@ const scenarios = [
     });
     check((late.result.next.user || []).some((u) => u.includes('may still share') && u.includes(`${RUN}/daily_report.md`)),
       `a director that timed out may still share the report: the user waits for it first: ${JSON.stringify(late.result.next.user)}`);
+    // Whoever shares it by hand must be able to write to the repository: anyone can open an issue there, and the
+    // next scan takes one for a report, and for the dashboard it goes on from, only when its account can write.
+    for (const scan of [late, r]) {
+      const told = (scan.result.next.user || []).filter((u) => u.includes(`${RUN}/daily_report.md`));
+      check(told.length === 1 && told[0].includes('with an account that can write to InferPilot\'s repository (an issue of any other account is no '
+        + 'report to the next scan), as a new issue there, unless that day\'s is there already'),
+      `the user is told whose issue is a report: ${JSON.stringify(told)}`);
+    }
   }],
   ['scan: the effort and long mark the dispatcher gives each task reach the tasks to start', async () => {
     const def = (n) => ({ mode: 'issue', task: `https://github.com/sgl-project/sglang/issues/${n}` });
@@ -5165,7 +5173,10 @@ const scenarios = [
       check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
     }
     for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
-      ['director', 'model_support.py render']]) {
+      ['director', 'model_support.py render'],
+      // the reports a dashboard goes on from where the previous one has none: those shared, saved as files
+      ['scout', 'daily_report.py shared --out-dir RUN_DIR/shared'], ['dispatcher', 'daily_report.py shared --out-dir RUN_DIR/shared'],
+      ['scout', 'whose account can write there'], ['director', 'whose account cannot write to the repository']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
     }
@@ -5201,7 +5212,7 @@ const scenarios = [
       `the run says why: ${phaseOf(outdated).summary} | ${outdated.result.next.say}`);
     const left = outdated.result.next.user || [];
     check(left.some((u) => u.includes(`git -C ${INFERPILOT} pull`) && u.includes('is not to be shared'))
-      && !left.some((u) => /share .*daily_report\.md as a new issue/.test(u)),
+      && !left.some((u) => /share .*daily_report\.md with an account/.test(u)),
       `the user is told to update the checkout, not to share the report by hand: ${JSON.stringify(left)}`);
     check(r.calls.find((c) => c.key === 'director:report').ins.dashboard_outdated === false
       && r.calls.find((c) => c.key === 'director:report').ins.share_daily_report === true, 'and any other scan shares its report');

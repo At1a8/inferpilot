@@ -90,7 +90,7 @@ _ENTRY = re.compile(r"^(?:(open|draft|closed|merged)\s+)?(\()?([a-z][a-z0-9-]*)?
                     r"(?:\s+into\s+([\w./+-]+))?$")  # a branch's name, with nothing in it that the notation reads
 _LINK = re.compile(r"\[([^\]]+)\]\([^)\s]*\)")
 _ATTR = re.compile(r"([\w./-]+)=([\w:.+-]+)")
-_STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+_STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.A)  # ASCII digits: the times are compared as text
 _PR = re.compile(r"\(#(\d+)\)\s*$")
 _REVERT = re.compile(r"^\s*(?:\[[^\]]+\]\s*)*revert\b", re.I)  # a commit's subject: Revert "<the subject it reverts> (#n)" (#m)
 _SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -502,7 +502,7 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
         m, p, f = (missing or dash.keys())[0]
         raise Unreadable("its %s lacks %d of the dashboard's %d cells, %s / %s / %s among them" % (
             NAME, len(missing), len(dash.keys()), dash.name("model", m), dash.name("platform", p), dash.name("feature", f)))
-    if not written.isdigit():
+    if not re.fullmatch(r"[0-9]+", written):  # not isdigit(): ² is a digit to it, and no number to int()
         raise Unreadable("its %s does not say how many cells it was written with (cells=<n> in the opening marker): whether "
                          "rows or columns of it are gone cannot be told" % NAME)
     if total < int(written):
@@ -553,7 +553,9 @@ def one_line(text: str) -> str:
 
 ZWSP = "\u200b"  # a zero-width space: nothing to see, and what it stands in is no reference to GitHub
 _REF = re.compile(r"#(?=\d)|\bGH-(?=\d)|(?<!\w)@(?=[A-Za-z0-9])", re.I)
-_URL = re.compile(r"(https?://\S+)", re.I)
+# A link, as far as it is sure to be one: up to a blank, a bracket or a quote, where Markdown may end its target.
+# What follows is words again: `[recipe](https://example.org/run)[@someone]` has a mention after its link.
+_URL = re.compile(r"(https?://[^\s()\[\]<>\"']+)", re.I)
 _GITHUB = re.compile(r"\b(?:https?://(?:www\.)?|www\.)github\.com/", re.I)  # www. alone is a link to GitHub too
 
 
@@ -911,9 +913,12 @@ def opened_since(repo: str, since: str, fetch=None) -> tuple:
 
 def said(patterns: dict, ids: list, title: str, files=(), but=None) -> tuple:
     """Of these models, features or platforms, those a title names, and those it or a file's path names. `but`: the
-    words that name another thing (a model's sibling of almost the same name), in a text that then names neither."""
+    words that name another thing (a model's sibling of almost the same name). They are taken out of the text
+    first: a title that names the sibling alone names nothing here, and one that names both names the model."""
     def found(i, text):
-        return bool(patterns[i]) and bool(patterns[i].search(text)) and not (but and but.get(i) and but[i].search(text))
+        if but and but.get(i):
+            text = but[i].sub(" ", text)
+        return bool(patterns[i]) and bool(patterns[i].search(text))
 
     in_title = [i for i in ids if found(i, title)]
     return in_title, [i for i in ids if i in in_title or any(found(i, f) for f in files)]
@@ -1223,27 +1228,36 @@ def undecided(state: dict) -> list:
     return [l for l in state.get("leads", []) if not l.get("decided")]
 
 
-def start(store: Dashboard, previous="") -> tuple:
+def start(store: Dashboard, previous="", at: str = "") -> tuple:
     """The dashboard a scan starts from and its state. `previous`: the previous report, or the reports a scan may go
-    on from, the previous one first. It starts from the first of them that carries a dashboard which reads and is
-    not older than the repository's, with the repository's cells for what that report does not have and with the
-    leads it left undecided; from the repository's when none does. A previous report that is partial (a scan whose
-    Dispatch failed leaves one) or from before the dashboard does not send a scan back to the repository's table
-    while an earlier report has the dashboard. One written with a newer table than this checkout has stops it
-    (Outdated): what it has more would be lost with the report this scan shares."""
+    on from, the previous one first: after it, in any order, the reports of earlier scans in this container and the
+    last ones shared. It starts from the newest dashboard among them, by the time its pull requests were read: one
+    that reads, is not older than the repository's and not from a time that has not come (`at`: now), with the
+    repository's cells for what that report does not have and with the leads it left undecided; from the
+    repository's when none is. A previous report that is partial (a scan whose Dispatch failed leaves one) or from
+    before the dashboard does not send a scan back to the repository's table while another report has the
+    dashboard. One written with a newer table than this checkout has stops it (Outdated): what it has more would
+    be lost with the report this scan shares."""
     dash = copy.deepcopy(store)
     state = {"base_from": "the repository's table", "log": [], "leads": [], "pulls": {}, "notes": [], "carried": {}}
     reports = [previous] if isinstance(previous, str) else list(previous)
-    unread = ""  # why the previous report's dashboard, which it has, does not read
+    unread, found = "", []  # why the previous report's dashboard, which it has, is not gone on from; those that read
     for n, report in enumerate(reports):
         try:
             got = read_report(report, store, strict=False) if report else None
+            if got and got["as_of"]["pulls"] > (at or now()):
+                raise Unreadable("its %s says its pull requests were read at %s, a time that has not come" % (
+                    NAME, spoken(got["as_of"]["pulls"])))
         except Unreadable as e:
             if n == 0 and BLOCK.search(report):
                 unread = one_line(e)
-            got = None
-        if not got or got["as_of"]["pulls"] < store.as_of["pulls"]:
             continue
+        if got and got["as_of"]["pulls"] >= store.as_of["pulls"]:
+            found.append((got["as_of"]["pulls"], -n, got))
+    if found:
+        # The newest one; of two read at the same time, the one given first.
+        _pulls, n, got = max(found, key=lambda f: f[:2])
+        n = -n
         if got["unknown"]:
             raise Outdated("%s report's dashboard has what this checkout's table does not define (%s): a newer table wrote it, "
                            "and a scan that went on without it would share a smaller dashboard. Update the InferPilot checkout, "
@@ -1256,16 +1270,17 @@ def start(store: Dashboard, previous="") -> tuple:
                       "commits_at": got["as_of"].get("commits_at") or got["as_of"]["pulls"]}
         state["base_from"], state["carried"] = "the previous report" if n == 0 else "an earlier report", got["leads"]
         if n:
-            state["notes"].append("The previous report carries no dashboard that reads%s: this one goes on from an earlier "
-                                  "report's, read %s." % (" (%s)" % unread if unread else "", spoken(dash.as_of["pulls"])))
+            state["notes"].append("The previous report %s: this one goes on from the newest dashboard among the other reports "
+                                  "it was given, read %s." % (
+                                      "carries no dashboard that reads (%s)" % unread if unread
+                                      else "carries no dashboard" if not BLOCK.search(reports[0] or "")
+                                      else "has an older dashboard than another report", spoken(dash.as_of["pulls"])))
         if got["skipped"]:
             state["notes"].append("The %s's dashboard has what the table has retired since, left out here: %s."
                                   % (state["base_from"][state["base_from"].index(" ") + 1:], ", ".join(got["skipped"])))
-        break
-    else:
-        if unread:
-            state["notes"].append("The previous report's dashboard could not be read (%s): this one starts from the "
-                                  "repository's table." % unread)
+    elif unread:
+        state["notes"].append("The previous report's dashboard could not be read (%s): this one starts from the "
+                              "repository's table." % unread)
     # The commits were read when the pull requests were, unless the dashboard says otherwise (commits_at).
     dash.as_of.setdefault("commits_at", dash.as_of["pulls"])
     state["base"] = dash.cells_json()
@@ -1276,8 +1291,8 @@ def start(store: Dashboard, previous="") -> tuple:
 def refresh(store: Dashboard, previous="", repo_dir: str = "", github: bool = True) -> tuple:
     """A scan's dashboard and its state: started, its pull requests as GitHub has them now, its leads listed. The time
     it was read moves on only when GitHub was read for everything."""
-    dash, state = start(store, previous)
     stamp = now()
+    dash, state = start(store, previous, stamp)
     read = refresh_pulls(dash, state) if github else False
     if github and not read:  # GitHub does not answer: nothing more is asked of it, each request would wait in turn
         state["notes"].append("Nor were the pull requests opened since then looked at for the dashboard.")
@@ -1322,11 +1337,12 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
     if not why or len(why) > WHY_MAX:
         raise Unreadable("a cell is set with what shows it, one line of %d characters at most, which the daily report gives as it "
                          "is: this reason %s" % (WHY_MAX, "has %d" % len(why) if why else "is empty"))
-    entries, notes = parse_cell(text, dash.repos), []
+    entries, notes, was = parse_cell(text, dash.repos), [], dash.cell(key)
     # The pull requests a lead found on main, as a commit of main in a checkout: main has them, whatever branch GitHub
     # says the pull request itself merged into (one that reached main with its side branch keeps that base). No
-    # other lead says so: what a listing gives as merged may have merged into any branch.
-    landed = {l["ref"] for l in listed.values() if l.get("landed")}
+    # other lead says so: what a listing gives as merged may have merged into any branch. And those the cell has on
+    # main already: a scan found them there once, and the lead that said so is decided and gone.
+    landed = {l["ref"] for l in listed.values() if l.get("landed")} | {ref(e) for e in was if on_main(e)}
     for n, e in enumerate(entries if github else []):
         if "number" not in e:
             continue
@@ -1344,7 +1360,6 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
         if entry_text(entries[n]) != entry_text(e):
             notes.append("%s is %s on GitHub: written as `%s`" % (ref(e), pull["state"], entry_text(entries[n])))
     entries = normalize(entries)
-    was = dash.cell(key)
     dash.put(key, entries)
     # Recorded also where the cell stays as it was: a reader has confirmed it.
     state.setdefault("log", []).append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was),
