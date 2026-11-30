@@ -3,6 +3,7 @@
 prompts, on several servers. The arrival order fixes how the chunked prefill packs the prompts, and with it
 the bf16 numbers a near-tie turns on: put the same orders to the speculative server and to the one without
 speculation, and a flip the baseline shows too is not the feature's (knowledge/known_issues.md KI-007).
+Start the servers with SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (KI-008).
 
   EAGLE_HARNESS_TOOLS=<plugin>/tools probe_orders.py --servers spec=30000 nospec=30001 \\
       --data <conversations.jsonl> --tokenizer <model dir> --ref <reference run.json> \\
@@ -11,7 +12,8 @@ speculation, and a flip the baseline shows too is not the feature's (knowledge/k
 
 Runs probe_order.py (next to this file) once per order and server, and prints one line per order: on each
 server the token the watched row has at --index and the gap between the two --tokens there (n/a where one of
-them is not among the row's top 5 logprobs).
+them is not among the row's top 5 logprobs). A probe that fails is a cell with a question mark, and the
+exit status is then 1.
 """
 
 from __future__ import annotations
@@ -68,15 +70,15 @@ def probe(args: argparse.Namespace, port: str, order: tuple[str, ...]) -> dict:
         if out.returncode != 0:
             raise ValueError(f"exit status {out.returncode}")
         record = json.loads(out.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
+        logprob = {token: value for value, token in record["top"]}
+        a, b = args.tokens
+        return {
+            "token": record["token"],
+            "first_divergence": record["first_divergence"],
+            "gap": logprob[a] - logprob[b] if a in logprob and b in logprob else None,
+        }
+    except (ValueError, IndexError, KeyError, TypeError):  # it failed, or its last line is no reading
         return {"error": (out.stdout + out.stderr).strip()[-300:]}
-    logprob = {token: value for value, token in record["top"]}
-    a, b = args.tokens
-    return {
-        "token": record["token"],
-        "first_divergence": record["first_divergence"],
-        "gap": logprob[a] - logprob[b] if a in logprob and b in logprob else None,
-    }
 
 
 def main() -> None:
@@ -119,6 +121,9 @@ def main() -> None:
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=1)
+    failed = sum("error" in reading for row in results.values() for reading in row.values())
+    if failed:
+        sys.exit(f"{failed} probes failed (the cells with a question mark)")
 
 
 if __name__ == "__main__":

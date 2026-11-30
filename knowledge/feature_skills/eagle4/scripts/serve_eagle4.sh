@@ -40,6 +40,10 @@ esac
 GPU=${2:-0}
 PORT=${3:-30000}
 shift $(( $# < 3 ? $# : 3 ))
+if ! [[ $GPU =~ ^[0-9]+$ && $PORT =~ ^[0-9]+$ ]]; then
+  echo "the gpu and the port are numbers, not '$GPU' and '$PORT'; $USAGE" >&2
+  exit 2
+fi
 
 : "${MODEL:?set MODEL to the local target directory}"
 PYTHON=${PYTHON:-python3}
@@ -71,7 +75,9 @@ export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 export SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1 SGLANG_DISABLE_CUDNN_CHECK=1 SGLANG_SET_CPU_AFFINITY=1
 export SGLANG_INT4_WEIGHT=0 SGLANG_USE_ROCM700A=1 SGLANG_ROCM_DISABLE_LINEARQUANT=0 SGLANG_USE_AITER=1
 export SGLANG_MOE_PADDING=1 SGLANG_ROCM_FUSED_DECODE_MLA=1
-# For token comparisons add SGLANG_ROCM_GDN_ONLINE_MXFP4=0 to the caller's environment (known_issues.md).
+# SGLANG_ROCM_GDN_ONLINE_MXFP4 is left to the caller. Set it to 0 for every server whose tokens or logprobs
+# are compared (the plugin's parity tools, parity_trials.py, the probes, request_smoke.py's two logprob
+# cases): at sglang's default the GDN projections are quantized online (knowledge/known_issues.md KI-008).
 
 RADIX=${EAGLE4_RADIX:-0}
 MAMBA_CACHE=$MAX_BS

@@ -12,6 +12,11 @@ run's. Run it against the server without speculation too: a case that fails on b
 (logprobs_long, prefix_cache). --tokenizer (default: $MODEL): the target's tokenizer, which prefix_cache
 needs. The image case needs Pillow; a text-only algorithm passes it by refusing the request (400).
 --only: run these cases alone (names as printed). Exit status 1 where a case failed.
+
+The logprob bounds of those two cases were measured with bf16 GDN projections: start every server they
+use with SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (knowledge/known_issues.md KI-008). At sglang's default the
+projections are quantized online, the logprobs are about ten times further from float32, and the bounds
+were not measured.
 """
 
 from __future__ import annotations
@@ -160,7 +165,8 @@ def case_logprobs_long(c: Client):
     where the outputs part they match a server without speculation (REF_PORT)."""
     body = dict(
         text="Write a detailed explanation of how tides work, covering the moon, the sun and local geography.\n",
-        sampling_params={"temperature": 0, "max_new_tokens": 300},
+        # ignore_eos: the case reads exactly 300 positions, and max_new_tokens alone is an upper bound.
+        sampling_params={"temperature": 0, "max_new_tokens": 300, "ignore_eos": True},
         return_logprob=True,
         top_logprobs_num=5,
     )
@@ -228,9 +234,11 @@ def case_stop_and_limits(c: Client):
     r = c.generate(text="1, 2, 3, 4, 5,", sampling_params={"temperature": 0, "max_new_tokens": 64, "stop": [" 9"]})
     assert r["status"] == 200, r
     assert " 9" not in r["json"]["text"] and "8" in r["json"]["text"], r["json"]["text"]
-    one = c.generate(text="The sky is", sampling_params={"temperature": 0, "max_new_tokens": 1})
+    # ignore_eos: an end of sequence before the limit would be a shorter output, and no fault of the limit.
+    exact = {"temperature": 0, "ignore_eos": True}
+    one = c.generate(text="The sky is", sampling_params={**exact, "max_new_tokens": 1})
     assert one["status"] == 200 and len(one["json"]["output_ids"]) == 1, one
-    three = c.generate(text="The sky is", sampling_params={"temperature": 0, "max_new_tokens": 3})
+    three = c.generate(text="The sky is", sampling_params={**exact, "max_new_tokens": 3})
     assert three["status"] == 200 and len(three["json"]["output_ids"]) == 3, three
     assert three["json"]["output_ids"][0] == one["json"]["output_ids"][0]
     return f"stop text ok; max_new_tokens 1 and 3 exact ({three['json']['meta_info']['finish_reason']})"

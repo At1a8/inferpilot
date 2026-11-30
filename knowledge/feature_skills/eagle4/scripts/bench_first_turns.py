@@ -25,7 +25,7 @@ import time
 
 import requests
 
-from common import add_prompt_arguments, load_prompts, positive_int
+from common import add_prompt_arguments, load_prompts, positive_int, raise_if_aborted
 
 
 def one(port: int, ids: list[int], max_new_tokens: int) -> dict:
@@ -36,6 +36,7 @@ def one(port: int, ids: list[int], max_new_tokens: int) -> dict:
         raise RuntimeError(f"/generate {reply.status_code}: {reply.text[:2000]}")
     data = reply.json()
     meta = data["meta_info"]
+    raise_if_aborted(meta)
     return {
         "tokens": len(data["output_ids"]),
         "latency": time.perf_counter() - start,

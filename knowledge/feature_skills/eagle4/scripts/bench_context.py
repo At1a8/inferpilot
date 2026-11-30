@@ -22,7 +22,7 @@ import time
 
 import requests
 
-from common import positive_int
+from common import positive_int, raise_if_aborted
 
 CHUNK = (
     "The quarterly report covers revenue, logistics, staffing and research. "
@@ -55,6 +55,7 @@ def stream_one(port: int, text: str, new_tokens: int) -> tuple[int, list[float],
             if "meta_info" not in chunk:  # e.g. the prompt is longer than the context window
                 raise RuntimeError(f"server error: {str(chunk)[:300]}")
             meta = chunk["meta_info"]
+            raise_if_aborted(meta)  # an aborted stream is no throughput sample
             times.append(now)
             counts.append(meta["completion_tokens"])
             prompt_tokens = meta["prompt_tokens"]

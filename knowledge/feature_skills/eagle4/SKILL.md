@@ -27,7 +27,7 @@ validation:
     gsm8k_ci: "serve mode 0.951 to 0.957 at accept length 7.65 to 7.73 over 4 runs at the upstream defaults (the target alone 0.953), 0.960 and 0.961 at 7.58 and 7.60 with SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (the target alone 0.961); at the upstream defaults after the merges of main, 0.956 at 7.74 on 9390a7f42b and 0.954 at 7.64 on cec500ec72 (5-shot, 1314 questions, greedy, 8 running requests; test_qwen38_27b_eagle4_eval_mi35x.py, thresholds 0.94 / 6.5)"
     speed: "reported, not a G5 result: the two arms ran at the same time, each on its own GPU, on a node whose other GPUs ran other jobs during part of it. Serve mode over no speculation on SPEED-Bench first turns (the 386 conversations with text), bf16 GDN projections, two timed passes: concurrency 1 265.2 / 265.5 against 82.4 tok/s (3.22x, accept length 4.58); concurrency 8 1231.7 / 1239.4 against 543.9 (2.27x, 3.71); concurrency 32 with graph padding 2425.1 / 2397.7 against 1207.6 measured on 359daf808d (2.0x, 3.55); on 9390a7f42b 3.24x and 2.26x; on cec500ec72 271.8 / 271.7 against 81.7 (3.33x) and 1218.3 / 1231.9 against 539.9 (2.26x, 2.28x)"
     long_context: "reported as the speeds above: one request, decode speed after a prompt of 900 / 3759 / 7863 / 16071 / 23253 / 30435 tokens: 238.3 / 244.2 / 254.1 / 219.1 / 213.6 / 209.9 tok/s against 82.7 / 81.4 / 80.6 / 80.2 / 79.1 / 78.8; with the hooks alone, before the split-KV tree verify: 252.9 / 195.1 / 166.5 / 116.7 / 101.2 / 79.8; on cec500ec72 249.5 / 277.6 / 245.2 / 223.0 / 232.2 / 246.8 against 82.0 / 81.0 / 80.3 / 80.0 / 78.6 / 78.2"
-    oracle: "the plugin's contract check: every hook matches; its own tests: 1881 passed, 72 skipped, 114 failed, none of the 114 in the sglang adapter and the same 114 on every engine revision (after the merge of main 04b4556998, once a stub of the plugin's logprob test had followed main's sampling refactor: 6 more failed before that); first divergences from the server without speculation in 8 configurations: none failed the plugin's fp32 arbiter but one row, which the baseline shows too (KI-007)"
+    oracle: "the plugin's contract check: every hook matches; its own tests: 1881 passed, 72 skipped, 114 failed, none of the 114 in the sglang adapter and the same 114 on every engine revision (after the merge of main 04b4556998, once a stub of the plugin's logprob test had followed main's sampling refactor: 6 more failed before that); first divergences from the server without speculation in 8 configurations: none failed the plugin's fp32 arbiter but one row, which the server without speculation shows too (KI-007)"
     feature_off: "sglang's unit directories on main 3cf39c1822 and on a604cf6dff, no test file changed: the same counts in each (layers 301 failed and 1829 passed on both, spec 542 passed and 7 failed on both), no test failing only with the PR; again at each merge: on cec500ec72 against main 04b4556998, 313 unit test files and 47 attention, GDN and Mamba kernel test files, none failing only on the PR head"
   artifact: "sglang PR #53922 (At1a8/sglang branch fangyuan/eagle4); the commit messages of b6ac402a6a, 994d0b0a15 and a604cf6dff hold the A/B and gsm8k tables; references/results.md"
 role: advisory_prior
@@ -240,7 +240,7 @@ SGLANG_USE_AITER=1 python3 -m sglang.launch_server --model-path "$MODEL" --tp-si
 | G1, accept length | reported, not judged: the source gives none for its recipe, and its prompt set was not available | SPEED-Bench first turns, serve: 4.58 at concurrency 1, 3.71 at 8, 3.55 at 32; static tree 4.87 / 4.75; chain 3.46 / 3.26; gsm8k 5-shot at 8 running requests 7.6 to 7.7 |
 | G2 | the PR's test: gsm8k, 5 shots and 1314 questions, completion API, greedy, 512 new tokens, 128 client threads; a 64-question pass first, then `/flush_cache`; the target alone with the same client | at most 1 point below the target alone (`validation.measured.gsm8k_ci`); the test's thresholds 0.94 and 6.5 |
 | G5 | `scripts/bench_first_turns.py` at concurrency 1 (22 prompts, 1024 new tokens) and 8 (88 prompts, 512), one warm pass and two timed ones, against the same launch without the speculative flags; `scripts/bench_context.py` at 1k to 30k tokens | `validation.measured.speed`, `long_context`: reported, not claimed (below) |
-| requests | `scripts/request_smoke.py --port <spec> --ref-port <no speculation>` | 23 of 23 cases in each of the 7 configurations it ran on (`references/results.md` §5) |
+| requests | `scripts/request_smoke.py --port <spec> --ref-port <no speculation>`, both servers started with `SGLANG_ROCM_GDN_ONLINE_MXFP4=0` (KI-008): the bounds of its two logprob cases were measured there | 23 of 23 cases in each of the 7 configurations it ran on (`references/results.md` §5) |
 
 - A diagnosis, not a gate (`../../validation_doctrine.md`, *G2 compares scores, not tokens*): the
   plugin's own acceptance compares tokens. Its `tools/greedy_parity.py run` sends 20 prompts greedily
@@ -305,8 +305,9 @@ main has since brought the state scatter's `skip_ssm` itself).
 
 ## Do-no-harm
 
-- No plugin registered: every hook returns its default, no variant and no extension exist, and no
-  kernel changes for the built-in algorithms; `--speculative-algorithm-config` is ignored by them.
+- No plugin registered: every hook returns its default, no variant and no extension exist, and the
+  built-in algorithms ignore `--speculative-algorithm-config`. That is the hooks' guarantee, not the
+  kernels': on gfx95x one verify path changes for the built-in algorithms too (the last item).
 - CUDA: the split-KV tree mode is behind `is_gfx95_supported()`; the hooks are plain Python defaults.
   FlashInfer does not support graph variants, so a plugin that asks for them there fails at startup.
 - The AITER mask buffer is `max_num_tokens * (max_num_tokens // max_bs)` bytes larger for every server
@@ -353,8 +354,9 @@ A launcher and clients of the server it starts, with nothing of the plugin's cod
 marked * load their prompts with the plugin's `tools/greedy_parity.py`, so that they send what its own
 tools send: set `EAGLE_HARNESS_TOOLS` to that directory, and `MODEL` to the target's directory for the
 tokenizer. Each client prints its options with `--help`. They are the clients of the validation above
-with their argument and error checks tightened in review; the tightened versions ran against a stand-in
-server, not on the model again.
+as tightened in review: argument and reply checks, a request's tokens counted from the window's start
+where several decode together, `ignore_eos` on the probes that read a fixed number of tokens. The
+tightened versions ran against a stand-in server, not on the model again.
 
 - `scripts/serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port]`: the launch above (`MODEL`,
   `DRAFT`, `EAGLE_HARNESS`, optional `SGLANG_TREE` and `PYTHON`; `EAGLE4_ATTN`, `EAGLE4_MAX_BS`,

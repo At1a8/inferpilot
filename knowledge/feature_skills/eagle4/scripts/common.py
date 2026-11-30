@@ -1,4 +1,5 @@
-"""What the clients of this directory share: argument checks, the plugin's prompts and its reference runs.
+"""What the clients of this directory share: argument and reply checks, the plugin's prompts and its
+reference runs.
 
 The prompts are the plugin's: its tools/greedy_parity.py loads the conversations and applies the chat template,
 so a client here sends what the plugin's own acceptance tools send. It is imported from the user's checkout
@@ -32,7 +33,7 @@ def add_prompt_arguments(ap: argparse.ArgumentParser) -> None:
 def plugin_tools():
     """The plugin's tools/greedy_parity.py module, from the checkout EAGLE_HARNESS_TOOLS names."""
     tools = os.environ.get("EAGLE_HARNESS_TOOLS", "")
-    if not os.path.isfile(os.path.join(tools, "greedy_parity.py")):
+    if not tools or not os.path.isfile(os.path.join(tools, "greedy_parity.py")):
         sys.exit("set EAGLE_HARNESS_TOOLS to the tools/ directory of an eagle-harness checkout")
     if tools not in sys.path:
         sys.path.insert(0, tools)
@@ -53,13 +54,25 @@ def load_prompts(data: str, count: int, tokenizer_path: str) -> tuple[list[dict]
     return rows, [tools.encode_prompt(tokenizer, row) for row in rows]
 
 
+def raise_if_aborted(meta: dict) -> None:
+    """A request the server aborted can still answer 200, with what it had generated: that is no result."""
+    reason = meta.get("finish_reason")
+    if isinstance(reason, dict) and reason.get("type") == "abort":
+        raise RuntimeError(f"the server aborted the request: {reason.get('message')}")
+
+
 def load_reference(path: str, rows: list[dict], top_logprobs: bool = False) -> dict[str, dict]:
     """The rows of a run recorded by the plugin's greedy_parity.py, by question_id.
 
     Exits where the run lacks one of `rows`, or (with `top_logprobs`) was recorded without --top-logprobs.
     """
-    with open(path, encoding="utf-8") as f:
-        reference = {row["question_id"]: row for row in json.load(f)["results"]}
+    try:
+        with open(path, encoding="utf-8") as f:
+            reference = {row["question_id"]: row for row in json.load(f)["results"]}
+    except OSError as error:
+        sys.exit(f"cannot read the reference run: {error}")
+    except (ValueError, KeyError, TypeError) as error:
+        sys.exit(f"{path} is not a run recorded by greedy_parity.py: {error!r}")
     missing = [row["question_id"] for row in rows if row["question_id"] not in reference]
     if missing:
         sys.exit(f"{path} has no row for {', '.join(map(str, missing))}: record it with the same --data and --prompts")

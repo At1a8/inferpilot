@@ -9,6 +9,7 @@ report one row's token and top logprobs at a position.
 
 --order and --watch name rows by a part of their question_id that no other row of the set has; a row --order
 leaves out is not sent. --ref: a run of the plugin's tools/greedy_parity.py with the same --data and --prompts.
+Start the servers with SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (knowledge/known_issues.md KI-008).
 
 The first request is sent alone; the others follow --stagger seconds apart while its prompt is being prefilled, so
 they queue in that order. One line per repeat: the watched row's token at --index, where its output first leaves
@@ -25,7 +26,7 @@ import time
 
 import requests
 
-from common import add_prompt_arguments, load_prompts, load_reference, positive_int
+from common import add_prompt_arguments, load_prompts, load_reference, positive_int, raise_if_aborted
 
 
 def rows_by_tag(rows: list[dict], order: list[str]) -> dict[str, int]:
@@ -58,6 +59,8 @@ def main() -> None:
     args = ap.parse_args()
     if args.watch not in args.order:
         ap.error("--watch must be one of --order")
+    if args.stagger < 0:
+        ap.error("--stagger must not be negative")
     if not 0 <= args.index < args.max_new_tokens:
         ap.error("--index must be below --max-new-tokens")
 
@@ -76,18 +79,21 @@ def main() -> None:
         try:
             reply = requests.post(f"http://127.0.0.1:{args.port}/generate", json=payload, timeout=900)
             reply.raise_for_status()
-            out[tag] = reply.json()
-        except (requests.RequestException, ValueError) as error:  # told by the main thread
+            data = reply.json()
+            raise_if_aborted(data["meta_info"])
+            out[tag] = data
+        except Exception as error:  # noqa: BLE001 - whatever fails in a worker, the main thread tells it
             out[tag] = error
 
     for _ in range(args.repeat):
         out, threads = {}, []
         started = time.strftime("%H:%M:%S", time.gmtime())
-        for tag in args.order:
+        for k, tag in enumerate(args.order):
+            if k:
+                time.sleep(args.stagger)
             thread = threading.Thread(target=gen, args=(tag, out))
             thread.start()
             threads.append(thread)
-            time.sleep(args.stagger)
         for thread in threads:
             thread.join()
         failed = [f"{tag}: {reply}" for tag, reply in out.items() if isinstance(reply, Exception)]

@@ -79,7 +79,8 @@ a few tens of milliseconds apart, in a fixed order: the flip then happens every 
 same orders to the baseline and read its logprob gap at that position: where the baseline's gap reaches
 zero under some order, the flip is the baseline's (`known_issues.md` KI-007), whatever commit a
 bisection of its rate names. One such position took 221 concurrent trials (8 flips) and a bisection
-over three commits before 24 fixed orders on the baseline settled it (`feature_skills/eagle4`).
+over three commits before 24 fixed orders showed the same flip with no speculation at all, on the
+pull request's branch (`feature_skills/eagle4`; an untouched main has not been asked yet).
 
 ## 6. Fix and lock it in
 

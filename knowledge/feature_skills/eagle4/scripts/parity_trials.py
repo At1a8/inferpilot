@@ -6,13 +6,17 @@
       [--max-new-tokens 256] [--out trials.json]
 
 --ref: a run of the plugin's tools/greedy_parity.py against the server without speculation, recorded with
---top-logprobs and the same --data, --prompts and --max-new-tokens.
+--top-logprobs and the same --data, --prompts and --max-new-tokens. Start both servers with
+SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (knowledge/known_issues.md KI-008): at the default the server without
+speculation gave other tokens at concurrency 8 than at concurrency 1 on each of 20 prompts.
 
-Each trial sends the whole set at once. A row whose tokens are the reference's is "identical"; one that agrees
+Each trial sends the whole set at once; where a request fails, the tally of the trials before it is still
+printed and written. A row whose tokens are the reference's is "identical"; one that agrees
 with it until one of the two ends is "length". For every other row the first divergence is classified by the
 reference's own bf16 logprob gap between its token and the candidate's at that position: at most --tie-gap is
 a "near_tie", more is "other" (what the plugin's fp32 arbiter would have to decide), and "out" means the
-candidate's token is not among the reference's top logprobs there.
+candidate's token is not among the reference's top logprobs there. One line per trial: = for an identical
+row, < for a length, the position with ~ for a near tie and with ! for the others.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ import time
 
 import requests
 
-from common import add_prompt_arguments, load_prompts, load_reference, positive_int
+from common import add_prompt_arguments, load_prompts, load_reference, positive_int, raise_if_aborted
 
 
 def classify(base: dict, out: list[int], tie_gap: float) -> tuple[str, int | None, float | None]:
@@ -51,7 +55,7 @@ def main() -> None:
     ap.add_argument("--trials", type=positive_int, default=20)
     ap.add_argument("--max-new-tokens", type=positive_int, default=256)
     ap.add_argument("--tie-gap", type=float, default=0.13, help="the largest gap counted as a near tie")
-    ap.add_argument("--out", default=None, help="a JSON file for the counts and every divergence")
+    ap.add_argument("--out", default=None, help="a JSON file for the counts and every row that is not identical")
     args = ap.parse_args()
 
     rows, inputs = load_prompts(args.data, args.prompts, args.tokenizer)
@@ -64,38 +68,52 @@ def main() -> None:
         }
         reply = requests.post(f"http://127.0.0.1:{args.port}/generate", json=payload, timeout=1800)
         reply.raise_for_status()
-        return reply.json()["output_ids"]
+        data = reply.json()
+        raise_if_aborted(data["meta_info"])
+        return data["output_ids"]
 
     counts = collections.Counter()
     others = collections.Counter()
     events = []
-    with cf.ThreadPoolExecutor(args.concurrency) as pool:
-        for trial in range(args.trials):
-            started = time.strftime("%H:%M:%S", time.gmtime())
-            outs = list(pool.map(gen, inputs))
-            line = []
-            for row, out in zip(rows, outs):
-                qid = row["question_id"]
-                base = ref[qid]
-                kind, first, gap = classify(base, out, args.tie_gap)
-                counts[kind] += 1
-                if first is None:
-                    line.append("=" if kind == "identical" else "<")
-                    continue
-                expected, got = base["output_ids"][first], out[first]
-                line.append(f"{first}{'~' if kind == 'near_tie' else '!'}")
-                if kind != "near_tie":
-                    others[(qid, first, expected, got, None if gap is None else round(gap, 4))] += 1
-                events.append((trial, qid, first, expected, got, gap))
-            ended = time.strftime("%H:%M:%S", time.gmtime())
-            print(f"trial {trial:3d} [{started}-{ended} UTC]: {' '.join(line)}", flush=True)
-    total = sum(counts.values())
-    print(f"rows {total}: {dict(counts)}")
-    for key, n in others.most_common():
-        print(f"  {'out' if key[4] is None else 'other'} x{n}: question {key[0]} at {key[1]}: ref {key[2]} vs {key[3]}, ref bf16 gap {key[4]}")
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            json.dump({"counts": dict(counts), "events": events}, f)
+
+    def report() -> None:
+        print(f"rows {sum(counts.values())}: {dict(counts)}")
+        for key, n in others.most_common():
+            kind = "out" if key[4] is None else "other"
+            print(f"  {kind} x{n}: question {key[0]} at {key[1]}: ref {key[2]} vs {key[3]}, ref bf16 gap {key[4]}")
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as f:
+                json.dump({"counts": dict(counts), "events": events}, f)
+
+    try:
+        with cf.ThreadPoolExecutor(args.concurrency) as pool:
+            for trial in range(args.trials):
+                started = time.strftime("%H:%M:%S", time.gmtime())
+                outs = list(pool.map(gen, inputs))
+                line = []
+                for row, out in zip(rows, outs):
+                    qid = row["question_id"]
+                    base = ref[qid]
+                    kind, first, gap = classify(base, out, args.tie_gap)
+                    counts[kind] += 1
+                    if kind == "identical":
+                        line.append("=")
+                        continue
+                    event = {"trial": trial, "question_id": qid, "kind": kind, "first": first, "gap": gap,
+                             "lengths": [len(base["output_ids"]), len(out)]}
+                    if first is None:  # the same tokens until one of the two ends
+                        line.append("<")
+                    else:
+                        expected, got = base["output_ids"][first], out[first]
+                        event.update(expected=expected, got=got)
+                        line.append(f"{first}{'~' if kind == 'near_tie' else '!'}")
+                        if kind != "near_tie":
+                            others[(qid, first, expected, got, None if gap is None else round(gap, 4))] += 1
+                    events.append(event)
+                ended = time.strftime("%H:%M:%S", time.gmtime())
+                print(f"trial {trial:3d} [{started}-{ended} UTC]: {' '.join(line)}", flush=True)
+    finally:
+        report()  # of the trials that ran, also where a request of a later one failed
 
 
 if __name__ == "__main__":
