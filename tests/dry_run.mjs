@@ -6299,6 +6299,31 @@ const scenarios = [
       check(r.result.status !== 'needs_input' && v && v.ins.stress === want && r.result.task_def.stress === want,
         `the caller's ${JSON.stringify(said)} decides, whatever the Intake returns: ${r.result.status}, stress ${v && v.ins.stress}`);
     }
+    // Nor does the Intake ask against that word. A question of its own on the gate, put again by every rerun that
+    // reads the same request, would keep the run at its questions for good: with the caller's word, true or false,
+    // it is not put. Without that word it is, and so is the question about a value that is no word; the Intake's
+    // other questions stand either way.
+    const asksOf = (r) => (r.result.questions || []).map((q) => q.field);
+    const asksAgain = (more) => ({ 'intake:define': (ins) => ({ status: 'needs_input',
+      questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'the request may ask for a stress test', options: ['true', 'false'] }, ...(more || [])],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) });
+    const unsure = { request: 'port this PR, and stress it if that is cheap', mode: 'feature' };
+    const first = await run(unsure, asksAgain());
+    check(first.result.status === 'needs_input' && eqList(asksOf(first), ['stress']), `the Intake's question on the gate is put while the caller has said nothing: ${asksOf(first)}`);
+    for (const [word, want] of [[true, true], ['true', true], [' TRUE ', true], [false, false], ['false', false]]) {
+      for (const said of [{ stress: word }, { answers: { stress: word } }]) {
+        const r = await run({ ...unsure, ...said }, asksAgain());
+        const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+        check(r.result.status !== 'needs_input' && v && v.ins.stress === want,
+          `the Intake's question is not put against the caller's ${JSON.stringify(said)}: ${r.result.status} ${asksOf(r)}, stress ${v && v.ins.stress}`);
+      }
+    }
+    for (const said of [{ stress: 'yes' }, { answers: { stress: ['true'] } }]) {
+      const r = await run({ ...unsure, ...said }, asksAgain());
+      check(r.result.status === 'needs_input' && eqList(asksOf(r), ['stress']), `a value that is no word is still asked about, once: ${JSON.stringify(said)} ${asksOf(r)}`);
+    }
+    const twoGaps = await run({ ...unsure, stress: true }, asksAgain([{ field: 'model_path', question: 'Which model?', why: 'w' }]));
+    check(eqList(asksOf(twoGaps), ['model_path']), `the Intake's other questions stand: ${asksOf(twoGaps)}`);
     // Without a request the Intake has no words to read the gate from: what it returns of it is on nobody's word,
     // and is not taken. (The Intake runs here because the definition is not complete without it.) The caller's own
     // field turns the gate on there as anywhere.
@@ -6330,7 +6355,7 @@ const scenarios = [
     const doc = readFileSync(path.join(INFERPILOT, 'roles', 'intake.md'), 'utf8').replace(/\s+/g, ' ');
     check(doc.includes('a stress test (压测, workload 压测), a long-context test (长上下文测试), a stability or soak run')
       && doc.includes('Where you read it from the request, say in `assumptions` which words you read it from')
-      && doc.includes('A `stress` the caller gave, as a field or as an answer, is the definition\'s: leave it as it is')
+      && doc.includes('A `stress` the caller gave, as a field or as an answer, is the definition\'s: leave it as it is, and ask nothing about it')
       && doc.includes('Without a request there is nothing to read it from: leave it out, since what you return of it then is not taken'),
       'the Intake is told which words ask for the gate, to say which it read, and whose word stands');
   }],

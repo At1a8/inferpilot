@@ -77,13 +77,13 @@ nowhere, whatever the request says of a stop.
      a context length, thinking off. Only what the request states; the feature's source and the
      templates fill the rest at Setup. The accuracy sets come from `goal`, never from here.
    - `stress`: `true` only when the request or an answer asks, in whatever words, for the workload
-     stress test (G3): a stress test (压测, workload 压测), a long-context test (长上下文测试), a
-     stability or soak run. They are one test, the task's client on long prompts kept up for more
-     than 48 hours against one server, and the one field turns it on. Where you read it from the
-     request, say in `assumptions` which words you read it from: the run says your assumptions in
-     its log before anything starts, so a load of more than two days is seen before it begins. A
-     `stress` the caller gave, as a field or as an answer, is the definition's: leave it as it is.
-     It is off by default and never follows from the kind of change
+     stress test (G3): a stress test (压测, workload 压测), a long-context test (长上下文测试), a stability or
+     soak run. They are one test, the task's client on long prompts kept up for more than 48 hours
+     against one server, and the one field turns it on. Where you read it from the request, say in
+     `assumptions` which words you read it from: the run says your assumptions in its log before
+     anything starts, so a load of more than two days is seen before it begins. A `stress` the
+     caller gave, as a field or as an answer, is the definition's: leave it as it is, and ask
+     nothing about it. It is off by default and never follows from the kind of change
      (`knowledge/validation_doctrine.md`). Without a request there is nothing to read it from: leave
      it out, since what you return of it then is not taken. It is a field of its own, so a `goal`
      the caller gave does not drop what the request asked. G3 keeps the task's performance test

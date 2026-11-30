@@ -1402,6 +1402,11 @@ class StressGateTest(unittest.TestCase):
                 # fields win over answers, answers over what the Intake read; and the Intake reads the gate from a request
                 ("  if (!request) delete read.stress;\n  const merged = { ...read, ...answers, ...given };\n",
                  "without a request to read, the Intake's word turns the gate on, or the caller's word no longer wins over the Intake's"),
+                # nor does the Intake ask against the caller's word: its question, put again by every rerun, would never be settled
+                ("  const put = asked.filter((q) => !(stressWord({ ...answers, ...given }.stress) !== null && q && q.field === 'stress'));\n",
+                 "the Intake's question on the gate is put against the caller's word, and the rerun asks again for good"),
+                ("  const questions = [...put, ...missingFields(merged).filter((q) => !put.some((a) => a.field === q.field))];\n",
+                 "the questions the run returns are not the ones left after the caller's word"),
                 # nor is the gate a scan's to turn on: a field offered with a task reaches the run it starts as the caller's own
                 ("    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));\n",
                  "a task a scan offers carries a stress its dispatcher set, which the run it starts takes for the user's word"),
@@ -1421,7 +1426,8 @@ class StressGateTest(unittest.TestCase):
                                     "and the one field turns it on"),
                 ("roles/intake.md", "Where you read it from the request, say in `assumptions` which words you read it from: the run says "
                                     "your assumptions in its log before anything starts"),
-                ("roles/intake.md", "A `stress` the caller gave, as a field or as an answer, is the definition's: leave it as it is"),
+                ("roles/intake.md", "A `stress` the caller gave, as a field or as an answer, is the definition's: leave it as it is, and ask "
+                                    "nothing about it"),
                 ("roles/intake.md", "Without a request there is nothing to read it from: leave it out, since what you return of it then is "
                                     "not taken"),
                 ("roles/intake.md", "G3 runs that client and no other test: where the request names a script of its own for such a test, "

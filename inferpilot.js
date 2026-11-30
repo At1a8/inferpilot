@@ -453,12 +453,16 @@ async function intakeStage(raw) {
   // did, would stop the run before Setup hears the word.
   const asked = (res && res.status === 'needs_input' ? (res.questions || []) : [])
     .filter((q) => !(callersModelWord(raw) === true && q && q.field === 'output_script'));
+  // So with the caller's word on G3, as a field or as an answer: the gate is settled, and a question of the
+  // Intake's on it, put again by every rerun that reads the same request, would keep the run at its questions
+  // for good. A value that is neither true nor false is no such word, and is still asked about (missingFields).
+  const put = asked.filter((q) => !(stressWord({ ...answers, ...given }.stress) !== null && q && q.field === 'stress'));
   // G3 is the user's to ask for: in the field, or in the words of a request, which the Intake reads (a stress
   // test, a long-context test: intake.md). Without a request it has no words to read the gate from: what it
   // returns of stress then is on nobody's word, and is not taken. The gate's two days start on the user's alone.
   if (!request) delete read.stress;
   const merged = { ...read, ...answers, ...given };
-  const questions = [...asked, ...missingFields(merged).filter((q) => !asked.some((a) => a.field === q.field))];
+  const questions = [...put, ...missingFields(merged).filter((q) => !put.some((a) => a.field === q.field))];
   const provenance = (res && res.provenance) || {};
   // What the Intake assumed is in the run's log before anything starts, each line once, and the report lists the
   // same. Where it read stress from the words of a request it says so there (intake.md): a load of more than two
