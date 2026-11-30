@@ -288,7 +288,7 @@ main has since brought the state scatter's `skip_ssm` itself).
 | Symptom | Cause | Fix |
 |---|---|---|
 | tokens differ from the server without speculation on most prompts, and that server differs from itself between concurrency 1 and 8 | GDN projections quantized to MXFP4 online by default (KI-008) | compare tokens only with `SGLANG_ROCM_GDN_ONLINE_MXFP4=0`; judge by gsm8k at the defaults |
-| accept length about 1.2 and less speed than without speculation in a serve-mode server's first minute, or for a whole accuracy run | on a new `cost_cache` each batch key serves 32 speculative periods, then 32 of plain decode; a request measured on plain decode never speculates again and its batch decodes plainly until it empties, which under sustained load is never | a short pass at the gate's concurrency, let the batch drain, then `/flush_cache`, which resets the accept-length counters; a `cost_cache` of the gate's own, since the plugin's default one under the home directory keeps decisions across starts (`scripts/serve_eagle4.sh` makes a new one for each launch) |
+| accept length about 1.2 and less speed than without speculation in a serve-mode server's first minute, or for a whole accuracy run | on a new `cost_cache` each batch key serves 32 speculative periods, then 32 of plain decode; a request measured on plain decode never speculates again and its batch decodes plainly until it empties, which under sustained load is never | a short pass at the gate's concurrency, let the batch drain, then `/flush_cache`, which resets the accept-length counters; a `cost_cache` of the gate's own, since the plugin's default one under the home directory keeps decisions across starts (`scripts/serve_eagle4.sh` makes a new one for each launch). The speed clients do the pass themselves: `scripts/bench_first_turns.py` by its warm pass, `scripts/bench_context.py` by warm runs at the context's own concurrency until one shows no turn to plain decode |
 | serve mode at 30k context is as fast as no speculation (79.8 against 78.5 tok/s), a chain slower above 16k | tree verify on the extend kernel: 2.06 ms a layer at 32 nodes and a 30k prefix, 16 attention layers | the split-KV tree mode (0.25 ms): 211.7 tok/s; measure long context before calling a speculative port done |
 | tens of GB allocated at the first tree verify | scratch sized by `req_to_token_pool.size` as in the fork | size it by the batches that ran |
 | `Memory access fault by GPU` in the split-KV prefix stage with a large KV pool | int32 `kv_indices` from the AITER backend: `slot * stride` wraps at 2^31 elements (`../../platforms/rocm.md`) | `kv_loc.to(tl.int64)` |
@@ -365,8 +365,8 @@ request's tokens counted from the window's start where several decode together, 
 probes that read a fixed number of tokens, the prefix cache emptied before each timed pass, measured
 run, trial and repeat (the validation ran with the radix cache off, where there is no prefix to reuse),
 a stream that is cut or tells an error refused, a warning where `/server_info` shows that the server
-cannot run the requests at once. The tightened versions ran against a stand-in server, not on the
-model again.
+cannot run the requests at once, warm runs at the measured concurrency until the cost model has decided.
+The tightened versions ran against a stand-in server, not on the model again.
 
 - `scripts/serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port]`: the launch above (`MODEL`,
   `DRAFT`, `EAGLE_HARNESS`, optional `SGLANG_TREE` and `PYTHON`; `EAGLE4_ATTN`, `EAGLE4_MAX_BS`,

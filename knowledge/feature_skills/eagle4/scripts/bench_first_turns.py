@@ -4,10 +4,12 @@ own qualification workload.
 
 Sends the first user turn of N conversations, spread over the set's categories, through /generate (chat
 template applied client side, temperature 0) at a fixed client concurrency, after a warm pass over the same
-prompts. The prefix cache is emptied before each timed pass (knowledge/perf_evaluation.md), so that with
-the radix cache on a pass does not start from the prefixes of the pass before it. Throughput is generated
-tokens divided by the elapsed time of a timed pass; the accept length is generated tokens divided by
-verify rounds, from the replies' meta_info (none without speculation).
+prompts: on a serve-mode server that pass also gives the cost model the rounds it needs at this concurrency,
+and ends with the batch empty. The prefix cache is emptied before each timed pass
+(knowledge/perf_evaluation.md), so that with the radix cache on a pass does not start from the prefixes of
+the pass before it. Throughput is generated tokens divided by the elapsed time of a timed pass; the accept
+length is generated tokens divided by verify rounds, from the replies' meta_info (none without speculation).
+Timed passes that differ by more than 5% get a warning: the server was not steady in each of them.
 
   EAGLE_HARNESS_TOOLS=<plugin>/tools bench_first_turns.py --port 30000 --data <conversations.jsonl> \\
       --tokenizer <model dir> --concurrency 1 --prompts 22 --max-new-tokens 1024 --passes 2 [--out result.json]
@@ -109,6 +111,11 @@ def main() -> None:
         }
         results.append(line)
         print(json.dumps(line), flush=True)
+    speeds = [line["tok_per_s"] for line in results]
+    if max(speeds) > 1.05 * min(speeds):
+        # A serve-mode server that was still measuring this batch size decodes plainly for the rest of a pass.
+        print(f"warning: the timed passes differ by {max(speeds) / min(speeds) - 1:.0%}: the server was not in a "
+              "steady state in each of them (SKILL.md, Pitfalls); run more passes", file=sys.stderr, flush=True)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump({"args": vars(args), "results": results, "rows": rows}, f)
