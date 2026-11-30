@@ -295,7 +295,7 @@ class RunAllTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.bin, self.calls = Path(tmp.name) / "bin", Path(tmp.name) / "calls"
         self.bin.mkdir()
-        for tool in TOOLS:  # by its full path: one PATH names from the current directory would hang from this one
+        for tool in TOOLS:  # by its full path: one from the current directory, as PATH may give, leads nowhere from this one
             (self.bin / tool).symlink_to(Path(shutil.which(tool)).resolve())
         for name in ("python3", "node", "shellcheck"):
             (self.bin / name).write_text(FAKE_TOOL % {"name": name, "groups": " ".join(G.TASKS)})
@@ -312,11 +312,11 @@ class RunAllTest(unittest.TestCase):
 
     def test_a_tool_path_names_from_the_current_directory_is_linked_by_its_full_path(self):
         found = shutil.which
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir("/")  # from here usr/bin/bash names bash, as tools/bash does where PATH is tools:/usr/bin
-        with mock.patch.object(shutil, "which", lambda tool: os.path.relpath(found(tool))):
-            self.assertRegex(shutil.which("bash"), r"^[^/.]", "no path down from the current directory: nothing would be tested")
+        with mock.patch.object(shutil, "which", lambda tool: os.path.relpath(found(tool))):  # as PATH=tools:/usr/bin gives it
             self.setUp()
+        for tool in TOOLS:  # a link reads its target from its own directory: only a full path leads from there to the tool
+            self.assertTrue(os.path.isabs(os.readlink(self.bin / tool)), "%s -> %s" % (tool, os.readlink(self.bin / tool)))
+            self.assertTrue(os.path.samefile(self.bin / tool, found(tool)), tool)
         self.assertEqual(self.run_all("--step", "runner")[:2], (0, [("ok", "runner (tests/runtime_selftest.mjs)")]))
 
     def test_without_step_it_runs_every_step(self):
