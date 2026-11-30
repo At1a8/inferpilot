@@ -3650,28 +3650,37 @@ class DetachedRunTest(unittest.TestCase):
                 self.kill(pids)
 
     def test_a_stop_that_exits_0_has_not_reached_a_process_with_no_mark_and_no_parent_and_the_gpus_are_checked(self):
-        # Started with an empty environment by a shell that exits half a second later: until then its parent ties it to
-        # the launch, and a stop would reach it; after that nothing does.
-        body = ('(echo $BASHPID > "$1/shell"; env -i setsid sh -c \'echo $$ > "$1"; exec sleep 60\' _ "$1/gone" & sleep 0.5)\n'
+        # Started with an empty environment by a shell that exits once the test lets it go (or after a minute, should no
+        # test be left to): until then its parent ties it to the launch, and a stop would reach it; after that nothing does.
+        body = ('(echo $BASHPID > "$1/shell"; env -i setsid sh -c \'echo $$ > "$1"; exec sleep 60\' _ "$1/gone" &\n'
+                ' until [ -e "$1/go" ] || [ $SECONDS -ge 60 ]; do sleep 0.05; done)\n'
                 'sleep 60\n')
         with tempfile.TemporaryDirectory() as d:
             log = self.start(d, body, [str(Path(d) / "a run")])
             wrapper, shell, gone = self.pids("%s.pid" % log, "%s/a run/shell" % d, "%s/a run/gone" % d)
             try:
-                # Until that shell has exited: the process's parent is then another, told by its number. Not by its
-                # environment: of init, which adopts it on a host, a user may read none, and a parent that is starting
-                # another program shows none for a moment.
+                # The shell is let go once it was seen to be the parent, so there is a parent to wait for however slow the
+                # machine. Then the wait is until the parent is another: told by its number, not by its environment, since
+                # of init, which adopts the process on a host, a user may read none, and a parent that is starting another
+                # program shows none for a moment.
+                seen = False
                 for _ in range(200):
                     if int(Path("/proc/%d/stat" % gone).read_text().rsplit(")", 1)[1].split()[1]) != shell:
                         break
+                    if not seen:
+                        seen = True
+                        (Path(d) / "a run" / "go").touch()
                     time.sleep(0.05)
                 else:
-                    self.fail("the shell that started it is still its parent after ten seconds: the launch's mark leads to it")
+                    self.fail("the shell that started it is still its parent ten seconds after it was let go")
+                self.assertTrue(seen, "the shell that started it was never seen to be its parent: there was nothing to wait for")
                 code, out = self.stop(log)
                 self.assertEqual(code, 0, out)
                 self.assertFalse(alive(wrapper), "the launch outlived its stop")
                 self.assertTrue(alive(gone), "the stop reaches such a process: what the documents say of it is out of date")
             finally:
+                if alive(wrapper):  # the test failed before its stop, or the stop left the launch: its shells are still there
+                    self.stop(log)
                 self.kill([wrapper, gone])
         self.assertIn("Its exit 0 says the processes it could find are gone, not that the GPUs are free", self.doc)
         self.assertIn("`python3 <inferpilot_dir>/scripts/gpu_status.py --check <gpu_ids>`, where the servers run, before the "
