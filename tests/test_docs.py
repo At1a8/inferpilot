@@ -3575,6 +3575,35 @@ class DetachedRunTest(unittest.TestCase):
             if alive(p):
                 os.kill(p, signal.SIGKILL)
 
+    @staticmethod
+    def started(pid):
+        """When the process of that number started, in clock ticks; None where there is no such process. With
+        the number, it tells a process from another that has the number later: so the stop knows what it found."""
+        try:
+            return Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+
+    @staticmethod
+    def kill_marked(log):
+        """SIGKILL to every process that carries the mark of log's launch, looking again until none does, twenty
+        times at most. They are found by the mark, as the stop finds them: no number read before is used, so
+        none that is another process's by now is signalled."""
+        mark = b"INFERPILOT_LAUNCH=" + os.fsencode(os.path.realpath(log))
+        for _ in range(20):
+            found = False
+            for name in os.listdir("/proc"):
+                if name.isdigit():
+                    try:
+                        if mark in Path("/proc/%s/environ" % name).read_bytes().split(b"\0"):
+                            found = True
+                            os.kill(int(name), signal.SIGKILL)
+                    except OSError:  # it has exited since, or it is another user's
+                        pass
+            if not found:
+                break
+            time.sleep(0.05)
+
     def test_a_stop_ends_every_process_of_the_launch(self):
         # A worker that ignores SIGTERM; one whose parent has exited and that leads a session of its own,
         # which only its environment still ties to the launch; and one with no environment, below the script.
@@ -3658,9 +3687,11 @@ class DetachedRunTest(unittest.TestCase):
                 'sleep 60\n')
         with tempfile.TemporaryDirectory() as d:
             log = self.start(d, body, [str(Path(d) / "a run")])
-            wrapper = gone = None
+            wrapper = gone = born = None
             try:
                 wrapper, shell, gone = self.pids("%s.pid" % log, "%s/a run/shell" % d, "%s/a run/gone" % d)
+                born = self.started(gone)
+                self.assertIsNotNone(born, "the process had exited before the test looked")
                 # The shell is let go once it was seen to be the parent, so there is a parent to wait for however slow the
                 # machine. Then the wait is until the parent is another: told by its number, not by its environment, since
                 # of init, which adopts the process on a host, a user may read none, and a parent that is starting another
@@ -3683,18 +3714,17 @@ class DetachedRunTest(unittest.TestCase):
             finally:
                 # The test failed before its stop, be it on the numbers it reads first, or the stop left the launch: its
                 # shells are still there, one of them held. A stop by the launch's mark needs none of the numbers and
-                # reaches what the test has no number of. Whatever becomes of that stop, what the test knows is killed:
-                # the wrapper with its group, where those shells are, and the process, which left that group.
+                # reaches what the test has no number of. Whatever becomes of that stop, what still carries the mark is
+                # killed: found by the mark then, not by a number read before, since the wrapper's is free once a stop
+                # did its work, and may be another process's, or another group's. The process carries no mark: it is
+                # killed by its number, only while that is still the process it was read of.
                 try:
                     if wrapper is None or alive(wrapper):
                         self.stop(log)
                 finally:
-                    if wrapper is not None:
-                        try:
-                            os.killpg(wrapper, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                    self.kill([gone] if gone is not None else [])
+                    self.kill_marked(log)
+                    if born is not None and self.started(gone) == born:
+                        self.kill([gone])
         self.assertIn("Its exit 0 says the processes it could find are gone, not that the GPUs are free", self.doc)
         self.assertIn("`python3 <inferpilot_dir>/scripts/gpu_status.py --check <gpu_ids>`, where the servers run, before the "
                       "call's first launch and again once the stop exits 0", self.doc)
