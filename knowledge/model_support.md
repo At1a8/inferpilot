@@ -122,13 +122,16 @@ The table is kept in `model_support.json` next to this file, and each daily repo
    tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the
    first come first, then the newest; a scan is given 40.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
-   its cells by §3: a cell that changes is recorded with what shows it (`set`), a lead that changes none
-   with why (`skip`). A lead that is neither is not lost: the report carries it, and the next scan lists
-   it again while a cell of its is still open.
+   its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
+   characters at most, which the report gives as it is), a lead that changes none with why (`skip`). A
+   lead that is neither is not lost: the report carries it, and the next scan lists it again while a
+   cell of its is still open.
 5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
-   changed since the previous report, each with its evidence, each platform's counts, the tables with
-   the changed cells marked *new*, and the leads left for the next scan. `scripts/daily_report.py check`
-   does not let a report be shared without a dashboard that reads back whole.
+   changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
+   counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
+   takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
+   changed. `scripts/daily_report.py check` does not let a report be shared without a dashboard that
+   reads back whole.
 6. **Repository** (`save`). When cells changed, the curator writes the scan's dashboard to
    `model_support.json` and proposes it with its other changes; a merged one is where a scan starts when
    no report is at hand.

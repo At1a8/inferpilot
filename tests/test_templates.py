@@ -167,6 +167,11 @@ class ScanTemplatesTest(unittest.TestCase):
         self.assertTrue(model_support.BLOCK.search(section), "the section has no block for the script to fill")
         self.assertIn("not filled in", model_support.problem(template), "the template's block passes for no dashboard")
         self.assertRegex(template.split("## Summary", 1)[1].split("\n## ", 1)[0], r"(?m)^- \*\*Model support:\*\* .*\(section 5\)")
+        # A scan whose previous report had no dashboard counts its changes against the repository's table: the
+        # Summary's line takes what they changed since from the script, as section 5 says it, and not from the template.
+        line = re.search(r"(?m)^- \*\*Model support:\*\* .*$", template).group(0)
+        self.assertIn("`since`", line)
+        self.assertNotIn("changed since the previous report (", line)
         flags = argparse_flags(ROOT / "scripts" / "model_support.py")
         for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("refresh", "render")), ("director", ("render",)),
                           ("curator", ("save",))):
@@ -181,6 +186,13 @@ class ScanTemplatesTest(unittest.TestCase):
         self.assertIn("refresh --previous RUN_DIR/previous_report.md --repo-dir <main> --out RUN_DIR/model_support.json", scout)
         dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
         self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/daily_report.md", dispatcher)
+        self.assertIn("`since`", dispatcher, "the dispatcher is not told where the Summary's line takes what the cells changed since")
+        # The reason a cell is set with goes into the report as it is: its length is one number, where it is written.
+        length = "%d characters at most" % model_support.WHY_MAX
+        doc = " ".join((ROOT / "knowledge" / "model_support.md").read_text(encoding="utf-8").split())
+        for name, text in (("roles/scout.md", scout), ("knowledge/model_support.md", doc),
+                           ("scripts/model_support.py", " ".join(model_support.__doc__.split()))):
+            self.assertIn(length, text, "%s does not give the length of a cell's reason" % name)
         for name in ("dispatcher", "director"):
             self.assertIn("exit 7", " ".join((ROOT / "roles" / ("%s.md" % name)).read_text(encoding="utf-8").split()),
                           "roles/%s.md does not say what to do with a report that has no dashboard" % name)

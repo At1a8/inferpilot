@@ -5171,11 +5171,13 @@ const scenarios = [
     }
     const phaseOf = (run_) => run_.result.phases.find((p) => p.phase === 'Dispatch') || {};
     check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) changed'), `the run's record: ${phaseOf(r).summary}`);
+    // Since what, section 5 says: a scan whose previous report had no dashboard counts against the repository's table.
     check(r.result.matrix_changes === 2
-      && r.result.next.say.includes(' The model support dashboard changed in 2 cells since the previous report (section 5 of the daily report).'),
+      && r.result.next.say.includes(' The model support dashboard changed in 2 cells (section 5 of the daily report).')
+      && !r.result.next.say.includes('since the previous report'),
     `the user is told that the dashboard moved: ${r.result.next.say}`);
     const one = await run({ mode: 'scan', framework_dir: '' }, dispatch(1));
-    check(one.result.next.say.includes('changed in 1 cell since the previous report'), `one cell is one cell: ${one.result.next.say}`);
+    check(one.result.next.say.includes('changed in 1 cell (section 5'), `one cell is one cell: ${one.result.next.say}`);
     for (const changes of [0, undefined]) {
       const none = await run({ mode: 'scan', framework_dir: '' }, dispatch(changes));
       check(none.result.status === 'queued' && none.result.matrix_changes === 0 && !none.result.next.say.includes('model support dashboard')

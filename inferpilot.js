@@ -1171,7 +1171,7 @@ const DISPATCH = S({
   queue_path: str,
   top: arr(S({ rank: num, task: str, type: str, level: str, priority: str, source: str,
     effort: S({ agent_h: num, gpu_h: num }), long: bool, task_def: obj }, ['task'])),
-  matrix_changes: num, // the cells of the model support dashboard that changed since the previous report
+  matrix_changes: num, // the cells of the model support dashboard that changed since the one the scan started from
 }, ['queue_path', 'top']);
 
 // ---------------------------------------------------------------------------
@@ -1399,8 +1399,9 @@ function nextSteps(status, at) {
     const unknown = R.queue.filter((t) => t.long !== true && gpuHours(t) === null);
     const named = (ts) => ts.map((t) => (t.rank != null ? `#${t.rank}` : t.task)).join(', ');
     // The daily report carries the model support dashboard whole (section 5); what the user is told is that it moved.
+    // Since what, the section says: the previous report's dashboard, or the repository's where that report had none.
     const dashboard = R.matrix_changes ? ` The model support dashboard changed in ${R.matrix_changes} `
-      + `${R.matrix_changes === 1 ? 'cell' : 'cells'} since the previous report (section 5 of the daily report).` : '';
+      + `${R.matrix_changes === 1 ? 'cell' : 'cells'} (section 5 of the daily report).` : '';
     out.say = `${R.queue.length} ${R.queue.length === 1 ? 'task is' : 'tasks are'} ranked in ${C.queue_path}; each starts as a run of its own.`
       + (long.length ? ` ${long.length} of them ${long.length === 1 ? 'is' : 'are'} long (${LONG_GPU_H} GPU hours or more: `
         + `${named(long)}): start each apart from the queue, on a machine and with time of its own.` : '')
@@ -3654,8 +3655,9 @@ async function runScan() {
   // The dispatcher's files keep its own mark: the report corrects them before the daily report is shared.
   R.long_corrected = top.filter((t) => t.long !== true && isLong(t)).map((t) => ({ rank: t.rank, task: t.task, gpu_h: gpuHours(t) }));
   R.queue = top.map((t) => (isLong(t) ? { ...t, long: true } : t));
-  // The cells of the model support dashboard that changed since the previous report, as the dispatcher counted them
-  // when it had the dashboard written into the daily report (section 5).
+  // The cells of the model support dashboard that changed since the one the scan started from (the previous report's,
+  // else the repository's), as the dispatcher counted them when it had the dashboard written into the daily report
+  // (section 5).
   R.matrix_changes = Number.isFinite(Number(dp.matrix_changes)) ? Math.max(0, Math.round(Number(dp.matrix_changes))) : 0;
   note('Dispatch', 'pass', `${(dp.top || []).length} ranked; model support dashboard: ${R.matrix_changes} cell(s) changed`);
   return finish('queued', 'Dispatch');

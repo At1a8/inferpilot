@@ -19,15 +19,17 @@ model of the dashboard and a feature of it for a cell that is not supported yet;
 whose startup checks changed; and the leads the previous report carries, which its scan did not decide. Without
 --repo-dir it reads GitHub only. Where GitHub cannot be read, the cells keep the states they had, and the dashboard
 says so.
-set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it. A pull request takes the state
-GitHub has, whatever the cell says of it (--no-github keeps it as written). It decides the leads named with --lead,
-and the lead of each pull request the cell now cites.
+set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
+characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
+of it (--no-github keeps it as written). It decides the leads named with --lead, and the lead of each pull request
+the cell now cites. It prints the cell as the report will give it: `was`, as the scan started with it, and `changed`.
 skip: leads that change no cell, with why. A lead neither set nor skipped is not lost: the report carries it to the
 next scan.
-render: the dashboard as section 5 of the daily report: what changed since the previous report, each platform's
-counts, the tables, the leads left undecided. --into puts it in the report, in place of the block between the
-dashboard's two markers (a report that lost the block gets the section back, under its heading or before its
-Notes); without it the section is printed.
+render: the dashboard as section 5 of the daily report: what changed since the dashboard the scan started from (the
+previous report's, else the repository's), each platform's counts, the tables, the leads left undecided. --into puts
+it in the report, in place of the block between the dashboard's two markers (a report that lost the block gets the
+section back, under its heading or before its Notes), and prints what the report's Summary says of it: `changed`,
+`since` and `counts`; without it the section is printed.
 check: exit 7 when a report has no dashboard that reads back, which a report must have to be shared
 (scripts/daily_report.py check asks the same).
 save: writes a scan's dashboard to knowledge/model_support.json, the curator's change for a pull request; without
@@ -72,6 +74,7 @@ STATUS_NAMES = {"supported": "Supported", "reachable": "Reachable", "pending": "
 MAX_PAGES = 20   # pages of 100 pull requests read for those opened since the last dashboard
 MAX_LEADS = 40   # leads a scan is given to decide
 KEPT_LEADS = 120  # leads a dashboard keeps, those of this scan and those carried from scan to scan
+WHY_MAX = 400    # characters of the reason a cell is set with: the report gives it whole, and an issue holds 65,536
 GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, RuntimeError)
 _ENTRY = re.compile(r"^(?:(open|draft|closed|merged)\s+)?(\()?([a-z][a-z0-9-]*)?(?:#(\d+)|@([0-9a-f]{7,40}))(\))?"
                     r"(?:\s+into\s+(\S+))?$")
@@ -493,11 +496,20 @@ def signed(n: int) -> str:
     return " (%+d)" % n if n else ""
 
 
+def against(state: dict) -> str:
+    """What a scan's changes are counted against, as its report's Summary says it: the previous report, whose
+    dashboard the scan started from, or else the repository's table, with the day that one was read."""
+    base = state.get("base_from") or "the repository's table"
+    day = (state.get("base_as_of") or {}).get("pulls", "")[:10]
+    return base if base == "the previous report" or not day else "%s of %s" % (base, day)
+
+
 def render(state: dict, dash: Dashboard) -> str:
     """Section 5 of the daily report, between the dashboard's two markers: what it is, what changed since the
     dashboard the scan started from, each platform's counts, and the tables, which the next scan reads back."""
     changed = changes(state, dash)
     marked = {c["key"] for c in changed}
+    base_from = state.get("base_from") or "the repository's table"
     commits = dash.as_of.get("commits", {})
     attrs = " ".join(["pulls=%s" % dash.as_of["pulls"]] + ["%s=%s" % (r, commits[r]) for r in dash.repos.values() if commits.get(r)])
     read_at = ", ".join("%s main `%s`" % (r.split("/")[-1], commits[r][:10]) for r in dash.repos.values() if commits.get(r))
@@ -516,12 +528,11 @@ def render(state: dict, dash: Dashboard) -> str:
            "`(#n)`: reachable in merged code, and no test or recipe runs it. `open #n`, `draft #n`: a pull request that "
            "is not merged (`into`: its base, when that is not main; `merged #n into`: merged there, not on main). "
            "`closed #n`: closed without merging. %s%s: main refuses it at startup, or the cookbook says it is not "
-           "available. %s: does not apply. Empty: nothing found. %s: changed since the previous report. "
+           "available. %s: does not apply. Empty: nothing found. %s: changed since %s. "
            "`knowledge/model_support.md` in InferPilot's repository says how a cell is read." % (
                "".join("`%s#n`: of %s (`%s@…`: a commit of it that had no pull request). " % (k, v, k)
-                       for k, v in dash.repos.items() if k), REFUSED, NA, NEW),
+                       for k, v in dash.repos.items() if k), REFUSED, NA, NEW, base_from),
            ""]
-    base_from = state.get("base_from") or "the repository's table"
     since = spoken((state.get("base_as_of") or {}).get("pulls", ""))
     out += ["**Progress since %s (%s):** %s." % (since, base_from, "%d cell%s changed" % (
         len(changed), "" if len(changed) == 1 else "s") if changed else "no cell changed"), ""]
@@ -577,9 +588,10 @@ def place(report: str, block: str) -> str:
 
 
 def summary(state: dict, dash: Dashboard) -> dict:
-    """What a scan's dashboard comes to, for the report's Summary and the run's record."""
+    """What a scan's dashboard comes to, for the report's Summary and the run's record: the cells that changed, since
+    what, and each platform's counts."""
     leads = state.get("leads", [])
-    return {"changed": len(changes(state, dash)), "counts": dash.counts(), "pulls": dash.as_of["pulls"],
+    return {"changed": len(changes(state, dash)), "since": against(state), "counts": dash.counts(), "pulls": dash.as_of["pulls"],
             "leads": {"listed": len(leads), "decided": len(leads) - len(undecided(state)), "carried": len(undecided(state))},
             "notes": state.get("notes", [])}
 
@@ -786,8 +798,11 @@ def lead(dash: Dashboard, kind: str, entry: dict, title: str, date: str, cells: 
 
 
 def check_lead(dash: Dashboard, feature: dict, title: str, date: str = "", commits=()) -> dict:
+    """A lead for the cells of a feature that main refuses: `title` says what became of its startup checks, `files`
+    where they are, `commits` what changed them (each with its hash, its subject and the files of those it touched)."""
     return {"kind": "check", "ref": "check:%s" % feature["id"], "as": "the startup checks of %s" % feature["name"], "title": title,
-            "date": date, "url": "", "commits": list(commits), "cells": refused_cells(dash, feature["id"])}
+            "date": date, "url": "", "files": list(feature.get("checks", [])), "commits": list(commits),
+            "cells": refused_cells(dash, feature["id"])}
 
 
 def commit_leads(dash: Dashboard, commits: list) -> list:
@@ -810,9 +825,8 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
     for f in dash.features:
         touched = checks.get(f["id"], [])
         if touched and refused_cells(dash, f["id"]):
-            leads.append(check_lead(dash, f, "the startup checks of %s changed (%s): %s" % (
-                f["name"], ", ".join(f["checks"]), "; ".join(c["subject"] for c in touched[:5])),
-                touched[0]["date"], [c["sha"][:10] for c in touched]))
+            leads.append(check_lead(dash, f, "changed since the dashboard was last read", touched[0]["date"], [
+                {"sha": c["sha"][:10], "subject": c["subject"], "files": sorted(set(c["files"]) & set(f["checks"]))} for c in touched]))
     return leads
 
 
@@ -856,8 +870,7 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, taken: set, githu
         if name.startswith("check:"):
             feature = [f for f in dash.features if f["id"] == name[len("check:"):]]
             if feature and name not in taken and refused_cells(dash, feature[0]["id"]):
-                out.append(check_lead(dash, feature[0], "the startup checks of %s changed before this scan, and no scan has "
-                                                        "read them since" % feature[0]["name"]))
+                out.append(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since"))
             continue
         try:
             entry = parse_entry(name, dash.repos)
@@ -980,14 +993,18 @@ def write_state(path: str, dash: Dashboard, state: dict) -> None:
 
 def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: str, text: str, why: str,
              github: bool = True, fetch=None, leads=()) -> dict:
-    """One cell as a reader decided it. Its pull requests take the state GitHub has for them. It decides the leads
-    it is given, and those for this cell whose pull request the cell now cites: another lead for the same cell is
-    another pull request to read."""
+    """One cell as a reader decided it, with what shows it: a line the daily report gives as it is, so it has a
+    length. Its pull requests take the state GitHub has for them. It decides the leads it is given, and those for
+    this cell whose pull request the cell now cites: another lead for the same cell is another pull request to read."""
     key = (dash.named("model", model)["id"], dash.named("platform", platform)["id"], dash.named("feature", feature)["id"])
     listed = {l["id"]: l for l in state.get("leads", [])}
     if [i for i in leads if i not in listed]:
         raise Unreadable("the scan's dashboard has no lead %s; it has: %s" % (
             ", ".join(i for i in leads if i not in listed), ", ".join(listed) or "none"))
+    why = one_line(why)
+    if not why or len(why) > WHY_MAX:
+        raise Unreadable("a cell is set with what shows it, one line of %d characters at most, which the daily report gives as it "
+                         "is: this reason %s" % (WHY_MAX, "has %d" % len(why) if why else "is empty"))
     entries, notes = parse_cell(text, dash.repos), []
     for n, e in enumerate(entries):
         if "number" not in e:
@@ -1008,12 +1025,15 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
     dash.put(key, entries)
     # Recorded also where the cell stays as it was: a reader has confirmed it.
     state.setdefault("log", []).append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was),
-                                        "now": cell_text(entries), "why": one_line(why), "by": "set"})
+                                        "now": cell_text(entries), "why": why, "by": "set"})
     cites = {ref(e) for e in entries if e["kind"] not in ("refused", "na")}
     for l in listed.values():
         if l["id"] in leads or (l["ref"] in cites and any((c["model"], c["platform"], c["feature"]) == key for c in l["cells"])):
             l["decided"] = "set"
-    return {"cell": cell_text(entries), "was": cell_text(was), "status": status(entries), "changed": cell_text(was) != cell_text(entries),
+    # What is printed is the cell as the report will give it, against the dashboard the scan started from: a cell that
+    # refresh had moved with its pull request, and that a reader now confirms as it is, is a changed cell all the same.
+    began = cell_text(dash.cells_from(state.get("base", {})).get(key, []))
+    return {"cell": cell_text(entries), "was": began, "status": status(entries), "changed": began != cell_text(entries),
             "undecided": [l["id"] for l in undecided(state)], "notes": notes}
 
 
@@ -1041,7 +1061,14 @@ def worklist(dash: Dashboard, state: dict) -> str:
             cell(c["key"]), cell_text(c["was"]) or "empty", cell_text(c["now"]) or "empty",
             "; ".join("%s %s" % kv for kv in c["moved"].items()), "; to confirm on main" if c["unconfirmed"] else ""))
     for l in now_:
-        lines.append("  %-4s %s: %s  %s" % (l["id"], l["kind"], l["as"], one_line(l["title"])[:140]))
+        lines.append("  %-4s %s: %s  %s" % (l["id"], l["kind"], l["as"], one_line(l["title"])))
+        if l["kind"] == "check":  # what to read: the commits that changed the checks, else the files they are in
+            commits, more = l.get("commits", []), len(l.get("commits", [])) - 5
+            lines += ["         commit %s %s: %s" % (c["sha"], one_line(c["subject"]), ", ".join(c["files"])) for c in commits[:5]]
+            if more > 0:
+                lines.append("         and %d more commit%s to %s" % (more, "" if more == 1 else "s", ", ".join(l.get("files", []))))
+            elif not commits:
+                lines.append("         in %s" % ", ".join(l.get("files", [])))
         for c in l["cells"]:
             lines.append("         %s (now: %s)" % (cell((c["model"], c["platform"], c["feature"])), c["cell"] or "empty"))
     if later:
@@ -1064,7 +1091,7 @@ def main(argv=None) -> int:
     s.add_argument("--platform", required=True)
     s.add_argument("--feature", required=True)
     s.add_argument("--cell", required=True, help='the cell in the dashboard\'s notation, entries apart by ";" ("" for an empty one)')
-    s.add_argument("--why", required=True, help="one line: what shows it")
+    s.add_argument("--why", required=True, help="one line of %d characters at most: what shows it" % WHY_MAX)
     s.add_argument("--lead", nargs="*", default=[], help="the leads it decides, beside those whose pull request the cell cites")
     s.add_argument("--no-github", action="store_true", help="keep each pull request as written")
     k = sub.add_parser("skip", help="leads that change no cell")

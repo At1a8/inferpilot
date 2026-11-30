@@ -917,6 +917,14 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual(dash.as_of, {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40}},
                          "a repository the report does not name keeps the commit the store has")
         self.assertEqual(state["base"]["glm"]["amd"]["pd"], ["draft #30"], "what changes is counted against where the scan started")
+        # The report says against what its changes are counted: a scan whose previous report had no dashboard counts
+        # against the repository's table, and its Summary must not say "since the previous report".
+        for previous, since, legend in ((report, "the previous report", "*new*: changed since the previous report."),
+                                        ("# a report from before the dashboard\n", "the repository's table of 2026-11-25",
+                                         "*new*: changed since the repository's table.")):
+            dash, state = model_support.start(store, previous)
+            self.assertEqual((model_support.against(state), model_support.summary(state, dash)["since"]), (since, since))
+            self.assertIn(legend, model_support.render(state, dash))
         # A report older than the repository's table, one without a dashboard, and one whose dashboard does not read.
         old = report.replace("pulls=2026-11-29T06:00:00Z", "pulls=2026-11-20T06:00:00Z")
         for previous, notes in ((old, 0), ("# a report from before the dashboard\n", 0), (report.replace("draft [#30]", "soon [#30]"), 1)):
@@ -962,7 +970,10 @@ class ModelSupportTest(unittest.TestCase):
                       "PD on MI355X: ready for review |", block)
         self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open #21 | #21 | [#21](https://redirect.github.com/o/fw/pull/21) pull request 21: merged "
                       "2026-11-28; not confirmed on main |", block)
-        model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", github=False)
+        got = model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", github=False)
+        self.assertEqual((got["was"], got["cell"], got["changed"]), ("✗; open #21", "#21", True),
+                         "the cell had moved with its pull request, and the reader left it so: what is printed is the cell as the "
+                         "report gives it, against where the scan started, and not that this command changed nothing")
         self.assertIn("pull request 21: merged 2026-11-28; test/amd/test_kimi_sp.py runs it on MI355X |", model_support.render(state, dash))
 
     def test_where_github_cannot_be_read_the_cells_keep_their_states_and_the_dashboard_says_so(self):
@@ -1078,6 +1089,9 @@ class ModelSupportTest(unittest.TestCase):
                 dash, state = model_support.refresh(store, repo_dir=d)
             self.assertEqual(dash.as_of["commits"]["o/fw"], head, "the dashboard is as of the checkout's head")
             self.assertEqual([(l["kind"], l["ref"]) for l in state["leads"]], [("merged", "#8"), ("check", "check:sp")])
+            self.assertIn("  L2   check: the startup checks of SP  changed since the dashboard was last read\n"
+                          "         commit %s [Feat] sp: a list (#7): python/srt/layernorm_sp.py\n" % run("rev-parse", "HEAD~1")[:10],
+                          model_support.worklist(dash, state), "a reader is given the commit to read, as the checkout names it")
             dash, state = model_support.refresh(self.tiny(), repo_dir=str(Path(d, "nowhere")), github=False)
             self.assertEqual(dash.as_of["commits"]["o/fw"], "a" * 40)
             self.assertIn("checkout could not be read", state["notes"][0])
@@ -1092,6 +1106,17 @@ class ModelSupportTest(unittest.TestCase):
             model_support.find_leads(dash, state, repo_dir="/a/checkout", github=False)
         self.assertEqual([(l["id"], l["ref"]) for l in state["leads"]], [("L1", "#50"), ("L2", "#51"), ("L3", "check:sp")],
                          "the rows after the first come first")
+        # What refresh prints is all a reader has of a lead: a changed check comes with each commit that changed it,
+        # its subject whole, and the file, so that nothing is left to search for.
+        self.assertIn("  L3   check: the startup checks of SP  changed since the dashboard was last read\n"
+                      "         commit ffffffffff [Refactor] sp: tidy the architecture list (#56): python/srt/layernorm_sp.py\n"
+                      "         SP · Kimi-K3.1 · AMD (now: ✗; open #21)\n", model_support.worklist(dash, state))
+        long_title = "[Feat] [AMD] glm-5.3: PD on MI355X " + "with a long title " * 10 + "(#59)"
+        many = model_support.commit_leads(dash, [commit(long_title)] + [
+            commit("[Refactor] sp: step %d (#%d)" % (n, 60 + n), "python/srt/layernorm_sp.py") for n in range(7)])
+        listed = model_support.worklist(dash, {**state, "leads": [{"id": "L%d" % (n + 1), **l} for n, l in enumerate(many)]})
+        self.assertEqual((long_title in listed, listed.count("\n         commit "),
+                          "and 2 more commits to python/srt/layernorm_sp.py" in listed), (True, 5, True), listed)
         merged = self.github({50: self.pull(50, "merged", title="[Feat] [AMD] glm-5.3: PD on MI355X")})
         got = model_support.set_cell(dash, state, "GLM-5.3-Flash", "amd", "pd", "open #50", "test/amd/test_glm_pd.py runs it", fetch=merged)
         self.assertEqual((got["cell"], got["status"], got["changed"], got["undecided"]), ("#50", "supported", True, ["L2", "L3"]),
@@ -1099,10 +1124,18 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("#50 is merged on GitHub", got["notes"][0])
         self.assertEqual(model_support.skip_leads(state, ["L2"], "a follow-up fix"), ["L3"])
         self.assertEqual(state["leads"][1]["decided"], "skipped: a follow-up fix")
-        for bad in (dict(model="GLM-6"), dict(platform="Intel"), dict(feature="DCP"), dict(text="maybe"), dict(leads=["L9"])):
+        # The reason goes into the daily report as it is, and an issue has a length: a cell is not set without one,
+        # nor with one that is longer than a line of the report's table.
+        for bad in (dict(model="GLM-6"), dict(platform="Intel"), dict(feature="DCP"), dict(text="maybe"), dict(leads=["L9"]),
+                    dict(why=" \n"), dict(why="w" * (model_support.WHY_MAX + 1))):
             args = {"model": "glm", "platform": "amd", "feature": "sp", "text": "✗", "why": "w", "github": False, **bad}
             with self.assertRaises(model_support.Unreadable, msg=bad):
                 model_support.set_cell(dash, state, **args)
+        self.assertEqual(len(state["log"]), 1, "what is refused is not recorded")
+        other, s_other = model_support.start(self.tiny())
+        whole = "w " * (model_support.WHY_MAX // 2)
+        self.assertEqual(model_support.set_cell(other, s_other, "glm", "amd", "sp", "✗", whole, github=False)["cell"], "✗",
+                         "a reason of the full length, counted as the report writes it, on one line")
         with self.assertRaises(model_support.Unreadable):
             model_support.skip_leads(state, ["L9"], "w")
         with self.assertRaises(model_support.Unreadable, msg="main refuses it or has it"):
@@ -1122,6 +1155,9 @@ class ModelSupportTest(unittest.TestCase):
                           ("carried", "open #73 into miles", ["sp"])],
                          "with the state GitHub has now; not the cell that is supported since, a pull request that closed, or a "
                          "cell that was supported all along")
+        self.assertIn("check: the startup checks of SP  changed before this scan, and no scan has read them since\n"
+                      "         in python/srt/layernorm_sp.py\n", model_support.worklist(again, s2),
+                      "a report carries no commit: the reader is given the files the checks are in")
         # A scan is given so many leads; the rest stay for the next one.
         with mock.patch.object(model_support, "MAX_LEADS", 1):
             model_support.find_leads(again, s2, github=False)
@@ -1164,6 +1200,8 @@ class ModelSupportTest(unittest.TestCase):
             self.assertEqual(run("check", report, "--store", store)[0], 7)
             rc, out, err = run("render", "--state", state, "--into", report)
             self.assertEqual((rc, json.loads(out)["changed"], json.loads(out)["counts"]["amd"]["pending"]), (0, 1, 2), err)
+            self.assertEqual(json.loads(out)["since"], "the repository's table of 2026-11-25",
+                             "what the Summary's line says they changed since")
             written = Path(report).read_text(encoding="utf-8")
             self.assertEqual(written.count(model_support.OPEN), 1)
             self.assertIn("## 5. Model support dashboard\n\n%s pulls=" % model_support.OPEN, written)

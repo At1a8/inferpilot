@@ -75,8 +75,10 @@ prints its date, URL, `age_hours` and body (`{}` when there is none).
      RUN_DIR/model_support.json --model "<model>" --platform <platform> --feature "<feature>" --cell
      '<its entries, apart by ;>' --why '<one line: the test, the recipe or the check that shows it>'`,
      with `--lead <id>` for a lead whose pull request the cell does not cite. It gives each pull
-     request the state GitHub has, and says what it cannot read (exit 2). The reason goes into the
-     daily report, which is public: name a file by its path in the repository, never by a local one.
+     request the state GitHub has, says what it cannot read (exit 2), and prints the cell as the
+     report will give it (`was`: as the scan started with it) and the leads still to decide. The
+     reason goes into the daily report as it is, which is public and has a length: 400 characters at
+     most, and a file by its path in the repository, never by a local one.
    - A lead that changes no cell: `python3 <inferpilot_dir>/scripts/model_support.py skip --state
      RUN_DIR/model_support.json --lead <id> [<id> ...] --why '<one line: why>'`.
    - A lead you neither set nor skipped is not lost: the report carries it to the next scan. Leave it

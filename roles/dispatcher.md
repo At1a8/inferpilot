@@ -47,17 +47,20 @@ Inputs: `candidates_path`, `model_support_path`.
    closed since. It is written to be made public: nothing about this machine or its owner, no key or
    token, no hostnames, no local paths (`/data`, `/mnt`, `/home`, `/workspace`, `/sgl-workspace`, ...),
    weights only as `model_path=<weights>`, no internal sites or names; that and the local detail stay in
-   `task_queue.md`. Aim for about 40,000 characters without the dashboard, which takes about 15,000 (an
-   issue holds 65,536): cap the long tables and count the rest.
+   `task_queue.md`. Aim for about 40,000 characters without the dashboard, which takes about 15,000 and
+   some 500 more for each cell that changed (an issue holds 65,536): cap the long tables and count the
+   rest.
 7. Put the dashboard into the report: `python3 <inferpilot_dir>/scripts/model_support.py render --state
    RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` writes section 5 in place of the block:
-   the cells that changed since the previous report with their evidence, each platform's counts, the
-   tables, the leads left for the next scan. It prints `changed`, the number of cells that changed, and
-   `counts`, each platform's cells as that section counts them (`pending`: in a pull request). The
-   Summary's *Model support* line gives those numbers and names the change that matters most to AMD,
-   `task_queue.md` lists the changed cells as section 5 does, and `matrix_changes` is `changed`. Write
-   nothing between the dashboard's two markers yourself: the next scan reads its tables back, and a
-   report whose dashboard does not read back is not shared.
+   the cells that changed since the dashboard the scan started from with their evidence, each
+   platform's counts, the tables, the leads left for the next scan. It prints `changed`, the number of
+   cells that changed, `since`, what they changed against (the previous report, or the repository's
+   table when no report carried a newer dashboard), and `counts`, each platform's cells as that section
+   counts them (`pending`: in a pull request). The Summary's *Model support* line gives those numbers,
+   with `since` as it is printed, and names the change that matters most to AMD, `task_queue.md` lists
+   the changed cells as section 5 does, and `matrix_changes` is `changed`. Write nothing between the
+   dashboard's two markers yourself: the next scan reads its tables back, and a report whose dashboard
+   does not read back is not shared.
 8. `python3 <inferpilot_dir>/scripts/daily_report.py check RUN_DIR/daily_report.md` must pass (exit 3:
    remove the lines it lists, and of a line in the dashboard only the words that are private, in a
    title or a reason, never a cell; exit 4: shorten the sections you wrote; exit 5: write each pull
