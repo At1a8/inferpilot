@@ -48,8 +48,8 @@ Inputs: `candidates_path`, `model_support_path`.
    token, no hostnames, no local paths (`/data`, `/mnt`, `/home`, `/workspace`, `/sgl-workspace`, ...),
    weights only as `model_path=<weights>`, no internal sites or names; that and the local detail stay in
    `task_queue.md`. Aim for about 40,000 characters without the dashboard, which takes about 15,000 and
-   some 500 more for each cell that changed (an issue holds 65,536): cap the long tables and count the
-   rest.
+   some 500 more for each cell that changed, 25,000 at most (an issue holds 65,536): cap the long tables
+   and count the rest.
 7. Put the dashboard into the report: `python3 <inferpilot_dir>/scripts/model_support.py render --state
    RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` writes section 5 in place of the block:
    the cells that changed since the dashboard the scan started from with their evidence, each

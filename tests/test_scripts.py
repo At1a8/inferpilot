@@ -914,8 +914,10 @@ class ModelSupportTest(unittest.TestCase):
         dash, state = model_support.start(store, report)
         self.assertEqual((state["base_from"], self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_amd_pd")),
                          ("the previous report", "open #20", "draft #30"))
-        self.assertEqual(dash.as_of, {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40}},
-                         "a repository the report does not name keeps the commit the store has")
+        self.assertEqual(dash.as_of, {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40},
+                                      "commits_at": "2026-11-29T06:00:00Z"},
+                         "a repository the report does not name keeps the commit the store has; the commits were read when "
+                         "the pull requests were, where the report does not say otherwise")
         self.assertEqual(state["base"]["glm"]["amd"]["pd"], ["draft #30"], "what changes is counted against where the scan started")
         # The report says against what its changes are counted: a scan whose previous report had no dashboard counts
         # against the repository's table, and its Summary must not say "since the previous report".
@@ -1033,8 +1035,13 @@ class ModelSupportTest(unittest.TestCase):
                 # platform refuses are listed, beside the first platform's cell, which is all the files name.
                 (commit("[Fix] sp: relax the list (#59)", "python/srt/layernorm_sp.py", "python/srt/models/glm5_next.py"),
                  [("merged #59", ["glm_nvidia_sp"]), ("check check:sp", ["kimi_amd_sp", "glm_nvidia_sp", "glm_amd_sp"])]),
-                # One whose subject names a model is about that model's cells.
-                (commit("[Fix] glm-5.3: the SP list (#60)", "python/srt/layernorm_sp.py"), [("merged #60", ["glm_nvidia_sp"])])):
+                # One whose subject names a model is about that model's cells, and a check is every platform's: the
+                # model's refused cells are listed beside the first platform's, which is all its title names.
+                (commit("[Fix] glm-5.3: the SP list (#60)", "python/srt/layernorm_sp.py"),
+                 [("merged #60", ["glm_nvidia_sp"]), ("check check:sp", ["glm_nvidia_sp", "glm_amd_sp"])]),
+                # Also where the first platform's cell is supported, and the commit is no lead for it at all.
+                (commit("[Fix] kimi-k3: SP validation (#61)", "python/srt/layernorm_sp.py"), [("check check:sp", ["kimi_amd_sp"])]),
+                (commit("[Fix] kimi-k3: PD validation (#62)", "python/srt/layernorm_sp.py"), [])):  # another feature's check
             self.assertEqual(cells(model_support.commit_leads(dash, [c])), want, c["subject"])
         # Pull requests opened since the dashboard was read, as the repository's issues list them.
         since = "2026-11-25T00:00:00Z"
@@ -1319,6 +1326,129 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual(model_support.status(model_support.parse_cell("merged #5 into master")), "pending")
         own = model_support.pull_state({"number": 5, "state": "open", "base": {"ref": "master", "repo": {"default_branch": "master"}}})
         self.assertEqual(own["base"], "", "the default branch of a repository that calls it master")
+
+    def test_a_scan_goes_on_from_the_first_report_whose_dashboard_reads(self):
+        """A scan whose Dispatch failed leaves a partial report, its dashboard not filled in, and it is the newest
+        one in its container. The scan after it must not go back to the repository's table, and lose every cell and
+        lead decided since, while the report before has the dashboard."""
+        store = self.tiny()
+        earlier, s = model_support.start(self.tiny(kimi_amd_pd="open #20"))
+        earlier.as_of = {"pulls": "2026-11-28T06:00:00Z", "commits": {"o/fw": "c" * 40}}
+        s["leads"] = [{"id": "L1", "kind": "opened", "ref": "#70", "as": "open #70", "title": "t", "date": "", "url": "",
+                       "cells": [{"model": "glm", "platform": "amd", "feature": "sp", "cell": "✗"}]}]
+        good = "# InferPilot daily report 2026-11-28\n\n" + model_support.render(s, earlier)
+        partial = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        before = "# a report from before the dashboard\n"
+        for reports, started, cell, notes in (
+                ([partial, good], "an earlier report", "open #20", ["carries no dashboard that reads (its model support dashboard is not"]),
+                ([before, partial, good], "an earlier report", "open #20", ["The previous report carries no dashboard that reads: this"]),
+                (["", good], "an earlier report", "open #20", ["The previous report carries no dashboard that reads: this"]),
+                ([good, partial], "the previous report", "open #20", []),
+                ([partial, before], "the repository's table", "draft #20", ["could not be read (its model support dashboard is not"]),
+                ([before], "the repository's table", "draft #20", []), ([], "the repository's table", "draft #20", [])):
+            dash, state = model_support.start(store, reports)
+            self.assertEqual((state["base_from"], self.text(dash, "kimi_amd_pd"), len(state["notes"])), (started, cell, len(notes)),
+                             state["notes"])
+            for said, note in zip(notes, state["notes"]):
+                self.assertIn(said, note)
+        dash, state = model_support.start(store, [partial, good])
+        self.assertEqual((state["carried"], dash.as_of["pulls"], dash.as_of["commits"]["o/fw"]),
+                         ({"open #70": [("glm", "amd", "sp")]}, "2026-11-28T06:00:00Z", "c" * 40),
+                         "its cells, its leads, and the time and the commit it was read at")
+        self.assertIn("goes on from an earlier report's, read 2026-11-28 06:00 UTC.", state["notes"][0])
+        block = model_support.render(state, dash)
+        self.assertIn("**Progress since 2026-11-28 06:00 UTC (an earlier report):** no cell changed.", block)
+        self.assertEqual(model_support.summary(state, dash)["since"], "an earlier report of 2026-11-28")
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("store.json", json.dumps(self.TINY)), ("partial.md", partial), ("good.md", good)):
+                Path(d, name).write_text(text, encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+                rc = model_support.main(["refresh", "--store", str(Path(d, "store.json")), "--no-github", "--out", str(Path(d, "s.json")),
+                                         "--previous", str(Path(d, "partial.md")), str(Path(d, "missing.md")), str(Path(d, "good.md"))])
+            self.assertEqual(rc, 0)
+            self.assertIn("model support dashboard: from an earlier report (pull requests as of 2026-11-28 06:00 UTC)", out.getvalue())
+            self.assertIn("note     The previous report carries no dashboard that reads", out.getvalue())
+
+    def test_the_commits_are_read_since_they_were_last_read(self):
+        """A scan without a checkout reads the pull requests and no commit. The time the pull requests were read
+        moves on, the time the commits were read does not: a later checkout that lacks the commit the dashboard was
+        read up to is read since that older time, or what merged in between would never be looked at."""
+        pulls = self.github({20: self.pull(20, "draft"), 21: self.pull(21), 14: self.pull(14, base="miles"), 13: self.pull(13, "closed")})
+        nothing = lambda url, retries=0: []  # noqa: E731
+        with mock.patch.object(model_support, "get_pull", pulls), mock.patch.object(model_support.gh, "request", nothing), \
+                mock.patch.object(model_support, "now", lambda: "2026-11-28T07:00:00Z"):
+            dash, state = model_support.refresh(self.tiny())
+        self.assertEqual((dash.as_of["pulls"], dash.as_of["commits_at"], dash.as_of["commits"]["o/fw"]),
+                         ("2026-11-28T07:00:00Z", "2026-11-25T00:00:00Z", "a" * 40))
+        block = model_support.render(state, dash)
+        marker = "%s pulls=2026-11-28T07:00:00Z commits_at=2026-11-25T00:00:00Z o/fw=%s " % (model_support.OPEN, "a" * 40)
+        self.assertTrue(block.startswith(marker), block[:160])
+        self.assertEqual(model_support.read_report(block, self.tiny())["as_of"]["commits_at"], "2026-11-25T00:00:00Z")
+        asked = []
+
+        def commits_since(repo_dir, commit, since):
+            asked.append((commit, since))
+            return []
+
+        with mock.patch.object(model_support, "get_pull", pulls), mock.patch.object(model_support.gh, "request", nothing), \
+                mock.patch.object(model_support, "commits_since", commits_since), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")), \
+                mock.patch.object(model_support, "now", lambda: "2026-11-29T07:00:00Z"):
+            again, s2 = model_support.refresh(self.tiny(), "# report\n\n" + block, repo_dir="/a/checkout")
+        self.assertEqual(asked, [("a" * 40, "2026-11-25T00:00:00Z")], "not since the pull requests were read, on the 28th")
+        self.assertEqual((again.as_of["pulls"], again.as_of["commits_at"], again.as_of["commits"]["o/fw"]),
+                         ("2026-11-29T07:00:00Z", "2026-11-29T07:00:00Z", "d" * 40))
+        self.assertNotIn("commits_at=", model_support.render(s2, again).splitlines()[0], "one time, written once")
+        # A report that could not read GitHub read its commits all the same: the two times part the other way.
+        with mock.patch.object(model_support, "commits_since", lambda *a: []), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="e" * 40 + "\n")), \
+                mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
+            offline, s3 = model_support.refresh(self.tiny(), repo_dir="/a/checkout", github=False)
+        self.assertIn(" pulls=2026-11-25T00:00:00Z commits_at=2026-11-30T07:00:00Z o/fw=%s " % ("e" * 40),
+                      model_support.render(s3, offline))
+
+    def test_the_dashboard_keeps_to_its_share_of_the_report_however_many_cells_change(self):
+        """An issue holds 65,536 characters, and the tables are what the next scan goes on from. A scan that changes
+        many cells gives them with less of their evidence, and the report still fits: the tables stay whole."""
+        dash, state = model_support.start(self.tiny())
+        reason = ("the test that runs it on MI355X, " * 11).strip()
+        for model, platform, feature, cell in (("kimi", "amd", "pd", "open #20"), ("glm", "amd", "pd", "open #50"),
+                                               ("glm", "amd", "sp", "✗; open #51"), ("glm", "nvidia", "sp", "✗; draft #52"),
+                                               ("kimi", "nvidia", "sp", "(#11)"), ("kimi", "amd", "sp", "open #21")):
+            model_support.set_cell(dash, state, model, platform, feature, cell, reason, github=False)
+        state["pulls"]["o/fw#50"] = self.pull(50, "open", title="[Feat] [AMD] glm-5.3: PD on MI355X")
+        whole = model_support.render(state, dash)
+        self.assertEqual((whole.count(reason), whole.count("[Feat] [AMD] glm-5.3: PD on MI355X"), "more than a report has room" in whole),
+                         (6, 1, False))
+        with mock.patch.object(model_support, "BLOCK_MAX", len(whole) - 1):
+            short = model_support.render(state, dash)
+        self.assertIn("| Feature | Model | Platform | Was | Now | Evidence |", short)
+        self.assertIn("| PD | GLM-5.3-Flash | AMD | empty | open #50 | [#50](https://redirect.github.com/o/fw/pull/50) |", short)
+        self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open #21 | open #21 | a reader's decision |", short,
+                      "a change that names no pull request")
+        self.assertEqual((short.count(reason), short.count("glm-5.3: PD on MI355X")), (0, 0), "neither the reasons nor the titles")
+        self.assertIn("- 6 cells changed, more than a report has room to give with their evidence: they are given with their pull "
+                      "requests alone here", short)
+        with mock.patch.object(model_support, "BLOCK_MAX", len(short) - 1):
+            named = model_support.render(state, dash)
+        self.assertNotIn("| Was | Now |", named)
+        self.assertIn("Changed: SP · Kimi-K3.1 · NVIDIA; PD · Kimi-K3.1 · AMD; SP · Kimi-K3.1 · AMD; SP · GLM-5.3-Flash · NVIDIA; "
+                      "PD · GLM-5.3-Flash · AMD; SP · GLM-5.3-Flash · AMD.", named)
+        self.assertIn("they are given by name, and marked in the tables here", named)
+        self.assertTrue(len(named) < len(short) < len(whole))
+        cells = {k: model_support.cell_text(v) for k, v in dash.cells.items()}
+        for block in (whole, short, named):
+            got = model_support.read_report("# report\n\n" + block, self.tiny())
+            self.assertEqual(({k: model_support.cell_text(v) for k, v in got["cells"].items()}, block.count(model_support.NEW + " |")),
+                             (cells, 6), "the tables are whole whatever the changes are given with, each changed cell marked")
+            self.assertIn("| NVIDIA | 1 (-1) | 2 (+1) | 1 (+1) | 0 (-1) | 0 |", block)
+        with mock.patch.object(model_support, "BLOCK_MAX", 10):
+            self.assertEqual(model_support.render(state, dash), named, "what nothing fits in is given at its shortest")
+        # The seed's own table with every cell of a platform changed: far more than a scan changes, and it still fits.
+        big, s = model_support.start(model_support.load_store())
+        for m, p, f in [k for k in big.keys() if k[1] == "amd" and model_support.status(big.cell(k)) != "na"]:
+            model_support.set_cell(big, s, m, p, f, "open #99999", reason, github=False)
+        self.assertLessEqual(len(model_support.render(s, big)), model_support.BLOCK_MAX)
 
     def test_the_commands(self):
         template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")

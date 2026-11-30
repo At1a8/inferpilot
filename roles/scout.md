@@ -62,12 +62,20 @@ the leads the newer one decided.
 4. **Model support dashboard**, in every scan, whatever its `sources` (`knowledge/model_support.md`):
    which sglang features each roadmap model supports, on NVIDIA and on AMD, which every daily report
    carries. `python3 <inferpilot_dir>/scripts/model_support.py refresh --previous RUN_DIR/previous_report.md
-   --repo-dir <main> --out RUN_DIR/model_support.json` starts from the previous report's dashboard (the
-   repository's when the report has none), gives each pull request a cell cites the state GitHub has
-   now, and prints the cells that changed with it and the leads it leaves to you (`L1`, `L2`, ...): pull
-   requests opened and commits merged since the dashboard was last read whose title names a model and a
-   feature of a cell that is not supported yet, startup checks that changed, and the leads the previous
-   scan did not decide.
+   --repo-dir <main> --out RUN_DIR/model_support.json` starts from the previous report's dashboard,
+   gives each pull request a cell cites the state GitHub has now, and prints the cells that changed
+   with it and the leads it leaves to you (`L1`, `L2`, ...): pull requests opened and commits merged
+   since the dashboard was last read whose title names a model and a feature of a cell that is not
+   supported yet, startup checks that changed, and the leads the previous scan did not decide.
+   - `--previous` takes more reports after the previous one, and the dashboard goes on from the first
+     of them that carries one which reads. A scan whose Dispatch failed leaves a partial report, and a
+     report from before the dashboard has none: after `RUN_DIR/previous_report.md`, give the
+     `daily_report.md` of the scans before it under `exp_root`, the newest first, and the newest
+     shared report when the previous report is not that one (its body from `daily_report.py latest`,
+     saved as `RUN_DIR/shared_report.md`). Only when none of them has a dashboard does it start from
+     the repository's table, and its first line says which it started from: when that is the
+     repository's table although an earlier report has the dashboard, run it again with that report
+     given, before you decide anything.
    - Decide each lead by `model_support.md` §3, in the order listed, which puts the AMD rows first:
      read the pull request (`https://api.github.com/repos/<repo>/pulls/<n>` and its `/files`, with
      `GITHUB_TOKEN`) or the commit (`git -C <main> show --stat <sha>`), then in `<main>` the startup

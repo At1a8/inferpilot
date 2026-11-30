@@ -82,11 +82,13 @@ MAX_PAGES = 100  # pages of 100 issues and pull requests read for those opened s
 MAX_LEADS = 40   # leads a scan is given to decide
 KEPT_LEADS = 120  # leads a dashboard keeps, those of this scan and those carried from scan to scan
 WHY_MAX = 400    # characters of the reason a cell is set with: the report gives it whole, and an issue holds 65,536
+BLOCK_MAX = 25000  # characters of a report the dashboard takes at most: the rest of a report takes about 40,000 of them
 GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, RuntimeError)
 _ENTRY = re.compile(r"^(?:(open|draft|closed|merged)\s+)?(\()?([a-z][a-z0-9-]*)?(?:#(\d+)|@([0-9a-f]{7,40}))(\))?"
                     r"(?:\s+into\s+([\w./+-]+))?$")  # a branch's name, with nothing in it that the notation reads
 _LINK = re.compile(r"\[([^\]]+)\]\([^)\s]*\)")
 _ATTR = re.compile(r"([\w./-]+)=([\w:.+-]+)")
+_STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _PR = re.compile(r"\(#(\d+)\)\s*$")
 _TAGS = re.compile(r"^((?:\[[^\]]+\]\s*)+)")
 _LEADS = re.compile(r"<!-- leads: (.*?) -->", re.S)
@@ -266,7 +268,10 @@ class Dashboard:
         self.model_not = {m["id"]: phrases(m.get("not", [])) for m in self.models}
         self.feature_re = {f["id"]: phrases(f.get("keywords", [])) for f in self.features}
         self.platform_re = {p["id"]: phrases(p.get("keywords", [])) for p in self.platforms}
-        self.as_of = {"pulls": str(d["as_of"]["pulls"]), "commits": dict(d["as_of"].get("commits", {}))}
+        # pulls: when the pull requests were last read. commits: the commit of each repository that was read up to,
+        # and commits_at when that was, where it is not the same time (a scan without a checkout reads no commit).
+        self.as_of = {"pulls": str(d["as_of"]["pulls"]), "commits": dict(d["as_of"].get("commits", {})),
+                      **({"commits_at": str(d["as_of"]["commits_at"])} if d["as_of"].get("commits_at") else {})}
         self.cells = {}
         known = {(m["id"], p["id"], f["id"]) for m in self.models for p in self.platforms for f in self.features}
         for m, rows in d.get("cells", {}).items():
@@ -389,8 +394,8 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
     if not block:
         raise Unreadable("it has no %s: the block from `%s -->` to `%s`" % (NAME, OPEN, CLOSE))
     attrs = dict(_ATTR.findall(block.group("attrs")))
-    pulls = attrs.pop("pulls", "")
-    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", pulls):
+    pulls, commits_at = attrs.pop("pulls", ""), attrs.pop("commits_at", "")
+    if not _STAMP.fullmatch(pulls):
         raise Unreadable("its %s is not filled in: the opening marker does not say when it was read (pulls=<UTC time>)" % NAME)
     features = {f["name"].lower(): f["id"] for f in dash.features}
     models = {m["name"].lower(): m for m in dash.models}
@@ -445,7 +450,8 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
     for item in carried.group(1).split(";") if carried else []:
         name, _, keys = item.strip().rpartition("=")
         leads[name or item.strip()] = [tuple(k.split("/")) for k in keys.split(",") if name and k.count("/") == 2]
-    return {"cells": cells, "seen": seen, "as_of": {"pulls": pulls, "commits": attrs}, "skipped": skipped,
+    as_of = {"pulls": pulls, "commits": attrs, **({"commits_at": commits_at} if _STAMP.fullmatch(commits_at) else {})}
+    return {"cells": cells, "seen": seen, "as_of": as_of, "skipped": skipped,
             "leads": {k: v for k, v in leads.items() if k}}
 
 
@@ -488,9 +494,10 @@ def public(text: str) -> str:
     return one_line(text).replace("<", "&lt;").replace("-->", "--&gt;")
 
 
-def evidence(change: dict, state: dict, dash: Dashboard) -> str:
+def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> str:
     """What shows a change: each pull request whose entry the change adds, moves or drops, with its title and what
-    became of it, then what a reader recorded for the cell."""
+    became of it, then what a reader recorded for the cell. Not `whole`: the pull requests and what became of them
+    alone, without their titles and without the reader's words, for a report that has no room for more."""
     was, cur = {entry_text(e) for e in change["was"]}, {entry_text(e) for e in change["now"]}
     said_, seen = [], set()
     for e in [e for e in change["now"] if entry_text(e) not in was] + [e for e in change["was"] if entry_text(e) not in cur]:
@@ -499,12 +506,12 @@ def evidence(change: dict, state: dict, dash: Dashboard) -> str:
         seen.add(ref(e))
         title = (state.get("pulls", {}).get("%s%s" % (dash.repo_of(e), ref(e)[len(e.get("repo", "")):])) or {}).get("title", "")
         what = change["moved"].get(ref(e), "")
-        said_.append("%s%s%s" % (dash.linked(e), " " + public(title) if title else "", ": " + what if what else ""))
+        said_.append("%s%s%s" % (dash.linked(e), " " + public(title) if title and whole else "", ": " + what if what else ""))
     if change["why"]:
-        said_.append(public(change["why"]))
+        said_.append(public(change["why"]) if whole else "" if said_ else "a reader's decision")
     if change["unconfirmed"]:
         said_.append("not confirmed on main")
-    return "; ".join(said_) or "not recorded"
+    return "; ".join(s for s in said_ if s) or "not recorded"
 
 
 def signed(n: int) -> str:
@@ -521,12 +528,29 @@ def against(state: dict) -> str:
 
 def render(state: dict, dash: Dashboard) -> str:
     """Section 5 of the daily report, between the dashboard's two markers: what it is, what changed since the
-    dashboard the scan started from, each platform's counts, and the tables, which the next scan reads back."""
+    dashboard the scan started from, each platform's counts, and the tables, which the next scan reads back. It
+    takes BLOCK_MAX characters of the report at most, where the tables and the leads leave room for that: the cells
+    that changed are given with their evidence whole when that fits, else with their pull requests alone, else by
+    name. However many cells change, the report still fits in an issue, and the tables and the leads are whole."""
+    block = ""
+    for level in (0, 1, 2):
+        block = _render(state, dash, level)
+        if len(block) <= BLOCK_MAX:
+            break
+    return block
+
+
+def _render(state: dict, dash: Dashboard, level: int) -> str:
+    """render, with the cells that changed given whole (level 0), short (1) or by name (2)."""
     changed = changes(state, dash)
     marked = {c["key"] for c in changed}
     base_from = state.get("base_from") or "the repository's table"
     commits = dash.as_of.get("commits", {})
-    attrs = " ".join(["pulls=%s" % dash.as_of["pulls"]] + ["%s=%s" % (r, commits[r]) for r in dash.repos.values() if commits.get(r)])
+    # When the commits were read is written where it is another time than the pull requests': a scan without a
+    # checkout reads no commit, and one that could not read GitHub reads commits all the same.
+    apart = dash.as_of.get("commits_at") not in (None, "", dash.as_of["pulls"])
+    attrs = " ".join(["pulls=%s" % dash.as_of["pulls"]] + (["commits_at=%s" % dash.as_of["commits_at"]] if apart else [])
+                     + ["%s=%s" % (r, commits[r]) for r in dash.repos.values() if commits.get(r)])
     read_at = ", ".join("%s main `%s`" % (r.split("/")[-1], commits[r][:10]) for r in dash.repos.values() if commits.get(r))
     first = dash.platforms[0]
     # The leads no reader decided go with the report, in a comment the next scan reads, each with the cells of its
@@ -558,14 +582,17 @@ def render(state: dict, dash: Dashboard) -> str:
         out.append("| %s | %s |" % (p["name"], " | ".join(
             "%d%s" % (cur[p["id"]][s], signed(cur[p["id"]][s] - old[p["id"]][s])) for s in STATUSES)))
     out.append("")
-    if changed:
+    if changed and level < 2:
         out += ["| Feature | Model | Platform | Was | Now | Evidence |", "|---|---|---|---|---|---|"]
         for c in changed:
             m, p, f = c["key"]
             out.append("| %s | %s | %s | %s | %s | %s |" % (
                 dash.name("feature", f), dash.name("model", m), dash.name("platform", p), cell_text(c["was"]) or "empty",
-                cell_text(c["now"]) or "empty", evidence(c, state, dash)))
+                cell_text(c["now"]) or "empty", evidence(c, state, dash, whole=level == 0)))
         out.append("")
+    elif changed:
+        out += ["Changed: %s." % "; ".join(" · ".join((dash.name("feature", f), dash.name("model", m), dash.name("platform", p)))
+                                         for m, p, f in (c["key"] for c in changed)), ""]
     for g in dash.groups:
         names = [dash.name("feature", f) for f in g["features"]]
         out += ["**%s**" % g["title"], "", "| Model | %s |" % " | ".join(names), "|---" * (len(names) + 1) + "|"]
@@ -579,6 +606,10 @@ def render(state: dict, dash: Dashboard) -> str:
                 out.append("| %s | %s |" % (row_label(dash, m, p), " | ".join(row)))
         out.append("")
     notes = list(state.get("notes", []))
+    if changed and level:
+        notes.append("%d cells changed, more than a report has room to give with their evidence: they are given %s here, "
+                     "and the scan's own record has each with what shows it." % (
+                         len(changed), "with their pull requests alone" if level == 1 else "by name, and marked in the tables"))
     if open_leads:
         shown = [l["as"] if l["kind"] == "check" else entry_text(parse_entry(l["as"], dash.repos), dash.linked) for l in open_leads[:10]]
         notes.append("%d lead%s not decided in this scan and %s over to the next: %s%s." % (
@@ -816,21 +847,23 @@ def lead(dash: Dashboard, kind: str, entry: dict, title: str, date: str, cells: 
     return {"kind": kind, "ref": ref(entry), "as": entry_text(entry), "title": title, "date": date, "url": dash.url(entry), "cells": cells}
 
 
-def check_lead(dash: Dashboard, feature: dict, title: str, date: str = "", commits=()) -> dict:
-    """A lead for the cells of a feature that main refuses: `title` says what became of its startup checks, `files`
-    where they are, `commits` what changed them (each with its hash, its subject and the files of those it touched)."""
+def check_lead(dash: Dashboard, feature: dict, title: str, date: str = "", commits=(), models=None) -> dict:
+    """A lead for the cells of a feature that main refuses, on every platform, and of `models` alone when given:
+    `title` says what became of its startup checks, `files` where they are, `commits` what changed them (each with
+    its hash, its subject and the files of those it touched)."""
     return {"kind": "check", "ref": "check:%s" % feature["id"], "as": "the startup checks of %s" % feature["name"], "title": title,
             "date": date, "url": "", "files": list(feature.get("checks", [])), "commits": list(commits),
-            "cells": refused_cells(dash, feature["id"])}
+            "cells": [c for c in refused_cells(dash, feature["id"]) if models is None or c["model"] in models]}
 
 
 def commit_leads(dash: Dashboard, commits: list) -> list:
     """The leads among merged commits. `merged`: a commit whose subject and files name a model and a feature of a
     cell that is not supported yet. `check`: the commits to a file that holds a feature's startup checks whose
-    subject names the feature and no model, for every cell of the feature that main refuses. Such a file changes
-    for other reasons every day, and a commit whose subject names a model is about that model's cells. A model that
-    only a file's name suggests does not count: the hook of one model holds the checks of every platform's row, and
-    its `merged` lead, which goes by the files, lists the first platform's cell alone."""
+    subject names the feature, for the cells of the feature that main refuses, on every platform: those of the
+    models the subject names, and every model's when it names none. Such a file changes for other reasons every
+    day. A check is every platform's: the `merged` lead of the same commit goes by its title and files, and lists
+    the first platform's cell alone unless they name another, and none where that cell is supported already. A
+    model that only a file's name suggests does not count as named: the hook of one model holds every row's checks."""
     leads, checks = [], {}
     models = [m["id"] for m in dash.models]
     for c in commits:
@@ -839,16 +872,22 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
         cells = open_cells(dash, names(dash, c["subject"], c["files"]), entry)
         if cells:
             leads.append(lead(dash, "merged", entry, c["subject"], c["date"], cells))
-        if elsewhere(dash, c["subject"]) or said(dash.model_re, models, c["subject"], (), dash.model_not)[0]:
+        if elsewhere(dash, c["subject"]):
             continue
+        named = said(dash.model_re, models, c["subject"], (), dash.model_not)[0]
         for f in dash.features:
             if set(c["files"]) & set(f.get("checks", [])) and said(dash.feature_re, [f["id"]], c["subject"])[0]:
-                checks.setdefault(f["id"], []).append(c)
+                checks.setdefault(f["id"], []).append((c, named))
     for f in dash.features:
         touched = checks.get(f["id"], [])
-        if touched and refused_cells(dash, f["id"]):
-            leads.append(check_lead(dash, f, "changed since the dashboard was last read", touched[0]["date"], [
-                {"sha": c["sha"][:10], "subject": c["subject"], "files": sorted(set(c["files"]) & set(f["checks"]))} for c in touched]))
+        if not touched:
+            continue
+        about = None if any(not named for _c, named in touched) else {m for _c, named in touched for m in named}
+        found = check_lead(dash, f, "changed since the dashboard was last read", touched[0][0]["date"], [
+            {"sha": c["sha"][:10], "subject": c["subject"], "files": sorted(set(c["files"]) & set(f["checks"]))} for c, _named in touched],
+            about)
+        if found["cells"]:
+            leads.append(found)
     return leads
 
 
@@ -920,12 +959,15 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = Tr
     return out
 
 
-def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = True, listing=None, pull_of=None) -> bool:
+def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = True, listing=None, pull_of=None,
+               at: str = "") -> bool:
     """What only a reader can decide (state["leads"]): pull requests opened and commits merged since the dashboard
     was read whose title names a model and a feature of a cell that is not supported yet, features with a refused
     cell whose startup checks changed, and the leads an earlier scan left undecided. A scan is given MAX_LEADS of
     them, the rest stay for the next (`later`), and a dashboard keeps KEPT_LEADS. False when GitHub could not be read
-    for the pull requests opened since, or did not list them all."""
+    for the pull requests opened since, or did not list them all. `at`: the time this reading began, which the
+    commits are as of once the checkout was read: a checkout that lacks the commit the dashboard was read up to is
+    read since that time, and not since the pull requests', which a scan without a checkout moves on alone."""
     leads, by_ref, read = [], {}, True
 
     def add(found: list) -> None:
@@ -943,11 +985,12 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     main = dash.repos[""]
     commits = None
     if repo_dir:
-        commits = commits_since(repo_dir, dash.as_of["commits"].get(main, ""), dash.as_of["pulls"])
+        since = dash.as_of.get("commits_at") or dash.as_of["pulls"]
+        commits = commits_since(repo_dir, dash.as_of["commits"].get(main, ""), since)
         head = git(repo_dir, "log", "-1", "--format=%H")
         if commits is None or head.returncode != 0:
             state["notes"].append("The framework's checkout could not be read: no commit merged since %s was looked at for the "
-                                  "dashboard." % spoken(dash.as_of["pulls"]))
+                                  "dashboard." % spoken(since))
             commits = None
     add(commit_leads(dash, commits or []))
     if github:
@@ -968,6 +1011,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     state["leads"] = [{"id": "L%d" % (n + 1), **l, **({"later": True} if n >= MAX_LEADS else {})} for n, l in enumerate(leads[:KEPT_LEADS])]
     if commits is not None:
         dash.as_of["commits"][main] = head.stdout.strip()
+        dash.as_of["commits_at"] = at or now()
     return read
 
 
@@ -976,34 +1020,50 @@ def undecided(state: dict) -> list:
     return [l for l in state.get("leads", []) if not l.get("decided")]
 
 
-def start(store: Dashboard, previous: str = "") -> tuple:
-    """The dashboard a scan starts from and its state: the previous report's when it carries one that is not older
-    than the repository's, with the repository's cells for what the report does not have, and with the leads that
-    report left undecided; else the repository's."""
+def start(store: Dashboard, previous="") -> tuple:
+    """The dashboard a scan starts from and its state. `previous`: the previous report, or the reports a scan may go
+    on from, the previous one first. It starts from the first of them that carries a dashboard which reads and is
+    not older than the repository's, with the repository's cells for what that report does not have and with the
+    leads it left undecided; from the repository's when none does. A previous report that is partial (a scan whose
+    Dispatch failed leaves one) or from before the dashboard does not send a scan back to the repository's table
+    while an earlier report has the dashboard."""
     dash = copy.deepcopy(store)
     state = {"base_from": "the repository's table", "log": [], "leads": [], "pulls": {}, "notes": [], "carried": {}}
-    if previous:
+    reports = [previous] if isinstance(previous, str) else list(previous)
+    unread = ""  # why the previous report's dashboard, which it has, does not read
+    for n, report in enumerate(reports):
         try:
-            got = read_report(previous, store, strict=False)
+            got = read_report(report, store, strict=False) if report else None
         except Unreadable as e:
-            if BLOCK.search(previous):
-                state["notes"].append("The previous report's dashboard could not be read (%s): this one starts from the "
-                                      "repository's table." % one_line(e))
+            if n == 0 and BLOCK.search(report):
+                unread = one_line(e)
             got = None
-        if got and got["as_of"]["pulls"] >= store.as_of["pulls"]:
-            for key in got["seen"]:
-                dash.put(key, got["cells"].get(key, []))
-            dash.as_of = {"pulls": got["as_of"]["pulls"], "commits": {**store.as_of["commits"], **got["as_of"]["commits"]}}
-            state["base_from"], state["carried"] = "the previous report", got["leads"]
-            if got["skipped"]:
-                state["notes"].append("The previous report's dashboard has what this one does not define, left out here: %s."
-                                      % ", ".join(got["skipped"]))
+        if not got or got["as_of"]["pulls"] < store.as_of["pulls"]:
+            continue
+        for key in got["seen"]:
+            dash.put(key, got["cells"].get(key, []))
+        dash.as_of = {"pulls": got["as_of"]["pulls"], "commits": {**store.as_of["commits"], **got["as_of"]["commits"]},
+                      "commits_at": got["as_of"].get("commits_at") or got["as_of"]["pulls"]}
+        state["base_from"], state["carried"] = "the previous report" if n == 0 else "an earlier report", got["leads"]
+        if n:
+            state["notes"].append("The previous report carries no dashboard that reads%s: this one goes on from an earlier "
+                                  "report's, read %s." % (" (%s)" % unread if unread else "", spoken(dash.as_of["pulls"])))
+        if got["skipped"]:
+            state["notes"].append("The %s's dashboard has what this one does not define, left out here: %s."
+                                  % (state["base_from"][state["base_from"].index(" ") + 1:], ", ".join(got["skipped"])))
+        break
+    else:
+        if unread:
+            state["notes"].append("The previous report's dashboard could not be read (%s): this one starts from the "
+                                  "repository's table." % unread)
+    # The commits were read when the pull requests were, unless the dashboard says otherwise (commits_at).
+    dash.as_of.setdefault("commits_at", dash.as_of["pulls"])
     state["base"] = dash.cells_json()
     state["base_as_of"] = copy.deepcopy(dash.as_of)
     return dash, state
 
 
-def refresh(store: Dashboard, previous: str = "", repo_dir: str = "", github: bool = True) -> tuple:
+def refresh(store: Dashboard, previous="", repo_dir: str = "", github: bool = True) -> tuple:
     """A scan's dashboard and its state: started, its pull requests as GitHub has them now, its leads listed. The time
     it was read moves on only when GitHub was read for everything."""
     dash, state = start(store, previous)
@@ -1011,7 +1071,7 @@ def refresh(store: Dashboard, previous: str = "", repo_dir: str = "", github: bo
     read = refresh_pulls(dash, state) if github else False
     if github and not read:  # GitHub does not answer: nothing more is asked of it, each request would wait in turn
         state["notes"].append("Nor were the pull requests opened since then looked at for the dashboard.")
-    read = find_leads(dash, state, repo_dir, github and read) and read
+    read = find_leads(dash, state, repo_dir, github and read, at=stamp) and read
     if read:
         dash.as_of["pulls"] = stamp
     elif not github:
@@ -1138,7 +1198,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="The model support dashboard of a scan and of its daily report.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("refresh", help="a scan's dashboard: the newest one, its pull requests as GitHub has them, the leads")
-    r.add_argument("--previous", default="", help="the previous report, RUN_DIR/previous_report.md, when there is one")
+    r.add_argument("--previous", nargs="*", default=[], metavar="REPORT",
+                   help="the previous report, RUN_DIR/previous_report.md, when there is one; after it, earlier reports "
+                        "to go on from when that one carries no dashboard that reads")
     r.add_argument("--repo-dir", default="", help="a checkout of the framework at its current main, for the commits merged since")
     r.add_argument("--store", default=str(STORE), help="the repository's dashboard (default: knowledge/model_support.json)")
     r.add_argument("--no-github", action="store_true", help="read no pull request: the cells keep the states they have")
@@ -1168,9 +1230,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "refresh":
-            previous = ""
-            if a.previous and Path(a.previous).is_file():
-                previous = Path(a.previous).read_text(encoding="utf-8")
+            # A report that is not there keeps its place: the first one given is the previous report.
+            previous = [Path(f).read_text(encoding="utf-8") if Path(f).is_file() else "" for f in a.previous]
             dash, state = refresh(load_store(a.store), previous, a.repo_dir, not a.no_github)
             write_state(a.out, dash, state)
             print(worklist(dash, state))

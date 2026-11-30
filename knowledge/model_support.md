@@ -111,9 +111,10 @@ started: no scan writes it, and no pull request is opened for it. `scripts/model
 needs no judgement:
 
 1. **Start** (`refresh`). From the dashboard of the previous report, the newer of this container's last
-   scan and the last report shared; from the repository's table for the first scan, and for one that
-   finds no report with a dashboard as new as that table. What the scan reports as changed is changed
-   against that.
+   scan and the last report shared. Where that report carries none that reads (a scan whose Dispatch
+   failed leaves a partial report), from the first earlier report that does, which the scout gives
+   after it; from the repository's table for the first scan, and for one that finds no report with a
+   dashboard as new as that table. What the scan reports as changed is changed against that.
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
@@ -126,9 +127,12 @@ needs no judgement:
    last read, still open or merged since into any branch, and commits merged on main since, whose title
    names a model and a feature of a cell that is not supported yet (a commit's files count too, when
    its title names one of the two); a commit to a file that holds a feature's startup checks (`checks`
-   in the store) whose title names the feature and no model, for the cells main refuses there; and the
-   leads the scan before did not decide, each with the cells it was carried for, also when it is found
-   again for other cells. A title tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead.
+   in the store) whose title names the feature, for the cells main refuses there on every platform,
+   those of the models the title names or of every model when it names none; and the leads the scan
+   before did not decide, each with the cells it was carried for, also when it is found again for other
+   cells. The commits are those since the commit the dashboard was read up to, and where a checkout
+   lacks that one, those since the time it was read (a scan without a checkout reads the pull requests
+   and no commit, and the dashboard keeps both times). A title tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead.
    The leads of the rows after the first come first, then the newest; a scan is given 40. A dashboard
    keeps 120 from scan to scan, as many as a report has room for: those beyond are dropped, the last in
    that order, and the report names them. When GitHub does not list every pull request opened since the
@@ -144,8 +148,9 @@ needs no judgement:
    changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
    counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
-   changed. `scripts/daily_report.py check` does not let a report be shared without a dashboard that
-   reads back whole.
+   changed, up to 25,000: with more cells changed than that has room for, they are given with their
+   pull requests alone, and then by name, the tables and the leads staying whole. `scripts/daily_report.py
+   check` does not let a report be shared without a dashboard that reads back whole.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
