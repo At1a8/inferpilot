@@ -6187,6 +6187,39 @@ const scenarios = [
       task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) });
     check(eqList(quiet.result.assumptions, ['the long-context test the request asks for is not run']),
       `an Intake that does not ask says it itself, and the run adds nothing: ${JSON.stringify(quiet.result.assumptions)}`);
+    // What the Intake says there is in the run's log before anything starts: left to the report alone, it would
+    // come after the two days of G3, not before them. So with every assumption of the Intake's: the log and the
+    // report have one list, each line once.
+    const at = (r, re) => r.lines.findIndex((l) => re.test(l));
+    const SETUP = /^=== PHASE.*: Setup ===/;
+    const NOTICE = /^\[inferpilot\] the Intake assumes: the long-context test the request asks for is not run$/;
+    const quietVerify = quiet.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(quietVerify && quietVerify.ins.stress === true && quiet.lines.filter((l) => NOTICE.test(l)).length === 1
+      && at(quiet, NOTICE) >= 0 && at(quiet, SETUP) > at(quiet, NOTICE),
+      `the Intake's word that the test is not run is in the log before Setup, and so before G3: line ${at(quiet, NOTICE)}, Setup at ${at(quiet, SETUP)}`);
+    const twice = await run({ ...wants, stress: true, long_context: true, long_context_script: '/s/niah.sh' }, { 'intake:define': (ins) => ({ status: 'ready', questions: [],
+      assumptions: ['Setup picks free GPUs', ' Setup picks free GPUs ', '', 'framework=sglang (default)', 'Setup picks free GPUs',
+        // the run's own sentence, word for word: listed once, as the Intake's
+        'long_context_script is not run: it is no field of the task definition any more. G3, the workload stress test, is one test, the '
+        + 'client_script on long prompts run back to back for more than 48 hours, and has no long-context test beside it'],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) });
+    const listed = twice.result.assumptions || [];
+    const inLogOf = (r) => r.lines.filter((l) => /^\[inferpilot\] (the Intake assumes: |long_context|the Intake asked)/.test(l))
+      .map((l) => l.replace(/^\[inferpilot\] (the Intake assumes: )?/, ''));
+    check(listed.length === 4 && eqList(listed.slice(0, 2), ['Setup picks free GPUs', 'framework=sglang (default)'])
+      && listed.filter((a) => /^long_context_script is not run/.test(a)).length === 1 && /^long_context is set, and is no field/.test(listed[3]),
+      `the list has each line once, the Intake's first, then the run's own: ${JSON.stringify(listed)}`);
+    check(eqList(inLogOf(twice), listed) && at(twice, SETUP) > twice.lines.findIndex((l) => l.includes(listed[3])),
+      `the log has the same list, in the same order, before Setup: ${JSON.stringify(inLogOf(twice))}`);
+    const twiceReport = twice.calls.find((c) => c.key === 'director:report');
+    check(twiceReport && eqList(twiceReport.ins.assumptions, listed), 'and the report is given that list');
+    // A run that stops at its questions has said them too, and its record holds the same list.
+    const stops = await run({ ...wants, stress: true }, { 'intake:define': (ins) => ({ status: 'needs_input', assumptions: ['Setup picks free GPUs'],
+      questions: [{ field: 'model_path', question: 'Which model?', why: 'w' }],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '' } }) });
+    check(stops.result.status === 'needs_input' && eqList(stops.result.assumptions, ['Setup picks free GPUs'])
+      && stops.lines.filter((l) => l === '[inferpilot] the Intake assumes: Setup picks free GPUs').length === 1,
+      `a run that stops at its questions has the list in its log and its record: ${JSON.stringify(stops.result.assumptions)}`);
     // Nor does the caller's word on the gate hide another question of the Intake's.
     const twoGaps = await run({ ...wants, stress: true }, { 'intake:define': (ins) => ({ status: 'needs_input',
       questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'w' }, { field: 'model_path', question: 'Which model?', why: 'w' }],

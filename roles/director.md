@@ -422,12 +422,13 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   sharing it.
 - `scan` with `share_daily_report` false (its Dispatch failed or timed out): share nothing, since a daily
   report it left may be partial; say where it is, if there is one, and that it was not shared.
-- List the intake's `assumptions` (defaults it chose, values it inferred) so a human can check them,
-  and the scripts: which were the task's and which were InferPilot's templates the user took (on
-  InferPilot's client a feature's numbers never stand for its source's gain: G5 judged there only
-  that it is no slower than the baseline), the cookbook recipe the template server followed, and each
-  rendered parameter's value and source (`RUN_DIR/scripts/harness.json`), the feature's and the
-  cookbook's with the words they came from.
+- List the intake's `assumptions` (defaults it chose, values it inferred, and what the definition or
+  the request names that no run runs: a long-context test, a field of the gates before G3) so a
+  human can check them, and the scripts: which were the task's and which were InferPilot's templates
+  the user took (on InferPilot's client a feature's numbers never stand for its source's gain: G5
+  judged there only that it is no slower than the baseline), the cookbook recipe the template server
+  followed, and each rendered parameter's value and source (`RUN_DIR/scripts/harness.json`), the
+  feature's and the cookbook's with the words they came from.
   `harness.json` holds only what Setup rendered. Spec's fallback client, where the user took it (the
   run's `client_script` is a `fallback_client.sh`), has its own record beside it, `fallback_client.json`:
   give the lengths and the concurrency it measured with from there, or from the script itself when

@@ -545,12 +545,17 @@ async function intakeStage(raw) {
   const old = open(both, read);
   const script = unread(res && res.task_def);
   const shut = closed(merged, both, old);
-  tell(script);
-  tell(settled);
-  tell(shut);
   const questions = [...put, ...missingFields(merged, old, script.length > 0).filter((q) => !put.some((a) => a.field === q.field))];
   const provenance = (res && res.provenance) || {};
-  const assumptions = [...((res && res.assumptions) || []), ...script, ...settled, ...shut];
+  // What the run starts on is one list, each line once: what the Intake assumed, then the run's own sentences.
+  // The list is in the run's log before anything starts, and the report lists the same. An Intake that did not
+  // ask about a long-context test the request names says among its assumptions that no run runs it (intake.md):
+  // left to the report alone, that word would come after the two days of G3, not before them.
+  const assumed = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim()).filter(Boolean))];
+  const own = [...script, ...settled, ...shut].filter((line) => !assumed.includes(line));
+  const assumptions = [...assumed, ...own];
+  tell(assumed.map((a) => `the Intake assumes: ${a}`));
+  tell(own);
   const stopped = (status, summary, extra) => {
     log(`[inferpilot] intake: ${status} — ${summary}`);
     return { record: { mode: String(merged.mode || ''), status, stopped_at: 'Intake', run_dir: '', report_path: '',

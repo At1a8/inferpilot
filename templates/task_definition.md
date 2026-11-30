@@ -263,4 +263,5 @@ The run starts nothing and returns:
 Answer, then run again with the same arguments plus `answers` (`{"workload": {"isl": 8192, ...}}`), or
 with the fields set directly. Fields set in the call win over answers, answers over what the intake
 inferred. `rejected` carries a `reason` and what to do instead. A run that started records the
-definition it used (`task_def`) and the intake's `assumptions` in its result and report.
+definition it used (`task_def`) and the intake's `assumptions` in its result and report, and says
+the assumptions in its log before anything starts.

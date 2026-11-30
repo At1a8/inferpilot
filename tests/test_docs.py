@@ -1397,7 +1397,6 @@ class StressGateTest(unittest.TestCase):
                  "a definition that starts without the Intake passes over a settled field without a word"),
                 ("  const shut = closed(merged, both, old);\n", "a definition that went through the Intake passes over a settled field "
                                                                   "without a word"),
-                ("  tell(settled);\n  tell(shut);\n", "the sentence on a settled field is not in the run's log"),
                 ("...missingFields(merged, old, script.length > 0).filter(", "the check after the Intake does not see the old fields"),
                 # the fields that still wait for a word of the user's on the gate are asked about, but for a scan
                 ("} else if (mode !== 'scan' && retired.length) {\n", "an old field is not asked about, or is asked about in a scan"),
@@ -1417,7 +1416,6 @@ class StressGateTest(unittest.TestCase):
                 # field the run could find, and the run says in the question's place that no run runs it
                 ("  const settled = asked.filter((q) => q && q.field === 'stress' && !put.includes(q)).map((q) => 'the Intake asked whether "
                  "the run should '\n", "a question that is not put leaves no word of what it was about"),
-                ("  tell(script);\n  tell(settled);\n", "what the question was about is not in the run's log"),
                 # nor is the gate a scan's to turn on: a field offered with a task reaches the run as the caller's own
                 ("    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));\n",
                  "a task a scan offers carries a stress its dispatcher set, which the run it starts takes for the user's word"),
@@ -1428,7 +1426,12 @@ class StressGateTest(unittest.TestCase):
                 ("roles/intake.md", "Not where `given` or `answers` has `stress`: the caller has said, and the question is not put against "
                                     "that word"),
                 ("roles/intake.md", "Say in `assumptions` then that the long-context test the request asks for is not run, with the script "
-                                    "it names: the run's report lists it from there, and nothing else of the run would say so"),
+                                    "it names: the run says your assumptions in its log before anything starts and its report lists "
+                                    "them, and nothing else of the run would say so"),
+                ("templates/task_definition.md", "the intake's `assumptions` in its result and report, and says the assumptions in its log "
+                                                 "before anything starts"),
+                ("roles/director.md", "List the intake's `assumptions` (defaults it chose, values it inferred, and what the definition or "
+                                      "the request names that no run runs: a long-context test, a field of the gates before G3)"),
                 ("roles/dispatcher.md", "Never set `stress`: G3's load of more than two days starts on the user's word, and what a scan sets "
                                         "of it is not offered with the task")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
@@ -1542,10 +1545,17 @@ class StressGateTest(unittest.TestCase):
                 ("    const said = [...unread(), ...closed(callers, retired, open(retired))];\n    tell(said);\n"
                  "    return { args: { ...raw, ...callers }, assumptions: said };\n",
                  "a definition that starts without the Intake is not told, or the report is not"),
-                ("  const script = unread(res && res.task_def);\n  const shut = closed(merged, both, old);\n  tell(script);\n",
+                ("  const script = unread(res && res.task_def);\n  const shut = closed(merged, both, old);\n",
                  "a script the Intake returns is dropped without a word"),
-                ("const assumptions = [...((res && res.assumptions) || []), ...script, ...settled, ...shut];",
-                 "the sentence does not reach the report, or takes the place of the Intake's assumptions")):
+                # one list for the log and for the report, each line once: the Intake's assumptions, then the run's own
+                # sentences. The Intake's are in the log too, before anything starts: where it did not ask about a
+                # long-context test the request names, its word that no run runs it is among them
+                ("  const assumed = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim())"
+                 ".filter(Boolean))];\n", "an assumption the Intake gives twice, or a blank one, is listed"),
+                ("  const own = [...script, ...settled, ...shut].filter((line) => !assumed.includes(line));\n",
+                 "a sentence of the run's is left out, or one the Intake gave word for word is listed twice"),
+                ("  const assumptions = [...assumed, ...own];\n  tell(assumed.map((a) => `the Intake assumes: ${a}`));\n  tell(own);\n",
+                 "the report and the log do not have the same list, or the Intake's assumptions are not in the log before the run starts")):
             self.assertIn(line, src, broken)
         self.assertIn("is not run: it is no field of the task definition any more. G3, the workload stress test, is one test, the ", src)
         for path, said in (
