@@ -7,6 +7,7 @@ the unit tests are all of them, each test in one, and the parts of tests/run_all
 """
 import contextlib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -19,7 +20,6 @@ import groups as G
 from test_readme import ROOT
 
 ALL = set(G.TASKS)
-WORKFLOW = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
 
 
 def scenario_names():
@@ -108,7 +108,8 @@ class PlacementTest(unittest.TestCase):
 
 def workflow_jobs():
     """.github/workflows/tests.yml as {job: its text}."""
-    parts = re.split(r"^  ([a-z-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
+    wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    parts = re.split(r"^  ([a-z-]+):\n", wf.split("\njobs:\n", 1)[1], flags=re.M)
     return dict(zip(parts[1::2], parts[2::2]))
 
 
@@ -280,7 +281,10 @@ esac
 """
 
 
-@unittest.skipUnless(shutil.which("bash"), "needs bash")
+TOOLS = ("bash", "date", "dirname", "grep", "sed", "tail")  # what tests/run_all.sh and tests/syntax.sh themselves call
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), "needs " + ", ".join(TOOLS))
 class RunAllTest(unittest.TestCase):
     """tests/run_all.sh with a python3, a node and a shellcheck that only record how they were called: the
     steps --step leaves, the part of the unit tests --shard takes, and the parts CI runs on the oldest
@@ -291,8 +295,8 @@ class RunAllTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.bin, self.calls = Path(tmp.name) / "bin", Path(tmp.name) / "calls"
         self.bin.mkdir()
-        for tool in ("bash", "date", "dirname", "grep", "sed", "tail"):  # what the scripts themselves call
-            (self.bin / tool).symlink_to(shutil.which(tool))
+        for tool in TOOLS:  # by its full path: one PATH names from the current directory would hang from this one
+            (self.bin / tool).symlink_to(Path(shutil.which(tool)).resolve())
         for name in ("python3", "node", "shellcheck"):
             (self.bin / name).write_text(FAKE_TOOL % {"name": name, "groups": " ".join(G.TASKS)})
             (self.bin / name).chmod(0o755)
@@ -305,6 +309,15 @@ class RunAllTest(unittest.TestCase):
         steps = re.findall(r"^(ok|FAIL) +(.*?) +(?:\d+\.\d s|exit \d+)", r.stdout, re.M)
         calls = [c for c in self.calls.read_text().splitlines() if re.match(r"(node tests/|python3 -B .*unittest|shellcheck )", c)]
         return r.returncode, steps, calls, r.stdout + r.stderr
+
+    def test_a_tool_path_names_from_the_current_directory_is_linked_by_its_full_path(self):
+        found = shutil.which
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir("/")  # from here usr/bin/bash names bash, as tools/bash does where PATH is tools:/usr/bin
+        with mock.patch.object(shutil, "which", lambda tool: os.path.relpath(found(tool))):
+            self.assertRegex(shutil.which("bash"), r"^[^/.]", "no path down from the current directory: nothing would be tested")
+            self.setUp()
+        self.assertEqual(self.run_all("--step", "runner")[:2], (0, [("ok", "runner (tests/runtime_selftest.mjs)")]))
 
     def test_without_step_it_runs_every_step(self):
         code, steps, calls, out = self.run_all()
