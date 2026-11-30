@@ -8,7 +8,9 @@ InferPilot's repository as an issue through scripts/share_daily_report.py, or by
 check: exit 3 when a line holds a secret (a token or key by its form) or names a local path (under one of the usual
 roots or one this machine mounts storage on, or the root itself), this machine or a sibling, or the company's network
 (the lines are listed, a secret redacted), exit 5 when a table row or list item names a pull request or issue by its
-number alone, without its title (the lines are listed), exit 4 when the body is longer than a GitHub issue allows.
+number alone, without its title (the lines are listed), exit 7 when the report has no model support dashboard that
+reads back whole (scripts/model_support.py render writes it, and the next scan goes on from it), exit 4 when the body
+is longer than a GitHub issue allows.
 latest: the shared report of the latest date in InferPilot's repository (the origin of this checkout), an issue that
 carries the report's marker, `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set.
 Standard library only.
@@ -27,6 +29,9 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import model_support  # noqa: E402
 
 API = "https://api.github.com"
 MARKER = "<!-- inferpilot:daily-report -->"
@@ -146,8 +151,10 @@ def untitled(body: str) -> list:
 
 
 def check(body: str, host: str = "") -> dict:
-    return {"leaks": leaks(body, host), "untitled": untitled(body), "chars": len(body), "limit": ISSUE_LIMIT,
-            "marker": MARKER in body}
+    """What stands between a report and its sharing; `dashboard` says why its model support dashboard does not read
+    back, '' when it does."""
+    return {"leaks": leaks(body, host), "untitled": untitled(body), "dashboard": model_support.problem(body),
+            "chars": len(body), "limit": ISSUE_LIMIT, "marker": MARKER in body}
 
 
 def verdict(r: dict) -> int:
@@ -160,6 +167,11 @@ def verdict(r: dict) -> int:
         print("daily_report: these name a pull request or issue by its number alone; write each as [#<n>](<url>) <title>:\n  "
               + "\n  ".join(r["untitled"]), file=sys.stderr)
         return 5
+    if r["dashboard"]:
+        print("daily_report: %s; every report carries it: write it into the report with scripts/model_support.py render "
+              "--state <the scan's model_support.json> --into <the report> (refresh --out makes that file where the scan "
+              "left none)" % r["dashboard"], file=sys.stderr)
+        return 7
     if r["chars"] > ISSUE_LIMIT:
         print("daily_report: %d characters, more than an issue's %d; shorten it" % (r["chars"], ISSUE_LIMIT), file=sys.stderr)
         return 4
@@ -206,7 +218,8 @@ def latest(repo: str, pages: int = 10) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Check a daily report, or find the last one shared. Read only.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("check", help="is the report public-safe, every pull request and issue titled, short enough for an issue?")
+    c = sub.add_parser("check", help="is the report public-safe, every pull request and issue titled, its model support "
+                                     "dashboard there, short enough for an issue?")
     c.add_argument("file")
     lt = sub.add_parser("latest", help="the newest shared report in InferPilot's repository")
     lt.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")

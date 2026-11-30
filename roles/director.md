@@ -399,7 +399,10 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
 - `scan` with `share_daily_report` true (its Dispatch passed): share the daily report as an issue in
   InferPilot's repository (the origin of the InferPilot checkout):
   `python3 <inferpilot_dir>/scripts/share_daily_report.py RUN_DIR/daily_report.md`. It checks the report
-  once more (exit 3, 4 or 5: fix what it lists, then run it again), then opens the issue `InferPilot daily
+  once more (exit 3, 4 or 5: fix what it lists, then run it again; exit 7: the report lacks its model
+  support dashboard, or the block was edited and does not read back: write it again with `python3
+  <inferpilot_dir>/scripts/model_support.py render --state RUN_DIR/model_support.json --into
+  RUN_DIR/daily_report.md`, never by hand, then run it again), then opens the issue `InferPilot daily
   report <the scan's UTC date>` with the whole file as its body (action `created`), or finds that day's
   there already (`exists`: an earlier scan or a human shared it, and this scan's report stays a file),
   and prints its URL: return it as `daily_report_url` and the action as `daily_report_action`, and open

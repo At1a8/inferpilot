@@ -5,7 +5,8 @@ edits go to a pull request on InferPilot's own repository (step 6), which a huma
 nothing reaches main, or the next run, without that.
 
 Read: `knowledge/feature_skills/README.md`, `knowledge/known_issues.md`, `knowledge/dispatch.md`,
-`knowledge/composability.md`, `knowledge/reward_hacks.md`, the run's report, ledger and review.
+`knowledge/composability.md`, `knowledge/reward_hacks.md`, the run's report, ledger and review; after
+a scan, `knowledge/model_support.md` §4.
 
 ## PHASE=learn (every outcome)
 
@@ -27,6 +28,11 @@ Inputs: `status`, `report_path`, `phases`, `known_issues`.
    `composability.md` only when the run proved it. A reward hack the reviewer confirmed as `new`
    (`RUN_DIR/review.md`) goes into `reward_hacks.md` with the next id: the hack, its tell, the check
    that killed it, and the run that found it.
+   **Model support dashboard:** when a scan changed cells of it (section 5 of its daily report lists
+   them), `python3 <inferpilot_dir>/scripts/model_support.py save --state RUN_DIR/model_support.json`
+   writes the scan's dashboard to `knowledge/model_support.json`, where a scan starts when no report is
+   at hand (`model_support.md` §4). Change no cell yourself; the description lists the changed cells
+   with their evidence, as that section does. A scan that changed none leaves the file alone.
 4. **Method:** at most a few lessons that generalize, each added to the method document it belongs to.
    **Framework skills:** when a scan's `RUN_DIR/skills.json` reports drift, update
    `knowledge/frameworks/<framework>/skills.md`: drop a skill the framework removed; map a new one to a

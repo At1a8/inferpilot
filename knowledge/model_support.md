@@ -1,0 +1,207 @@
+# Model support dashboard — which sglang features each roadmap model supports
+
+One row per model and platform, one column per feature, and in each cell what sglang's main and its pull
+requests show for that model with that feature. Read this in `mode=scan`: the scout brings the dashboard
+up to date (Collect), the dispatcher puts it in the daily report (Dispatch), and the next scan, in any
+container, goes on from that report. It started as InferPilot's issue #72.
+
+It is the first order of the matrix in `composability.md`: **each feature on its own**. A cell is one
+model with one feature, independent of every other cell (DeepSeek-V4.1-Flash + PCP), and says nothing of
+that feature running together with another one. Combinations (Qwen3.8 + PCP + PD) come later.
+
+**Nothing is run for it.** A cell says what the code and its pull requests show, not that the
+combination passed on a machine: it is not yet *available* as `composability.md` §3 defines it, which
+takes a passing run on that platform.
+
+## 1. Rows
+
+A model has a row when it is either:
+
+- one of the SOTA models of the quarter's AMD roadmap issue, section *New SOTA Models and performance*
+  (2026 Q4, sgl-project/sglang#46462: Muse Spark Open, DeepSeek-V4.1, MiniMax-M3.1, Kimi-K3.1, Qwen3.8
+  Flash, GLM-5.3 and GLM-5.3-Flash); or
+- a SOTA model released within the last 6 months. Rows for the models this rule adds are still to come.
+
+GLM-5.3 and GLM-5.3-Flash are one entry of that roadmap and one row here, GLM-5.3-Flash, the one sglang
+puts more of its work into; GLM-5.3 shares GLM-5.2's architecture and code path. The rows were checked
+as Muse Spark Open 816B-A42B, DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Kimi-K3.1-Pro, Qwen3.8-Flash-Next
+(its hosted variant is served as `qwen3.8-flash`) and GLM-5.3-Flash (`checked_as` in the store).
+
+Each model has a row per platform. The first is sglang main on NVIDIA (CUDA), where these features land
+first; `↳ AMD` is ROCm on MI35x (gfx950, the platform `rocm-gfx950` of the feature skills). A CUDA
+result is not evidence for an AMD row (`composability.md` §3): its cell cites what ROCm takes, an AMD
+pull request, a test under `test/registered/amd/`, an AMD section of the cookbook, or code a startup
+check accepts on HIP.
+
+## 2. Columns
+
+The columns come from the SGLang 1.0 Release Tracker (sgl-project/sglang#50045), section *What SGLang
+offers*, starting with its *Production serving* list:
+
+| *Production serving* in the tracker | Columns |
+|---|---|
+| Aggregated and prefill-decode (PD) disaggregated serving | Aggregated, PD |
+| Parallelism support: TP, DP, EP, PP, DCP, PCP, and SP | TP, DP (DP attention, `--attn-dp-size`), EP, PP, DCP, PCP, SP |
+| HiCache, Linker, and HiSparse | HiCache, Linker, HiSparse |
+| Unified memory | Unified memory |
+
+and from eight more that sglang switches on one by one and that differ from model to model, found in
+its server arguments (`python/sglang/srt/arg_groups/fields/`), its guides
+(`docs/docs/advanced_features/`), the tracker, the AMD roadmap and the general roadmap
+(sgl-project/sglang#42473):
+
+| Where it comes from | Columns |
+|---|---|
+| *Speculative decoding*, in the tracker's *Performance* list and in the general roadmap; the AMD roadmap's goal of SD / DSpark / DFLASH / MTP for all major models | MTP (the checkpoint's own draft layer), DSpark, DFlash |
+| *CUDA graph support, including breakable and full-graph capture*, in the tracker | Prefill CUDA graph (`--cuda-graph-backend-prefill breakable`) |
+| Encoder-prefill-decode disaggregation (`docs/docs/advanced_features/epd_disaggregation.mdx`), a third serving mode next to aggregated and PD | EPD (`--encoder-only`, `--language-only`) |
+| *Quantization*, in the general roadmap's support matrix; *Quantization and Quark* in the AMD roadmap | FP4 weights (MXFP4 or NVFP4 experts) |
+| *Multi-LoRA Serving* in the general roadmap | LoRA (`--enable-lora`) |
+| *Monokernel/Megakernel*, in the AMD roadmap's focus | AMD monokernel (`--enable-amd-monokernel`), which the plugin sgl-project/sgl-amd-mono serves; it does not apply to an NVIDIA row |
+
+Reviewed in the same sources and left out for now:
+
+- **Built on another column, or on for every model.** KV cache sharding (on a PD prefill worker); DWDP
+  (it sets DP attention and EP, and Kimi-K3's runs on a PD prefill worker); overlap scheduling, on by
+  default for every model, and two-batch and single-batch overlap, which run with EP's all-to-all
+  backends.
+- **A dimension of its own.** The precision of the KV cache (`--kv-cache-dtype`): it needs a column per
+  dtype, and several models fix their own.
+- **Backends and variants of a column.** MoRI under EP and under PD; the KV stores behind HiCache and
+  the Linker (Mooncake, UMBP), and LMCache; adaptive, N-gram and parallel speculation; elastic EP and
+  EPLB.
+- **Not searched.** The NVIDIA megakernel and its plugins.
+- **Operations rather than serving features.** Multi-node distributed inference, fast engine recovery,
+  weight updates for RL, the PD KV checksum, tracing.
+- **API features of a model, not serving features.** Multimodal input, tool-call and reasoning parsers,
+  structured output.
+
+## 3. Cells
+
+A cell holds entries, the older first, one per line in the report:
+
+| Entry | Meaning | Counted as |
+|---|---|---|
+| `#n` | a merged pull request that is about this combination: it names the feature and the model, or the architecture the model shares (DeepSeek-V4 for V4.1), or it added the test or the measured recipe which runs it | supported |
+| `(#n)` | the combination is reachable through this merged pull request's code and passes the startup checks, but no test or measured recipe runs it for this model | reachable |
+| `open #n`, `draft #n` | a pull request that is not merged and says it brings the combination; `into <branch>` names its base when that is not main | in a pull request |
+| `merged #n into <branch>` | such a pull request, merged into a branch that is not main: main does not have it | in a pull request |
+| `closed #n` | such a pull request, closed without merging; listed only where nothing merged or open covers the cell | nothing found |
+| `mono#n`, `mono@<sha>` | a pull request of sgl-project/sgl-amd-mono, or a commit of it that had none; with the states above | as above |
+| ✗ | main refuses the combination at startup, or the model's cookbook page says it is not available there. With an open pull request beside it, the cell counts as in a pull request | refused |
+| – | does not apply | not counted |
+| empty | nothing found either way | nothing found |
+
+Rules:
+
+- ✗ and a pull request merged on main cannot both hold: main does not refuse what it has. Read main and
+  write the one that holds.
+- Where the code and a pull request's words differ, the code on main decides.
+- A pull request's state (open, draft, closed, merged, its base) is GitHub's, on the day the dashboard
+  was read. Only `#n` against `(#n)` is a reader's judgement.
+- Change a cell only for evidence that can be named: a pull request, a test, a recipe, the check that
+  refuses it. A cell nobody looked at stays as it was.
+
+## 4. How a scan keeps it
+
+The table is kept in `model_support.json` next to this file, and each daily report carries it whole
+(section 5). `scripts/model_support.py` does what needs no judgement:
+
+1. **Start** (`refresh`). From the dashboard of the previous report, or from the repository's when no
+   report carries one that is newer. What the scan reports as changed is changed against that.
+2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
+   the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
+   that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
+   combination. What a merge was taken to mean is the scout's to confirm on main; until then the report
+   says *not confirmed on main*.
+3. **Leads** (`refresh`). What only a reader can decide: pull requests opened, and commits merged on
+   main, since the dashboard was last read, whose title names a model and a feature of a cell that is
+   not supported yet (a commit's files count too, when its title names one of the two); a commit to a
+   file that holds a feature's startup checks (`checks` in the store) whose title names the feature and
+   no model, for the cells main refuses there; and the leads the scan before did not decide. A title
+   tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the
+   first come first, then the newest; a scan is given 40.
+4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
+   its cells by §3: a cell that changes is recorded with what shows it (`set`), a lead that changes none
+   with why (`skip`). A lead that is neither is not lost: the report carries it, and the next scan lists
+   it again while a cell of its is still open.
+5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
+   changed since the previous report, each with its evidence, each platform's counts, the tables with
+   the changed cells marked *new*, and the leads left for the next scan. `scripts/daily_report.py check`
+   does not let a report be shared without a dashboard that reads back whole.
+6. **Repository** (`save`). When cells changed, the curator writes the scan's dashboard to
+   `model_support.json` and proposes it with its other changes; a merged one is where a scan starts when
+   no report is at hand.
+
+The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
+words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
+`keywords` of a platform after the first, and `other_platforms`, the title tags of platforms without a
+row. Each is words as a title or a path writes them, in any case; a space stands for `-`, `_`, a space
+or nothing, and a trailing `*` takes the letters and digits that follow (`kimi k3*` matches Kimi-K3.1
+and `kimi_k31_pro`, not Kimi-K2.5). A new row or column is added there, with its cells; a report
+written before it had it keeps the store's cells for it. After an edit by hand, `python3
+scripts/model_support.py save` writes the file again as it is kept, a cell on a line.
+
+Leads are a net with holes, and the scout is not held to them. On the table as it started, the title
+of every pull request that was not merged names its cell (23 of 23). Of the 126 cells that cite a
+merged pull request of sglang, the title names 59 and the files of its commit 27 more; the other 40 are
+cells of a model's day-0 pull request beyond the ones its title names (TP, EP), and of tests and
+recipes whose title names no feature. A lead's cells are where to start reading: a pull request that
+brings a model up may bring more features than its title says, and any cell may be set for evidence
+that can be named.
+
+## 5. Why a cell is ✗, as the table started
+
+Read from sglang main at `2c07dbe76b` (2026-11-25); paths are under `python/sglang/srt/`. A scan that
+changes one of these cells gives the reason in its report.
+
+- **PP**, DeepSeek-V4.1: `validate_deepseek_v41_features` in `arg_groups/deepseek_v4_hook.py` refuses
+  pipeline parallelism.
+- **PCP on AMD**, every row: `handle_context_parallelism` in `arg_groups/parallel_hook.py` takes prefill
+  CP on HIP for `DeepseekV4ForCausalLM` only, and `validate_deepseek_v4_cp` then excludes DeepSeek-V4.1
+  by name.
+- **SP**: `SP_SUPPORTED_ARCHITECTURES` in `layers/layernorm_sp.py` has Muse Spark, Kimi-K3 and K3.1,
+  GLM-5.3-Flash, Qwen4-Exp and Qwen3, and not DeepSeek-V4.1 or MiniMax-M3.1. On AMD, Muse Spark's SP
+  needs SM100 kernels (its cookbook page).
+- **Linker**, Qwen3.8-Flash-Next: `mem_cache/hybrid_cache/linker_pool_assembler.py` takes a
+  full-attention pool beside recurrent state only when it is plain MLA or DSA, and Qwen4-Exp's is QSA.
+- **HiSparse**: `validate_hisparse` in `arg_groups/hisparse_hook.py` takes DSA models, DeepSeek-V4 and
+  MiniMax-M3 only, so neither Muse Spark nor Qwen3.8-Flash-Next; DeepSeek-V4.1 is refused by
+  `validate_deepseek_v41_features`.
+- **Unified memory**: `_kv_layer_decls` in `mem_cache/kv_cache_configurator.py` takes hybrid Mamba or
+  sliding-window models only and excludes DeepSeek-V4, so not DeepSeek-V4.1 or MiniMax-M3.1. Qwen4-Exp
+  is refused by its model override, GLM-5.3-Flash for its pooled indexer keys (`index_kpool` is 4).
+- **DCP**, GLM-5.3-Flash: `docs/docs/advanced_features/dcp.mdx` excludes `index_kpool > 1`.
+- **MTP and DFlash**: DeepSeek-V4.1 takes DSpark only (`validate_deepseek_v41_features`). MiniMax-M3.1
+  (NVFP4) takes DSpark or DFlash only, and DFlash on Blackwell only
+  (`arg_groups/model_overrides/minimax_m3.py`).
+- **EPD**: the list of architectures in `handle_encoder_disaggregation`
+  (`arg_groups/pd_disaggregation_hook.py`) has neither DeepSeek-V4.1 nor Qwen4-Exp.
+
+Notes on single cells, of the same day:
+
+- **Kimi-K3.1 on AMD.** Its PD over MoRI between DCP roles was merged into a day-0 branch and reached
+  main with the pull request its cell cites. Main's MI355X nightly runs the TP8 point only: DCP together
+  with DFLASH needs a draft backend that ROCm does not have. With `--enable-layernorm-sp`, main accepts
+  the flag on MI355X and then hangs under concurrent prefill, which the open pull request in the SP cell
+  reports and fixes.
+- **DeepSeek-V4.1 HiCache on AMD.** Its cookbook page does not offer HiCache on MI355X: "hierarchical
+  cache has not been validated on ROCm for this model yet".
+- **LoRA.** No row model had a merged LoRA pull request of its own, and three of the four open ones
+  target the `sglang-miles` branches, not main.
+- **AMD monokernel.** sglang installs the plugin at a pinned commit, which registers a spec for all six
+  models. sglang's own cookbook or nightly runs it for Muse Spark Open, DeepSeek-V4.1, Kimi-K3.1 and
+  Qwen3.8-Flash-Next; for MiniMax-M3.1 and GLM-5.3-Flash only the plugin's tests do.
+- **Two feature skills are cells of this table**, `dsv41-prefill-cp` (PCP on DeepSeek-V4.1-Flash) and
+  `hisparse-v2` (HiSparse V2 on DeepSeek-V4.1), both on `rocm-gfx950`. Both were validated on a branch
+  that main does not have, so both cells are ✗, with the open and the closed pull request of those
+  branches.
+
+## 6. Not settled
+
+- **Platform.** One table per AMD platform (MI30x, MI35x, MI45x)? The AMD rows are MI35x today.
+- **Runs.** A cell turns *available* (`composability.md` §3) only with a passing run on that platform:
+  of main, a release or a pull request's head, and judged by which gates? The dashboard records no run
+  yet, nor do finished InferPilot runs update it.
+- **Rows.** One per checkpoint, or one per family with the checkpoint in the cell's evidence?
+- **Combinations.** The second order of work (`composability.md` §1).

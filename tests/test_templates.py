@@ -3,12 +3,17 @@
     python3 -m unittest discover -s tests
 """
 import re
+import sys
 import unittest
 from pathlib import Path
 
+from test_docs import argparse_flags
 from test_readme import code_spans, commands, link_targets, numbers, prose, sections, table_rows
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import model_support  # noqa: E402
+
 NAMING = ROOT / ".cursor" / "skills" / "inferpilot-weekly-naming" / "SKILL.md"
 PLACEHOLDER = re.compile(r"<[^<>]*>")
 URL = re.compile(r"https://(?:[^\s<>()]|<[^<>]*>)+|(?<=\]\()<[^<>]*>(?=\))")
@@ -150,6 +155,62 @@ class ScanTemplatesTest(unittest.TestCase):
             encoding="utf-8"), re.M))
         self.assertTrue(found["inferpilot.js"], "inferpilot.js has no LONG_GPU_H")
         self.assertEqual(len(set.union(*found.values())), 1, found)
+
+    def test_every_daily_report_carries_the_model_support_dashboard(self):
+        """Section 5 of the daily report is the model support dashboard, a block scripts/model_support.py fills and
+        the next scan reads back. The scout brings it up to date, the dispatcher has it written into the report, the
+        director writes it again where the check finds none, and the curator saves it: each with commands and flags
+        the script takes."""
+        template = (ROOT / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^## (.+)$", template, re.M)[-3:], ["4. Suggested tasks", "5. Model support dashboard", "Notes"])
+        section = template.split("## 5. Model support dashboard", 1)[1].split("\n## ", 1)[0]
+        self.assertTrue(model_support.BLOCK.search(section), "the section has no block for the script to fill")
+        self.assertIn("not filled in", model_support.problem(template), "the template's block passes for no dashboard")
+        self.assertRegex(template.split("## Summary", 1)[1].split("\n## ", 1)[0], r"(?m)^- \*\*Model support:\*\* .*\(section 5\)")
+        flags = argparse_flags(ROOT / "scripts" / "model_support.py")
+        for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("refresh", "render")), ("director", ("render",)),
+                          ("curator", ("save",))):
+            text = " ".join((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8").split())
+            given = re.findall(r"`([^`]*scripts/model_support\.py [^`]*)`", text)
+            for command in run:
+                self.assertTrue([g for g in given if re.search(r"model_support\.py %s\b" % command, g)],
+                                "roles/%s.md does not give the %s command" % (role, command))
+            for g in given:
+                self.assertLessEqual(set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", g)), flags, "roles/%s.md: %s" % (role, g))
+        scout = " ".join((ROOT / "roles" / "scout.md").read_text(encoding="utf-8").split())
+        self.assertIn("refresh --previous RUN_DIR/previous_report.md --repo-dir <main> --out RUN_DIR/model_support.json", scout)
+        dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
+        self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/daily_report.md", dispatcher)
+        for name in ("dispatcher", "director"):
+            self.assertIn("exit 7", " ".join((ROOT / "roles" / ("%s.md" % name)).read_text(encoding="utf-8").split()),
+                          "roles/%s.md does not say what to do with a report that has no dashboard" % name)
+        # The queue lists the changed cells under the columns the report gives them.
+        header = "| Feature | Model | Platform | Was | Now | Evidence |"
+        queue = (ROOT / "templates" / "task_queue.md").read_text(encoding="utf-8")
+        self.assertIn(header, queue.split("## Model support dashboard changes", 1)[1])
+        self.assertIn(header, (ROOT / "scripts" / "model_support.py").read_text(encoding="utf-8"))
+
+    def test_the_dashboards_notation_is_one_where_it_is_written(self):
+        """knowledge/model_support.md §3 lists what a cell holds and what each entry counts as; the script reads every
+        entry of the list, counts in those words, and the report's own legend names each."""
+        doc = (ROOT / "knowledge" / "model_support.md").read_text(encoding="utf-8")
+        rows = [[c.strip() for c in line.strip().strip("|").split("|")]
+                for line in doc.split("## 3. Cells", 1)[1].split("\nRules:", 1)[0].splitlines() if line.startswith("| ")][1:]
+        store = model_support.load_store()
+        written = [e for row in rows for e in re.findall(r"`([^`]+)`", row[0])]
+        self.assertEqual(written, ["#n", "(#n)", "open #n", "draft #n", "merged #n into <branch>", "closed #n", "mono#n", "mono@<sha>"])
+        for entry in written:
+            text = entry.replace("#n", "#7").replace("<branch>", "a-branch").replace("<sha>", "3c567a6")
+            self.assertEqual(model_support.entry_text(model_support.parse_entry(text, store.repos)), text, entry)
+        self.assertEqual([row[0] for row in rows[-3:]], [model_support.REFUSED, model_support.NA, "empty"])
+        counted = {row[2] for row in rows} - {"as above", "not counted"}
+        self.assertEqual(counted, {name.lower() for name in model_support.STATUS_NAMES.values()})
+        dash, state = model_support.start(store)
+        legend = model_support.render(state, dash).split("**Progress since", 1)[0]
+        for entry in ("`#n`", "`(#n)`", "`open #n`", "`draft #n`", "`merged #n into`", "`closed #n`", "`mono#n`", "`mono@…`",
+                      model_support.REFUSED + ":", model_support.NA + ":", "Empty:", model_support.NEW + ":"):
+            self.assertIn(entry, legend)
+        self.assertIn("a scan is given %d." % model_support.MAX_LEADS, " ".join(doc.split()), "the leads a scan is given")
 
 
 class WeeklyReleaseTest(unittest.TestCase):

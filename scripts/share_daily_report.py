@@ -4,10 +4,11 @@
     python3 scripts/share_daily_report.py RUN_DIR/daily_report.md
     python3 scripts/share_daily_report.py RUN_DIR/daily_report.md --dry-run
 
-The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4 and 5
-come back as they are) and what is posted. It must carry the report's marker and its date in the heading: the
-issue is titled "InferPilot daily report <date>" with the whole file as its body, which is how the next scan,
-in any container, finds it (daily_report.py latest). When the latest shared report is already that day's,
+The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4, 5 and 7
+come back as they are: 7 for a report without its model support dashboard) and what is posted. It must carry the
+report's marker and its date in the heading: the issue is titled "InferPilot daily report <date>" with the whole
+file as its body, which is how the next scan, in any container, finds it (daily_report.py latest), and goes on
+from its model support dashboard. When the latest shared report is already that day's,
 nothing is posted and its URL is printed with the action "exists"; one of a later day leaves this older report
 unposted (exit 1), since the next scan continues from the latest. It reads and posts with GITHUB_TOKEN, the
 token every GitHub script of InferPilot uses, which opens issues here with Issues: read and write on this

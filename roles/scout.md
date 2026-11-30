@@ -3,7 +3,7 @@
 You read the community and the code; you change nothing. Your list feeds the dispatcher.
 
 Read: `knowledge/dispatch.md`, `knowledge/issue_triage.md` §1, `knowledge/ci_triage.md` §1,
-`knowledge/composability.md` §3, `knowledge/system_perf.md` §2.
+`knowledge/composability.md` §3, `knowledge/model_support.md`, `knowledge/system_perf.md` §2.
 
 ## PHASE=collect (scan)
 
@@ -55,11 +55,40 @@ prints its date, URL, `age_hours` and body (`{}` when there is none).
    - always: `python3 <inferpilot_dir>/scripts/check_framework_skills.py --framework-dir <main> --out RUN_DIR/skills.json`
      — framework skills that InferPilot's index names but the framework dropped, and new ones it does not
      name yet; the report lists them for the curator, they are not tasks.
-4. Merge into `RUN_DIR/candidates.json`: one entry per candidate with `source`, `ref` (PR, issue,
+4. **Model support dashboard**, in every scan, whatever its `sources` (`knowledge/model_support.md`):
+   which sglang features each roadmap model supports, on NVIDIA and on AMD, which every daily report
+   carries. `python3 <inferpilot_dir>/scripts/model_support.py refresh --previous RUN_DIR/previous_report.md
+   --repo-dir <main> --out RUN_DIR/model_support.json` starts from the previous report's dashboard (the
+   repository's when the report has none), gives each pull request a cell cites the state GitHub has
+   now, and prints the cells that changed with it and the leads it leaves to you (`L1`, `L2`, ...): pull
+   requests opened and commits merged since the dashboard was last read whose title names a model and a
+   feature of a cell that is not supported yet, startup checks that changed, and the leads the previous
+   scan did not decide.
+   - Decide each lead by `model_support.md` §3, in the order listed, which puts the AMD rows first:
+     read the pull request (`https://api.github.com/repos/<repo>/pulls/<n>` and its `/files`, with
+     `GITHUB_TOKEN`) or the commit (`git -C <main> show --stat <sha>`), then in `<main>` the startup
+     check, the test or the cookbook page it names. Confirm in the same way each cell that changed
+     because its pull request merged (`to confirm on main`): `#n` or `(#n)`, and whether main still
+     refuses the combination. The cells a lead lists are where to start: a pull request that brings a
+     model up may bring more features than its title names, and you may set any cell it shows.
+   - A cell you decided: `python3 <inferpilot_dir>/scripts/model_support.py set --state
+     RUN_DIR/model_support.json --model "<model>" --platform <platform> --feature "<feature>" --cell
+     '<its entries, apart by ;>' --why '<one line: the test, the recipe or the check that shows it>'`,
+     with `--lead <id>` for a lead whose pull request the cell does not cite. It gives each pull
+     request the state GitHub has, and says what it cannot read (exit 2). The reason goes into the
+     daily report, which is public: name a file by its path in the repository, never by a local one.
+   - A lead that changes no cell: `python3 <inferpilot_dir>/scripts/model_support.py skip --state
+     RUN_DIR/model_support.json --lead <id> [<id> ...] --why '<one line: why>'`.
+   - A lead you neither set nor skipped is not lost: the report carries it to the next scan. Leave it
+     so rather than decide it unread, when there are more than a scan has time for (about 20).
+   - Change no cell without evidence you can name, and none by editing the file. Run nothing on a GPU
+     for it: a cell says what the code and its pull requests show.
+   - When `refresh` fails, say why in `notes`: the dispatcher then makes the dashboard without `<main>`.
+5. Merge into `RUN_DIR/candidates.json`: one entry per candidate with `source`, `ref` (PR, issue,
    cluster, file:line), `title`, `evidence`; an issue found by its body (`found_in: body`) has its
    `gpu_lines` in `evidence`, the only sign of AMD the dispatcher gets. Mark entries already present in
    the previous queue as `seen`.
-5. Remove the worktree: `git -C <framework_dir> worktree remove --force RUN_DIR/main`.
+6. Remove the worktree: `git -C <framework_dir> worktree remove --force RUN_DIR/main`.
 
 Return:
 

@@ -5152,6 +5152,46 @@ const scenarios = [
       && /has no effort estimate/.test(plain.result.next.say), `a queue without estimates says so, not that its tasks are short: ${plain.result.next.say}`);
     check((plain.calls.find((x) => x.key === 'director:report').ins.long_corrected || []).length === 0, 'nothing to correct, nothing told');
   }],
+  ['scan: the model support dashboard goes with every scan: the roles are told where it is, and the user how far it moved', async () => {
+    const at = `${RUN}/model_support.json`;
+    const dispatch = (changes) => ({ 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`,
+      top: [{ rank: 1, task: 'a crash', priority: 'P1', source: 'issues', task_def: { mode: 'issue', task: 'https://github.com/sgl-project/sglang/issues/1' } }],
+      ...(changes === undefined ? {} : { matrix_changes: changes }) }) });
+    const r = await run({ mode: 'scan', framework_dir: '' });
+    // The scout makes it in the run directory it creates; whoever comes after is told where it is.
+    check(!('model_support_path' in r.calls.find((c) => c.key === 'scout:collect').ins), 'the scout is given no path: no run directory exists yet');
+    for (const key of ['dispatcher:dispatch', 'director:report', 'curator:learn']) {
+      const c = r.calls.find((x) => x.key === key);
+      check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
+    }
+    for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
+      ['director', 'model_support.py render'], ['curator', 'model_support.py save']]) {
+      const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
+      check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
+    }
+    const phaseOf = (run_) => run_.result.phases.find((p) => p.phase === 'Dispatch') || {};
+    check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) changed'), `the run's record: ${phaseOf(r).summary}`);
+    check(r.result.matrix_changes === 2
+      && r.result.next.say.includes(' The model support dashboard changed in 2 cells since the previous report (section 5 of the daily report).'),
+    `the user is told that the dashboard moved: ${r.result.next.say}`);
+    const one = await run({ mode: 'scan', framework_dir: '' }, dispatch(1));
+    check(one.result.next.say.includes('changed in 1 cell since the previous report'), `one cell is one cell: ${one.result.next.say}`);
+    for (const changes of [0, undefined]) {
+      const none = await run({ mode: 'scan', framework_dir: '' }, dispatch(changes));
+      check(none.result.status === 'queued' && none.result.matrix_changes === 0 && !none.result.next.say.includes('model support dashboard')
+        && String(phaseOf(none).summary).endsWith('model support dashboard: 0 cell(s) changed'),
+      `a dashboard that did not move (${changes}) is not news: ${none.result.next.say} | ${phaseOf(none).summary}`);
+    }
+    // A scan whose Dispatch failed still has the dashboard the scout made: the report and the curator are told.
+    const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
+    check(failed.result.status === 'blocked' && failed.calls.find((c) => c.key === 'director:report').ins.model_support_path === at
+      && !('matrix_changes' in failed.result), `a failed Dispatch counted nothing: ${JSON.stringify(failed.result.matrix_changes)}`);
+    const src = readFileSync(SCRIPT, 'utf8');
+    const meta = src.slice(0, src.indexOf('\n};'));
+    check(/mode=scan writes the day\\'s report[^.]*model support dashboard/.test(meta)
+      && /title: 'Collect', detail: '[^']*model support dashboard/.test(meta) && /title: 'Dispatch', detail: '[^']*model support dashboard/.test(meta),
+    'the tool description and the two scan phases Claude Code shows name the dashboard');
+  }],
   ['scan: a report from the last 24 hours makes the run ask first; rescan=true scans again', async () => {
     const recent = (ins) => (ins.rescan
       ? { lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`, counts: { ci: 5, issues: 30, upstream: 40 } }

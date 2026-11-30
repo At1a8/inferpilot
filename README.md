@@ -19,7 +19,7 @@ Why it exists and how it maps onto the agreed design: [`docs/design.md`](docs/de
 | `issue` | an AMD user issue | Setup → Triage → Reproduce → Diagnose (skipped for an existing fix PR that passes) → Implement → (Kernel) → Verify → Performance (skipped for a fix to tests, documentation or CI files alone) → Review → PR → (Spinoff) → Reply → Report | fix PR, or a conclusion (triaged, not reproduced, fixed on main, diagnosed); always a reply draft, rewritten from how the run ended |
 | `ci` | a red AMD CI job or Failure Tracker cluster | Setup → Classify → Bisect (skipped for an existing fix PR that passes) → Implement → (Kernel) → Verify → Performance (skipped as for an issue) → Review → PR → (Spinoff) → Report | fix PR; a handover for flaky/infrastructure failures, or for a lane this machine cannot be; nothing to fix when main passes on the lane's own image |
 | `perf` | a system-level performance goal for a model and a fixed workload | Setup → Profile → Plan → Implement → (Kernel) → Verify → Performance → Review → PR → (Spinoff) → Report | PR with a measured win, or the change dropped; kernel-level items go to the kernel back end |
-| `scan` | none — the day's state of the framework: the AMD CI on main, open AMD user issues, upstream changes AMD needs to follow (platform gates and host-sync leads on request) | Collect → Dispatch → Report | the daily report, shared as an issue in InferPilot's repository (else a file for you to share), with the ranked tasks and the definition that starts each |
+| `scan` | none — the day's state of the framework: the AMD CI on main, open AMD user issues, upstream changes AMD needs to follow, the model support dashboard (platform gates and host-sync leads on request) | Collect → Dispatch → Report | the daily report, shared as an issue in InferPilot's repository (else a file for you to share), with the ranked tasks and the definition that starts each, and the model support dashboard with what changed in it |
 
 Phases in parentheses run only when they apply: Kernel when there is a kernel hand-off and
 `kernel_backend` is not `none`. Performance measures the fix of an issue or of a CI failure when it
@@ -97,8 +97,8 @@ the roles:
 |---|---|---|
 | `intake` | Intake | turns a request in plain words, or a definition with gaps, into the task definition: decides the mode, fills fields with read-only checks, records defaults as assumptions, asks instead of guessing (a missing source of truth, model or workload, anything that would cost something to obtain), rejects what InferPilot does not do |
 | `director` | Setup, Spec, Report | creates the run directory and the task's branch, pins commit, image and GPUs and runs the baseline; writes the feature spec with measurable acceptance criteria; writes the final report for every outcome, with the next step for a human |
-| `scout` | Collect | gathers candidate tasks with the scripts below |
-| `dispatcher` | Dispatch | sets each candidate's gap type, level, CUDA dependencies with their AMD starting points, effort and priority, and ranks them into a queue |
+| `scout` | Collect | gathers candidate tasks with the scripts below; brings the model support dashboard up to date: reads each lead for it, a new or merged pull request or a changed startup check, and decides its cells |
+| `dispatcher` | Dispatch | sets each candidate's gap type, level, CUDA dependencies with their AMD starting points, effort and priority, and ranks them into a queue; writes the daily report, and has the model support dashboard written into it |
 | `analyst` | Recon | maps every subsystem a feature needs to a file, function and hook in the target framework, and tables which assumptions of the source design hold on AMD; reads only |
 | `architect` | Design, Plan | turns the recon or the profile into work packages that can each be tested alone, with invariants, memory budget, synchronization, startup rejections and a test plan; flags designs a human must review; assigns each performance opportunity to InferPilot, the kernel back end or Hyperloom |
 | `issue_triager` | Triage, Reproduce, Spinoff, Reply | sets the priority and the action from the issue, its comments and linked PRs; drafts the reply; writes the reproduction that becomes the issue's gate; finds the upstream issue for each problem a run found that is not its own, or drafts one, and lists the leads (checked on the base commit with `confirm_leads`); at the end rewrites the reply from what the run showed |
@@ -111,7 +111,7 @@ the roles:
 | `reviewer` | Review, Reply | reads the diff and its evidence as a maintainer would, starting from the catalog of known reward hacks: shapes, dtypes, parallel layouts, graphs, fallbacks, do-no-harm, the framework's conventions, a fair benchmark; requested changes, and a test for every confirmed hack, come back as work packages; checks an issue's reply draft against the run, claim by claim, before the report; can run on another model (`review_model`) |
 | `kernel_liaison` | Kernel | turns a kernel hand-off into the back end's task, runs `command` back ends, judges the result on the back end's own verification and returns a gain as a work package |
 | `pr_engineer` | PR | changes no code: checks hygiene, lint and CI registration (gaps go back as work packages), arranges one commit per work package without changing the tree, trial-merges main to report conflicts, checks feature off on the final commit (for a change without a switch, the existing tests of the modules it touches), writes the PR body and the push command |
-| `curator` | Report | writes what the run proved into `knowledge/` (known issues, feature skills, CUDA → AMD rows, new reward hacks, method lessons), every number traceable to the run, and proposes it as a pull request to InferPilot's repository |
+| `curator` | Report | writes what the run proved into `knowledge/` (known issues, feature skills, CUDA → AMD rows, new reward hacks, method lessons, the model support dashboard a scan changed), every number traceable to the run, and proposes it as a pull request to InferPilot's repository |
 
 ## Setup
 
@@ -359,7 +359,19 @@ from the queue, on a machine and with time of its own), and writes the report, w
 `exp/scan_<time>/daily_report.md`, which it
 shares as an issue in InferPilot's repository with `GITHUB_TOKEN` (step 1; when the token cannot write
 there, the file is yours to share). One report a day is enough: when one is less than 24 hours old, the scan asks before it starts again
-(answer `rescan`), and `upstream_repos` adds repositories to follow, such as vLLM. To take one task,
+(answer `rescan`), and `upstream_repos` adds repositories to follow, such as vLLM.
+
+Every daily report also carries the **model support dashboard**
+([`knowledge/model_support.md`](knowledge/model_support.md)): which sglang features each roadmap model
+supports, each feature on its own, on NVIDIA and on AMD, as sglang's main and its pull requests show
+(a merged pull request with the test or recipe that runs it, code that is only reachable, a pull request
+still open, a combination main refuses at startup), with each platform's counts and the cells that
+changed since the previous report. Nothing is run for it. A scan gives each pull request the dashboard
+cites the state GitHub has now, and the scout reads what may change a cell: pull requests opened or
+merged since the previous report that name one of its models and features, and startup checks that
+changed. The next scan, in any container, goes on from the dashboard of the report before it.
+
+To take one task,
 stopping after the reproduction to confirm the environment, name its fields:
 
 ```
@@ -487,10 +499,10 @@ the container with its status. A run directory holds:
 | `reply_draft.md`, `reply_check.md` | an issue's reply draft, for you to post, and the reviewer's check of it against the run |
 | `component_issue.md` | an issue drafted for the AMD component a root cause is in (aiter, MoRI, ROCm, the ROCm build of PyTorch), for you to file in its repository |
 | `knowledge_pr.md`, `knowledge.patch` | the description of the curator's pull request to InferPilot's repository, and its change, which `scripts/propose_knowledge.py --patch` proposes later from any checkout |
-| `daily_report.md`, `task_queue.md` | a scan's daily report, shared as an issue or for you to share (below); the ranked tasks with local detail, each with the definition that starts it, next to what each source found (`<source>.json`) |
+| `daily_report.md`, `task_queue.md`, `model_support.json` | a scan's daily report, shared as an issue or for you to share (below); the ranked tasks with local detail, each with the definition that starts it, next to what each source found (`<source>.json`); the model support dashboard as the scan leaves it, with the leads it listed and what was decided for each |
 
 A scan's `daily_report.md` is written to be shared, and `scripts/daily_report.py check` has made sure
-it names nothing about this machine. With a `GITHUB_TOKEN` that can write there (step 1) the director
+it names nothing about this machine and carries its model support dashboard. With a `GITHUB_TOKEN` that can write there (step 1) the director
 shares it as an issue in InferPilot's repository titled `InferPilot daily report <date>`, unless that day's
 is there already, and the result names it. Without one, and when that day's is not there yet, open a new
 issue there on GitHub, give it that title and paste the whole file, or run
@@ -690,11 +702,17 @@ in a request or task title, best match first (the intake and the director run it
 (`run_docker.sh` starts from it; the director compares a run's image with it). `scripts/run_lock.py`
 keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/daily_report.py check`
 tells whether a daily report can be made public (no secret, local path, hostname or internal site), names every
-pull request and issue by its title as well as its number, and fits in an issue; `latest` finds the
+pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; `latest` finds the
 newest report shared in InferPilot's repository, which the next scan, in any container, continues from.
 Both only read. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
 InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, unless that day's
 report is there already (the director runs it at the end of a scan whose Dispatch passed).
+`scripts/model_support.py` keeps the model support dashboard: `refresh` starts a scan's from the
+previous report's (else from `knowledge/model_support.json`), gives each pull request a cell cites the
+state GitHub has now, and lists the leads a reader has to decide; `set` records a cell with what
+shows it and `skip` a lead that changes none, and a lead left undecided goes with the report to the
+next scan; `render` writes the dashboard into the daily report, and `save` back to `knowledge/` for
+the curator's pull request. It posts nothing.
 `scripts/propose_knowledge.py` turns the curator's changes under `knowledge/` into a pull request
 from `inferpilot/knowledge/<run>` to main, built on the current main in a throwaway worktree, and then
 restores `knowledge/` in the checkout, so later runs read only merged knowledge.
@@ -757,6 +775,7 @@ inferpilot/
 │   ├── guardrails.md        # safety constraints and community conduct
 │   ├── reward_hacks.md      # changes that move a number while breaking what it meant: tell, killed by
 │   ├── dispatch.md, issue_triage.md, ci_triage.md, system_perf.md, composability.md, kernel_backends.md
+│   ├── model_support.md, model_support.json   # the model support dashboard: which features each model supports
 │   ├── frameworks/sglang/feature_dev_map.md, platforms/rocm.md, known_issues.md
 │   ├── frameworks/sglang/skills.md, platforms/rocm_skills.md   # sglang's own skills: index + ROCm notes
 │   ├── kernels/aklr/skills.md, playbook.md   # AKLR's own docs (index); when a kernel gain lands in AKLR

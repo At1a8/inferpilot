@@ -4,11 +4,12 @@ You turn the scout's candidates into a ranked queue a human can pick from (each 
 `inferpilot.js` run in mode `feature`, `issue`, `ci` or `perf`). You change no code.
 
 Read: `knowledge/dispatch.md` (all of it), `knowledge/issue_triage.md` §2, `knowledge/ci_triage.md` §2,
-`knowledge/composability.md` §3, and your rows of `knowledge/frameworks/<framework>/skills.md`.
+`knowledge/composability.md` §3, `knowledge/model_support.md`, and your rows of
+`knowledge/frameworks/<framework>/skills.md`.
 
 ## PHASE=dispatch (scan)
 
-Input: `candidates_path`.
+Inputs: `candidates_path`, `model_support_path`.
 
 1. Drop duplicates and candidates that are not tasks (already fixed, not AMD, roadmap or tracker
    issues), each with the reason. An issue found by its body (`found_in: body`) is not AMD only when its
@@ -23,8 +24,13 @@ Input: `candidates_path`.
 3. Rank with `dispatch.md` §6; within a rank, prefer what a named customer workload or a roadmap item
    needs, then the smaller effort, then the larger gain. Mark a task of 6 GPU hours or more `long`
    (GPU hours as §6 defines them: the wall hours the task holds its GPUs).
-4. Ecosystem matrix: record every `feature × model × platform` cell whose state the evidence changes
-   (`composability.md` §3).
+4. Model support dashboard (`knowledge/model_support.md`): the scout left it at `model_support_path`
+   (`RUN_DIR/model_support.json`), its pull requests' states read and its leads decided. Change no cell
+   of it. When the file is not there, make it without the code: `python3
+   <inferpilot_dir>/scripts/model_support.py refresh --previous RUN_DIR/previous_report.md --out
+   RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to the
+   next scan (with `--no-github`, when that fails as well, it is the dashboard as it was); say so in
+   the report's Notes.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not
@@ -35,18 +41,31 @@ Input: `candidates_path`.
    AMD CI on main, every failing job with since when it fails, when it last passed, its failed tests or
    first error and its class; (2) every open AMD user issue under P0, P1 or P2; (3) the upstream
    changes AMD needs to follow, per repository; (4) the top 10 tasks, their definitions folded in
-   `<details>`. The header names the image from `RUN_DIR/image.txt`, and the newest daily one when it
+   `<details>`; (5) the model support dashboard, which you do not write: leave the template's block
+   for it as it is. The header names the image from `RUN_DIR/image.txt`, and the newest daily one when it
    is older. Against `RUN_DIR/previous_report.md`, mark what is *new* and list what was resolved or
    closed since. It is written to be made public: nothing about this machine or its owner, no key or
    token, no hostnames, no local paths (`/data`, `/mnt`, `/home`, `/workspace`, `/sgl-workspace`, ...),
    weights only as `model_path=<weights>`, no internal sites or names; that and the local detail stay in
-   `task_queue.md`. Aim for about 40,000 characters (an issue holds 65,536): cap the long tables and
-   count the rest. `python3 <inferpilot_dir>/scripts/daily_report.py check RUN_DIR/daily_report.md` must pass
-   (exit 3: remove the lines it lists; exit 4: shorten; exit 5: write each pull request or issue it lists
-   as `[#<n>](<url>) <title>`).
+   `task_queue.md`. Aim for about 40,000 characters without the dashboard, which takes about 15,000 (an
+   issue holds 65,536): cap the long tables and count the rest.
+7. Put the dashboard into the report: `python3 <inferpilot_dir>/scripts/model_support.py render --state
+   RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` writes section 5 in place of the block:
+   the cells that changed since the previous report with their evidence, each platform's counts, the
+   tables, the leads left for the next scan. It prints `changed`, the number of cells that changed, and
+   `counts`, each platform's cells as that section counts them (`pending`: in a pull request). The
+   Summary's *Model support* line gives those numbers and names the change that matters most to AMD,
+   `task_queue.md` lists the changed cells as section 5 does, and `matrix_changes` is `changed`. Write
+   nothing between the dashboard's two markers yourself: the next scan reads its tables back, and a
+   report whose dashboard does not read back is not shared.
+8. `python3 <inferpilot_dir>/scripts/daily_report.py check RUN_DIR/daily_report.md` must pass (exit 3:
+   remove the lines it lists, and of a line in the dashboard only the words that are private, in a
+   title or a reason, never a cell; exit 4: shorten the sections you wrote; exit 5: write each pull
+   request or issue it lists as `[#<n>](<url>) <title>`; exit 7: the dashboard is missing or does not
+   read back: step 7 again).
 
 Return, each top entry with the `task_def` that starts it, as in `queue.json` (the run's `next` offers
-them as runs to start):
+them as runs to start), and `matrix_changes`, the number of dashboard cells that changed (step 7):
 
 ```json
 {"queue_path": "/abs/RUN_DIR/task_queue.md",

@@ -30,6 +30,7 @@ import check_framework_skills  # noqa: E402
 import latest_image  # noqa: E402
 import daily_report  # noqa: E402
 import leak_scan  # noqa: E402
+import model_support  # noqa: E402
 import find_skill  # noqa: E402
 import gpu_status  # noqa: E402
 import harness  # noqa: E402
@@ -40,6 +41,12 @@ import scan_issues  # noqa: E402
 import scan_upstream  # noqa: E402
 import share_daily_report  # noqa: E402
 import weekly_report  # noqa: E402
+
+
+def dashboard(store=None):
+    """The model support dashboard as a scan's daily report carries it: the repository's, written with no network."""
+    dash, state = model_support.refresh(store or model_support.load_store(), github=False)
+    return model_support.render(state, dash)
 
 
 class CheckFrameworkSkillsTest(unittest.TestCase):
@@ -528,18 +535,41 @@ class DailyReportTest(unittest.TestCase):
         self.assertEqual([l.split(":")[0] for l in daily_report.untitled(body)], ["1", "3", "4", "8", "9", "10", "11", "12"])
 
     def test_check_exit_codes(self):
-        template = Path(__file__).resolve().parent.parent / "templates" / "daily_report.md"
+        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as d:
-            leaky, untitled, long = Path(d) / "leaky.md", Path(d) / "untitled.md", Path(d) / "long.md"
-            leaky.write_text(daily_report.MARKER + "\nweights in /data/models/x\n")
-            untitled.write_text(daily_report.MARKER + "\n| [#48414](https://github.com/sgl-project/sglang/pull/48414) | 2026-11-16 |\n")
-            long.write_text(daily_report.MARKER + "\n" + "x" * (daily_report.ISSUE_LIMIT + 1))
-            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
-                self.assertEqual(daily_report.main(["check", str(template)]), 0, "the template itself is public-safe and titled")
+            leaky, untitled, long, bare, filled = (Path(d) / n for n in ("leaky.md", "untitled.md", "long.md", "bare.md", "filled.md"))
+            leaky.write_text(daily_report.MARKER + "\nweights in /data/models/x\n" + dashboard())
+            untitled.write_text(daily_report.MARKER + "\n| [#48414](https://github.com/sgl-project/sglang/pull/48414) | 2026-11-16 |\n"
+                                + dashboard())
+            long.write_text(daily_report.MARKER + "\n" + dashboard() + "\n" + "x" * (daily_report.ISSUE_LIMIT + 1))
+            bare.write_text(template)
+            filled.write_text(model_support.BLOCK.sub(lambda m: dashboard(), template))
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(daily_report.main(["check", str(filled)]), 0,
+                                 "the template is public-safe and titled, and with its dashboard written in it may be shared")
                 self.assertEqual(daily_report.main(["check", str(leaky)]), 3)
                 self.assertEqual(daily_report.main(["check", str(untitled)]), 5)
+                self.assertEqual(daily_report.main(["check", str(bare)]), 7, "the template's block for the dashboard is not one")
                 self.assertEqual(daily_report.main(["check", str(long)]), 4)
             self.assertIn('"marker": true', out.getvalue())
+            self.assertIn("scripts/model_support.py render", err.getvalue(), "the report is told how to get its dashboard")
+
+    def test_a_report_without_a_dashboard_that_reads_back_is_not_shared(self):
+        whole = daily_report.MARKER + "\n# InferPilot daily report 2026-11-30 — sglang main `6d7573d3bf`\n\n" + dashboard() + "\n"
+        self.assertEqual((daily_report.check(whole)["dashboard"], daily_report.verdict(daily_report.check(whole))), ("", 0))
+        row = next(line for line in whole.splitlines() if line.startswith("| ↳ AMD |"))
+        cell = "[#44666](https://redirect.github.com/sgl-project/sglang/pull/44666)"
+        for what, body in (("no dashboard", whole.replace(dashboard(), "")),
+                           ("its closing marker gone", whole.replace(model_support.CLOSE, "")),
+                           ("a row of a table gone", whole.replace(row + "\n", "", 1)),
+                           ("a cell rewritten in words", whole.replace(cell, "yes, since October", 1)),
+                           ("the time it was read gone", whole.replace("pulls=2026-11-25T00:00:00Z ", ""))):
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(daily_report.verdict(daily_report.check(body)), 7, what)
+            self.assertIn("model support dashboard", err.getvalue(), what)
+        # what a reader may do to it: the words around the tables are not what the next scan reads
+        reworded = whole.replace("Nothing is run for it.", "Nothing was run.")
+        self.assertEqual(daily_report.verdict(daily_report.check(reworded)), 0)
 
     def test_latest_finds_the_newest_shared_report(self):
         items = [self.issue(9, "2026-11-07", marker=False), {"number": 4, "title": "a PR", "pull_request": {}, "body": daily_report.MARKER},
@@ -607,7 +637,8 @@ class ShareDailyReportTest(unittest.TestCase):
     """The daily report as an issue in InferPilot's repository, with GITHUB_TOKEN; GitHub is mocked."""
 
     REPORT = (daily_report.MARKER + "\n# InferPilot daily report 2026-11-23 — sglang main `2be81e0ddc`\n\n"
-              "| [#48414](https://github.com/sgl-project/sglang/pull/48414) [Feat] kimi_k3: Merge the Day-0 branch | 2026-11-16 |\n")
+              "| [#48414](https://github.com/sgl-project/sglang/pull/48414) [Feat] kimi_k3: Merge the Day-0 branch | 2026-11-16 |\n\n"
+              "## 5. Model support dashboard\n\n" + dashboard() + "\n")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -688,6 +719,7 @@ class ShareDailyReportTest(unittest.TestCase):
         self.assertEqual(self.share(token="")[0::3], (2, []))
         self.assertEqual(self.share(body=self.REPORT + "weights in /data/models/x\n")[0::3], (3, []))
         self.assertEqual(self.share(body=self.REPORT + "| [#46784](https://github.com/sgl-project/sglang/pull/46784) | x |\n")[0::3], (5, []))
+        self.assertEqual(self.share(body=self.REPORT.replace(dashboard(), ""))[0::3], (7, []), "no model support dashboard")
         self.assertEqual(self.share(body=self.REPORT.replace(daily_report.MARKER, ""))[0::3], (1, []), "no marker")
         self.assertEqual(self.share(body=self.REPORT.replace("# InferPilot daily report 2026-11-23", "# Report"))[0::3], (1, []))
         rc, out, err, posted = self.share(flags=["--dry-run"])
@@ -699,6 +731,498 @@ class ShareDailyReportTest(unittest.TestCase):
         self.assertEqual((rc, out, self.lookups.call_count), (2, "", 1))
         self.assertIn("GITHUB_TOKEN cannot open issues", err)
         self.assertIn("share it by hand", err)
+
+
+class ModelSupportTest(unittest.TestCase):
+    """The model support dashboard (knowledge/model_support.md): its cells, the scan that brings it up to date and the
+    report that carries it. GitHub is scripted."""
+
+    # A small dashboard: two models on two platforms, three features, one of them kept in a repository of its own.
+    TINY = {
+        "schema": 1, "source": "", "as_of": {"pulls": "2026-11-25T00:00:00Z", "commits": {"o/fw": "a" * 40, "o/mono": "b" * 40}},
+        "repos": {"": "o/fw", "mono": "o/mono"}, "other_platforms": ["npu"],
+        "platforms": [{"id": "nvidia", "name": "NVIDIA", "is": "main on NVIDIA"},
+                      {"id": "amd", "name": "AMD", "is": "ROCm on MI35x", "keywords": ["amd", "rocm", "mi3*"]}],
+        "models": [{"id": "kimi", "name": "Kimi-K3.1", "aliases": ["kimi k3*"]},
+                   {"id": "glm", "name": "GLM-5.3-Flash", "aliases": ["glm 5.3*", "glm5"]}],
+        "groups": [{"title": "Serving", "features": ["pd", "sp"]}, {"title": "Kernels", "features": ["mono"]}],
+        "features": [{"id": "pd", "name": "PD", "keywords": ["pd", "disaggregat*"]},
+                     {"id": "sp", "name": "SP", "keywords": ["sp", "sequence parallel*"], "checks": ["python/srt/layernorm_sp.py"]},
+                     {"id": "mono", "name": "AMD monokernel", "keywords": ["monokernel*"], "repo": "mono"}],
+        "cells": {"kimi": {"nvidia": {"pd": ["#10"], "sp": ["#11"], "mono": ["–"]},
+                           "amd": {"pd": ["draft #20"], "sp": ["✗", "open #21"], "mono": ["mono#3"]}},
+                  "glm": {"nvidia": {"pd": ["(#12)", "open #14 into miles"], "sp": ["✗", "closed #13"], "mono": ["–"]},
+                          "amd": {"sp": ["✗"]}}},
+    }
+
+    def tiny(self, **cells):
+        """The small dashboard, with the cells given as model_platform_feature="entries" in place of its own."""
+        d = json.loads(json.dumps(self.TINY))
+        for key, text in cells.items():
+            m, p, f = key.split("_")
+            d["cells"].setdefault(m, {}).setdefault(p, {})[f] = [e for e in text.split("; ") if e]
+        return model_support.Dashboard(d)
+
+    def text(self, dash, key):
+        return model_support.cell_text(dash.cell(tuple(key.split("_"))))
+
+    @staticmethod
+    def pull(number, state="open", base="", title="", at="2026-11-29"):
+        return {"number": number, "title": title or "pull request %d" % number, "state": state, "base": base, "at": at}
+
+    def github(self, pulls):
+        """get_pull scripted: the pull requests given by number, HTTP 404 for any other."""
+        def fetch(repo, number):
+            if number not in pulls:
+                raise model_support.urllib.error.HTTPError("https://api.github.com", 404, "Not Found", {}, None)
+            if isinstance(pulls[number], Exception):
+                raise pulls[number]
+            return pulls[number]
+        return fetch
+
+    def test_the_repositorys_dashboard_is_the_table_it_started_as(self):
+        store = model_support.load_store()
+        self.assertEqual((len(store.models), len(store.platforms), len(store.features), len(store.keys())), (6, 2, 21, 252))
+        self.assertEqual(store.counts(), {"nvidia": {"supported": 70, "reachable": 9, "pending": 8, "refused": 13, "none": 20},
+                                          "amd": {"supported": 41, "reachable": 5, "pending": 8, "refused": 24, "none": 48}})
+        for key, cell in (("muse-spark-open_amd_pd", "draft #52829"), ("deepseek-v4.1_nvidia_pp", "✗; open #40321"),
+                          ("deepseek-v4.1_nvidia_pd", "#38798; #40323"), ("kimi-k3.1_amd_hicache", "(#51000)"),
+                          ("glm-5.3-flash_nvidia_lora", "open #42795; open #37753 into sglang-miles"),
+                          ("deepseek-v4.1_amd_amd-monokernel", "mono@3c567a6"), ("kimi-k3.1_nvidia_amd-monokernel", "–"),
+                          ("deepseek-v4.1_amd_hisparse", "✗; closed #45707"), ("minimax-m3.1_amd_dp", "")):
+            self.assertEqual(self.text(store, key), cell, key)
+        text = model_support.STORE.read_text(encoding="utf-8")
+        self.assertEqual(model_support.store_text(store), text,
+                         "the file is kept as save writes it, a cell on a line: python3 scripts/model_support.py save")
+        self.assertEqual(sum(line.startswith('    "') for line in text.splitlines()), len(store.cells), "one line per cell that has an entry")
+
+    def test_a_cell_in_the_dashboards_notation(self):
+        repos = {"": "o/fw", "mono": "o/mono"}
+        for text in ("✗", "–", "#44666", "(#44666)", "open #40321", "draft #52829", "closed #43065", "open #47843 into backup/miles-20261019",
+                     "merged #48902 into day0", "mono#26", "mono@3c567a6", "(mono#7)", "draft mono#9 into dev"):
+            self.assertEqual(model_support.entry_text(model_support.parse_entry(text, repos)), text)
+        for written, kept in (("x", "✗"), ("refused", "✗"), ("-", "–"), ("n/a", "–"), ("open #5 into main", "open #5"), ("merged #5", "#5"),
+                              ("  draft   #6 ", "draft #6")):
+            self.assertEqual(model_support.entry_text(model_support.parse_entry(written, repos)), kept, written)
+        for bad in ("yes", "#", "44666", "open", "(open #5)", "open (#5)", "(#5) into miles", "(#5", "mono@xyz", "open mono@3c567a6",
+                    "other#5", "#5 into", "supported"):
+            with self.assertRaises(model_support.Unreadable, msg=bad):
+                model_support.parse_entry(bad, repos)
+        cell = lambda text: model_support.cell_text(model_support.parse_cell(text, repos))  # noqa: E731
+        link = "[#40321](https://redirect.github.com/o/fw/pull/40321)"
+        self.assertEqual(cell("✗<br>open %s *new*" % link), "✗; open #40321", "as a report's table writes it")
+        self.assertEqual(cell("([#5](https://github.com/o/fw/pull/5))<br>[mono@3c567a6](https://github.com/o/mono/commit/3c567a6)"),
+                         "(#5); mono@3c567a6")
+        self.assertEqual(cell("open #7; x; #7"), "✗; open #7", "each entry once, and ✗ first")
+        self.assertEqual((cell(""), cell(" *new* ")), ("", ""))
+        self.assertEqual(cell("closed #1; open #2"), "open #2", "a closed pull request is listed only where nothing covers the cell")
+        self.assertEqual(cell("closed #1; (#3)"), "(#3)")
+        self.assertEqual(cell("x; closed #1"), "✗; closed #1")
+        for bad in ("–; #5", "✗; #5", "✗; (#5)", "x; mono@3c567a6", "#5; maybe"):
+            with self.assertRaises(model_support.Unreadable, msg=bad):
+                model_support.parse_cell(bad, repos)
+        self.assertEqual(cell("✗; merged #5 into day0"), "✗; merged #5 into day0", "merged elsewhere, main may still refuse it")
+
+    def test_what_a_cell_counts_as(self):
+        for text, counted in (("#5", "supported"), ("mono@3c567a6", "supported"), ("#5; open #6", "supported"), ("(#5)", "reachable"),
+                              ("(#5); draft #6", "reachable"), ("open #6", "pending"), ("draft #6 into miles", "pending"),
+                              ("merged #6 into miles", "pending"), ("✗; open #6", "pending"), ("✗", "refused"), ("✗; closed #6", "refused"),
+                              ("closed #6", "none"), ("", "none"), ("–", "na")):
+            self.assertEqual(model_support.status(model_support.parse_cell(text, {"": "o/fw", "mono": "o/mono"})), counted, text)
+        self.assertEqual(self.tiny().counts(), {"nvidia": {"supported": 2, "reachable": 1, "pending": 0, "refused": 1, "none": 0},
+                                                "amd": {"supported": 1, "reachable": 0, "pending": 2, "refused": 1, "none": 2}},
+                         "a cell that does not apply is not counted")
+
+    def test_words_match_a_title_or_a_path_and_no_longer_word(self):
+        def found(words, text):
+            return bool(model_support.phrases(words).search(text))
+
+        for words, yes, no in (
+                (["kimi k3*"], ["[Feat] kimi-k3: Serve Kimi-K3.1", "kimi_k3: x", "test/amd/test_kimi_k31_pro_agentx.py", "KimiK3"],
+                 ["Kimi-K2.5", "akimi-k3"]),
+                (["glm5"], ["[Fix] Fix GLM5 mHC PP forward", "glm5_next: x"], ["GLM5.2 decode", "glm53", "glm52"]),
+                (["qwen 3.8*"], ["Qwen3.8-Flash-Next", "support qwen 3.8 flash next", "[Qwen3.8] x"], ["Qwen3-8B", "Qwen3.5 MTP"]),
+                (["minimax m3*"], ["MiniMax M3", "minimax_m31: x", "MiniMax-M3.1-Flash"], ["MiniMax-H3", "minimax: x"]),
+                (["ep"], ["EP>1 32K prefill", "--ep-size 8", "MORI-EP experts"], ["deepep_v2", "one step", "epd"]),
+                (["pd", "disaggregat*"], ["PD KV transfer", "[DSV4.1][PD][1/N]", "srt/disaggregation/x.py", "PD-prefill MTP"],
+                 ["update", "pdf"]),
+                (["sp", "layernorm sp"], ["--enable-layernorm-sp", "SP exit gather", "layers/layernorm_sp.py"], ["spec", "DSpark", "wasp"])):
+            for text in yes:
+                self.assertTrue(found(words, text), "%s should match %r" % (words, text))
+            for text in no:
+                self.assertFalse(found(words, text), "%s should not match %r" % (words, text))
+        self.assertIsNone(model_support.phrases([]))
+        # The repository's own words find the pull requests its table cites, by their titles.
+        store = model_support.load_store()
+        for title, files, models in (
+                ("[Fix] pd: Pair MiniMax sparse state by layer id under PP", (), ["minimax-m3.1"]),
+                ("[Perf] diffusion/lora: Keep base weights only while merged", ("python/sglang/multimodal_gen/pipelines/minimax_h3_pipeline.py",), None),
+                ("[Feat] [AMD] spec: Qwen3.8-27B EAGLE-4 with DFlash", (), None),
+                ("[Feat] hicache: Support Qwen3.8-Flash-Next slot states", (), ["qwen3.8-flash"])):
+            hit = model_support.names(store, title, files)
+            self.assertEqual(hit.get("models"), models, "a sibling of almost the same name is another model: %s" % title)
+        for title, model, feature, platform in (
+                ("[Feat] [AMD] muse-spark: PD KV transfer from pipeline-stage prefill to TP decode", "muse-spark-open", "pd", "amd"),
+                ("[DSV4.1] Support PP x PD x DSpark", "deepseek-v4.1", "pp", "nvidia"),
+                ("[Feat] [AMD] kimi-k3: Sequence-parallel prefill (--enable-layernorm-sp) on gfx950", "kimi-k3.1", "sp", "amd"),
+                ("[Feat] hisparse: host KV tier for the QSA (Qwen4) sparse-attention backend", "qwen3.8-flash", "hisparse", "nvidia"),
+                ("[AMD] [GLM-5.3-Flash Day 0] Enable speculative decoding (MTP) on ROCm", "glm-5.3-flash", "mtp", "amd"),
+                ("[Feat] unified_cache: Support MiniMax-M3.1 in the direct external linker", "minimax-m3.1", "linker", "nvidia")):
+            hit = model_support.names(store, title)
+            self.assertTrue(model in hit["models"] and feature in hit["features"] and hit["platforms"] == [platform], "%s: %s" % (title, hit))
+
+    def test_the_dashboard_in_a_report_reads_back_whole(self):
+        dash, state = model_support.start(self.tiny())
+        model_support.set_cell(dash, state, "Kimi-K3.1", "AMD", "PD", "#20", "it adds the PD path and its test", github=False)
+        block = model_support.render(state, dash)
+        self.assertTrue(block.startswith(model_support.OPEN + " pulls=2026-11-25T00:00:00Z o/fw=%s o/mono=%s -->" % ("a" * 40, "b" * 40)))
+        self.assertTrue(block.endswith(model_support.CLOSE))
+        self.assertIn("| ↳ AMD | [#20](https://redirect.github.com/o/fw/pull/20) *new* | ✗<br>open [#21](https://redirect.github.com/o/fw/pull/21) |", block)
+        self.assertIn("| **GLM-5.3-Flash** | ([#12](https://redirect.github.com/o/fw/pull/12))<br>open "
+                      "[#14](https://redirect.github.com/o/fw/pull/14) into miles | ✗<br>closed [#13](https://redirect.github.com/o/fw/pull/13) |", block)
+        self.assertIn("| ↳ AMD | [mono#3](https://redirect.github.com/o/mono/pull/3) |", block)
+        got = model_support.read_report("# report\n\n%s\n\n## Notes\n" % block, self.tiny())
+        self.assertEqual({k: model_support.cell_text(v) for k, v in got["cells"].items()},
+                         {k: model_support.cell_text(v) for k, v in dash.cells.items()}, "every cell, the changed one without its mark")
+        self.assertEqual(got["as_of"], {"pulls": "2026-11-25T00:00:00Z", "commits": {"o/fw": "a" * 40, "o/mono": "b" * 40}})
+        self.assertEqual((len(got["seen"]), got["skipped"], got["leads"]), (12, [], {}))
+        pasted = model_support.read_report(block.replace("\n", "\r\n"), self.tiny())
+        self.assertEqual((pasted["cells"].keys(), pasted["as_of"]), (got["cells"].keys(), got["as_of"]),
+                         "a report a human pasted into an issue comes back from GitHub with its lines ended \\r\\n")
+        # In a report to share it must be whole; the report before a definition grew is read for what it has.
+        row = "| ↳ AMD | [mono#3](https://redirect.github.com/o/mono/pull/3) |\n"
+        for what, text in (("no block", "a report"), ("a row gone", block.replace(row, "")),
+                           ("a column of another name", block.replace("| Model | PD | SP |", "| Model | PD | Sequence |")),
+                           ("a cell of words", block.replace("✗<br>closed", "no<br>closed")),
+                           ("a row cut short", block.replace(row, "| ↳ AMD |\n| x | y | z |\n"))):
+            with self.assertRaises(model_support.Unreadable, msg=what):
+                model_support.read_report(text, self.tiny())
+        older = model_support.read_report(block.replace(row, "").replace("| Model | PD | SP |", "| Model | PD | Sequence |"), self.tiny(),
+                                          strict=False)
+        self.assertEqual((len(older["seen"]), older["skipped"]), (7, ["column Sequence"]), "the columns and rows it has")
+        with self.assertRaises(model_support.Unreadable, msg="a row cut short is unreadable, strict or not"):
+            model_support.read_report(block.replace(row, "| ↳ AMD |\n"), self.tiny(), strict=False)
+
+    def test_a_scan_starts_from_the_previous_reports_dashboard_or_the_repositorys(self):
+        store = self.tiny()
+        dash, state = model_support.start(store)
+        self.assertEqual((state["base_from"], dash.as_of["pulls"], state["notes"]), ("the repository's table", "2026-11-25T00:00:00Z", []))
+        # The previous report's: its cells, and the time and commits it was read at.
+        earlier, s = model_support.start(self.tiny(kimi_amd_pd="open #20", glm_amd_pd="draft #30"))
+        earlier.as_of = {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40}}
+        report = "# InferPilot daily report 2026-11-29\n\n" + model_support.render(s, earlier)
+        dash, state = model_support.start(store, report)
+        self.assertEqual((state["base_from"], self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_amd_pd")),
+                         ("the previous report", "open #20", "draft #30"))
+        self.assertEqual(dash.as_of, {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40}},
+                         "a repository the report does not name keeps the commit the store has")
+        self.assertEqual(state["base"]["glm"]["amd"]["pd"], ["draft #30"], "what changes is counted against where the scan started")
+        # A report older than the repository's table, one without a dashboard, and one whose dashboard does not read.
+        old = report.replace("pulls=2026-11-29T06:00:00Z", "pulls=2026-11-20T06:00:00Z")
+        for previous, notes in ((old, 0), ("# a report from before the dashboard\n", 0), (report.replace("draft [#30]", "soon [#30]"), 1)):
+            dash, state = model_support.start(store, previous)
+            self.assertEqual((state["base_from"], self.text(dash, "kimi_amd_pd"), len(state["notes"])),
+                             ("the repository's table", "draft #20", notes), previous[:60])
+        self.assertIn("could not be read", state["notes"][0])
+        # A row the report was written without is the store's.
+        grown = json.loads(json.dumps(self.TINY))
+        grown["models"].append({"id": "muse", "name": "Muse Spark Open", "aliases": ["muse spark*"]})
+        grown["cells"]["muse"] = {"amd": {"pd": ["draft #40"]}}
+        dash, state = model_support.start(model_support.Dashboard(grown), report)
+        self.assertEqual((state["base_from"], self.text(dash, "muse_amd_pd"), self.text(dash, "kimi_amd_pd")),
+                         ("the previous report", "draft #40", "open #20"))
+
+    def test_a_pull_request_takes_the_state_github_has(self):
+        dash, state = model_support.start(self.tiny(glm_amd_pd="draft #20", glm_amd_mono="draft mono#4"))
+        read = model_support.refresh_pulls(dash, state, self.github({
+            20: self.pull(20, "open", title="[Feat] [AMD] kimi-k3: PD on MI355X"),  # was a draft: ready for review
+            21: self.pull(21, "merged", at="2026-11-28"),                           # open beside ✗: merged on main
+            14: self.pull(14, "merged", base="miles"),                              # merged into its side branch
+            13: self.pull(13, "draft"),                                             # closed: reopened as a draft
+            4: self.pull(4, "closed", at="2026-11-27")}))
+        self.assertTrue(read)
+        for key, cell in (("kimi_amd_pd", "open #20"), ("kimi_amd_sp", "#21"), ("glm_nvidia_pd", "(#12); merged #14 into miles"),
+                          ("glm_nvidia_sp", "✗; draft #13"), ("glm_amd_pd", "open #20"), ("glm_amd_mono", "closed mono#4"),
+                          ("kimi_nvidia_pd", "#10")):
+            self.assertEqual(self.text(dash, key), cell, key)
+        log = {(e["model"], e["platform"], e["feature"]): e for e in state["log"]}
+        self.assertEqual(log[("kimi", "amd", "pd")]["why"], "ready for review")
+        self.assertEqual((log[("kimi", "amd", "sp")]["why"], log[("kimi", "amd", "sp")]["confirm"]), ("merged 2026-11-28", True),
+                         "the cell lost its ✗ on the pull request's word: a reader confirms it on main")
+        self.assertEqual((log[("glm", "nvidia", "pd")]["why"], log[("glm", "nvidia", "pd")]["confirm"]), ("merged into miles 2026-11-29", False))
+        self.assertEqual(log[("glm", "nvidia", "sp")]["why"], "reopened as a draft")
+        self.assertEqual(log[("glm", "amd", "mono")]["why"], "closed without merging 2026-11-27")
+        self.assertEqual(len(state["log"]), 6, "a pull request two cells cite moves both, and one that did not move is not recorded")
+        self.assertEqual(state["pulls"]["o/fw#20"]["title"], "[Feat] [AMD] kimi-k3: PD on MI355X")
+        # The report names each with its title and what became of it, and says what nobody confirmed.
+        block = model_support.render(state, dash)
+        self.assertIn("**Progress since 2026-11-25 00:00 UTC (the repository's table):** 6 cells changed.", block)
+        self.assertIn("| NVIDIA | 2 | 1 | 1 (+1) | 0 (-1) | 0 |\n| AMD | 2 (+1) | 0 | 2 (-2) | 1 | 1 (+1) |", block)
+        self.assertIn("| PD | Kimi-K3.1 | AMD | draft #20 | open #20 | [#20](https://redirect.github.com/o/fw/pull/20) [Feat] [AMD] kimi-k3: "
+                      "PD on MI355X: ready for review |", block)
+        self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open #21 | #21 | [#21](https://redirect.github.com/o/fw/pull/21) pull request 21: merged "
+                      "2026-11-28; not confirmed on main |", block)
+        model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", github=False)
+        self.assertIn("pull request 21: merged 2026-11-28; test/amd/test_kimi_sp.py runs it on MI355X |", model_support.render(state, dash))
+
+    def test_where_github_cannot_be_read_the_cells_keep_their_states_and_the_dashboard_says_so(self):
+        down = model_support.urllib.error.URLError("timed out")
+        dash, state = model_support.start(self.tiny())
+        self.assertFalse(model_support.refresh_pulls(dash, state, self.github({13: self.pull(13, "closed"), 14: down, 20: self.pull(20)})))
+        self.assertEqual((self.text(dash, "kimi_amd_pd"), state["log"]), ("draft #20", []), "the pull requests after the failure are not read")
+        self.assertIn("for 3 of the 4 pull requests the dashboard cites as not merged", state["notes"][0])
+        dash, state = model_support.start(self.tiny())
+        self.assertTrue(model_support.refresh_pulls(dash, state, self.github({20: self.pull(20), 21: self.pull(21), 14: self.pull(14, base="miles")})))
+        self.assertEqual((self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_nvidia_sp")), ("open #20", "✗; closed #13"))
+        self.assertIn("o/fw#13 is not on GitHub any more", state["notes"][0], "a pull request that is gone does not stop the others")
+        # The time the dashboard was read moves on only when everything was read.
+        listing = lambda url, retries=0: []  # noqa: E731
+        with mock.patch.object(model_support, "get_pull", self.github({})), mock.patch.object(model_support.gh, "request", listing), \
+                mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
+            dash, state = model_support.refresh(self.tiny())
+            self.assertEqual(dash.as_of["pulls"], "2026-11-30T07:00:00Z")
+        asked = []
+        with mock.patch.object(model_support, "get_pull", self.github({13: down})), \
+                mock.patch.object(model_support.gh, "request", lambda url, retries=0: asked.append(url) or []):
+            dash, state = model_support.refresh(self.tiny())
+        self.assertEqual((dash.as_of["pulls"], asked), ("2026-11-25T00:00:00Z", []),
+                         "GitHub does not answer: nothing more is asked of it, where each request would wait in turn")
+        self.assertIn("Nor were the pull requests opened since then looked at", state["notes"][1])
+        dash, state = model_support.refresh(self.tiny(), github=False)
+        self.assertEqual((dash.as_of["pulls"], state["leads"]), ("2026-11-25T00:00:00Z", []))
+        self.assertIn("GitHub was not read", model_support.render(state, dash), "the report says what it could not see")
+        # An answer that is no pull request, and no list of them, is no answer.
+        with mock.patch.object(model_support.gh, "request", lambda url, retries=0: {"message": "API rate limit exceeded"}):
+            with self.assertRaises(ValueError):
+                model_support.get_pull("o/fw", 20)
+            dash, state = model_support.refresh(self.tiny())
+        self.assertEqual((dash.as_of["pulls"], state["log"], len(state["notes"])), ("2026-11-25T00:00:00Z", [], 2))
+
+    def test_a_lead_is_a_title_that_names_a_model_and_a_feature_of_a_cell_not_supported_yet(self):
+        dash = self.tiny()
+        commit = lambda subject, *files: {"sha": "f" * 40, "date": "2026-11-28", "subject": subject, "files": list(files)}  # noqa: E731
+        cells = lambda leads: [("%s %s" % (l["kind"], l["ref"]), ["_".join((c["model"], c["platform"], c["feature"])) for c in l["cells"]])  # noqa: E731
+                               for l in leads]
+        for c, want in (
+                (commit("[Feat] [AMD] glm5_next: PD KV transfer on MI355X (#50)"), [("merged #50", ["glm_amd_pd"])]),
+                (commit("[Feat] glm-5.3: PD index mapping (#51)"), [("merged #51", ["glm_nvidia_pd"])]),
+                (commit("[Feat] glm-5.3: PD index mapping (#51)", "test/registered/amd/test_glm_pd.py"),
+                 [("merged #51", ["glm_nvidia_pd", "glm_amd_pd"])]),
+                (commit("[Feat] kimi-k3: PD under decode CP (#52)"), []),                    # that cell is supported
+                (commit("[Feat] sp: add the GLM architectures (#53)", "python/srt/models/glm5_next.py"), [("merged #53", ["glm_nvidia_sp"])]),
+                (commit("[Fix] scheduler: a race (#54)", "python/srt/models/glm5_next.py", "python/srt/disaggregation/x.py"), []),
+                (commit("[Feat] [NPU] glm-5.3: PD on Ascend (#55)"), []),                    # a platform without a row
+                (commit("[Feat] [AMD] glm-5.3: sequence parallel prefill"), [("merged @ffffffffff", ["glm_amd_sp"])]),
+                (commit("[Feat] kimi-k3: SP (#21)", "test/registered/amd/x.py"), []),        # the AMD cell cites it already
+                (commit("[Refactor] sp: tidy the architecture list (#56)", "python/srt/layernorm_sp.py"),
+                 [("check check:sp", ["kimi_amd_sp", "glm_nvidia_sp", "glm_amd_sp"])]),
+                (commit("[Refactor] arg_groups: tidy (#57)", "python/srt/layernorm_sp.py"), []),  # its subject does not name the feature
+                (commit("[Feat] [NPU] sp: an Ascend path (#58)", "python/srt/layernorm_sp.py"), [])):
+            self.assertEqual(cells(model_support.commit_leads(dash, [c])), want, c["subject"])
+        # Pull requests opened since the dashboard was read, as the repository's issues list them.
+        since = "2026-11-25T00:00:00Z"
+        pages = {"o/fw": [{"number": 62, "title": "[Feat] [AMD] glm-5.3-flash: PD on MI355X", "draft": True, "created_at": "2026-11-28T01:00:00Z",
+                           "pull_request": {}},
+                          {"number": 61, "title": "[Bug] glm-5.3 PD crashes", "created_at": "2026-11-27T01:00:00Z"},  # an issue
+                          {"number": 60, "title": "[Feat] kimi-k3: PD x DCP", "created_at": "2026-11-26T01:00:00Z", "pull_request": {}},
+                          {"number": 59, "title": "[Feat] [AMD] glm-5.3: PD", "created_at": "2026-11-24T01:00:00Z", "pull_request": {}}],
+                 "o/mono": [{"number": 9, "title": "[Feat] [MI355X] glm-5.3-flash: decode monokernels", "created_at": "2026-11-29T01:00:00Z",
+                             "pull_request": {}}]}
+        seen = []
+
+        def listing(url, retries=0):
+            seen.append(url)
+            return pages[re.search(r"/repos/(o/\w+)/issues\?", url).group(1)] if "page=1" in url else []
+
+        state = {"pulls": {}, "notes": []}
+        leads, read = model_support.opened_leads(dash, state, listing, self.github({62: self.pull(62, "draft", base="miles", title="t62")}))
+        self.assertTrue(read)
+        self.assertEqual([(l["kind"], l["as"], [c["feature"] for c in l["cells"]]) for l in leads],
+                         [("opened", "draft #62 into miles", ["pd"]), ("opened", "open mono#9", ["mono"])],
+                         "its base is read from the pull request; an issue, a supported cell and one opened before are no leads")
+        self.assertEqual(len(seen), 2, "the listing stops at the first page that reaches the time: %s" % seen)
+        self.assertIn("state=open&sort=created&direction=desc", seen[0])
+        self.assertEqual(model_support.opened_since("o/fw", since, listing)[1], True)
+        self.assertEqual(model_support.opened_since("o/fw", since, lambda url, retries=0: [pages["o/fw"][0]] * 100)[1], False,
+                         "more pages than it reads: the listing did not reach the time")
+        down = lambda url, retries=0: (_ for _ in ()).throw(model_support.urllib.error.URLError("down"))  # noqa: E731
+        self.assertEqual(model_support.opened_leads(dash, state, down)[1], False)
+        self.assertIn("none of them was looked at", state["notes"][0])
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_the_commits_merged_since_come_from_the_checkout(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com", "GIT_COMMITTER_NAME": "a",
+                   "GIT_COMMITTER_EMAIL": "a@example.com", "GIT_COMMITTER_DATE": "2026-11-28T23:30:00-08:00"}
+            run = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, text=True, env=env).stdout.strip()  # noqa: E731
+            run("init", "-q", "-b", "main")
+            for n, (name, subject) in enumerate((("a.py", "first"), ("python/srt/layernorm_sp.py", "[Feat] sp: a list (#7)"),
+                                                 ("test/amd/b.py", "[Feat] [AMD] glm-5.3: PD (#8)"))):
+                path = Path(d, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(str(n))
+                run("add", "-A")
+                run("commit", "-q", "-m", subject)
+            first, head = run("rev-list", "--max-parents=0", "HEAD"), run("rev-parse", "HEAD")
+            got = model_support.commits_since(d, first, "2026-11-01T00:00:00Z")
+            self.assertEqual([(c["subject"], c["files"], c["date"]) for c in got],
+                             [("[Feat] [AMD] glm-5.3: PD (#8)", ["test/amd/b.py"], "2026-11-29"),
+                              ("[Feat] sp: a list (#7)", ["python/srt/layernorm_sp.py"], "2026-11-29")], "newest first, its day in UTC")
+            self.assertEqual(len(model_support.commits_since(d, "0" * 40, "2026-11-01T00:00:00Z")), 3,
+                             "a commit the checkout does not have: the commits since the time instead")
+            self.assertIsNone(model_support.commits_since(str(Path(d, "nowhere")), first, "2026-11-01T00:00:00Z"))
+            with mock.patch.object(model_support, "get_pull", self.github({})), \
+                    mock.patch.object(model_support.gh, "request", lambda url, retries=0: []):
+                store = self.tiny()
+                store.as_of["commits"]["o/fw"] = first
+                dash, state = model_support.refresh(store, repo_dir=d)
+            self.assertEqual(dash.as_of["commits"]["o/fw"], head, "the dashboard is as of the checkout's head")
+            self.assertEqual([(l["kind"], l["ref"]) for l in state["leads"]], [("merged", "#8"), ("check", "check:sp")])
+            dash, state = model_support.refresh(self.tiny(), repo_dir=str(Path(d, "nowhere")), github=False)
+            self.assertEqual(dash.as_of["commits"]["o/fw"], "a" * 40)
+            self.assertIn("checkout could not be read", state["notes"][0])
+
+    def test_a_reader_decides_a_lead_and_one_left_undecided_goes_to_the_next_scan(self):
+        dash, state = model_support.start(self.tiny())
+        commit = lambda subject, *files: {"sha": "f" * 40, "date": "2026-11-28", "subject": subject, "files": list(files)}  # noqa: E731
+        with mock.patch.object(model_support, "commits_since", lambda *a: [
+                commit("[Feat] [AMD] glm-5.3: PD on MI355X (#50)"), commit("[Feat] [AMD] glm-5.3: PD follow-up (#51)"),
+                commit("[Refactor] sp: tidy the architecture list (#56)", "python/srt/layernorm_sp.py")]), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
+            model_support.find_leads(dash, state, repo_dir="/a/checkout", github=False)
+        self.assertEqual([(l["id"], l["ref"]) for l in state["leads"]], [("L1", "#50"), ("L2", "#51"), ("L3", "check:sp")],
+                         "the rows after the first come first")
+        merged = self.github({50: self.pull(50, "merged", title="[Feat] [AMD] glm-5.3: PD on MI355X")})
+        got = model_support.set_cell(dash, state, "GLM-5.3-Flash", "amd", "pd", "open #50", "test/amd/test_glm_pd.py runs it", fetch=merged)
+        self.assertEqual((got["cell"], got["status"], got["changed"], got["undecided"]), ("#50", "supported", True, ["L2", "L3"]),
+                         "the pull request is merged, whatever the cell said; another lead for the cell is another pull request to read")
+        self.assertIn("#50 is merged on GitHub", got["notes"][0])
+        self.assertEqual(model_support.skip_leads(state, ["L2"], "a follow-up fix"), ["L3"])
+        self.assertEqual(state["leads"][1]["decided"], "skipped: a follow-up fix")
+        for bad in (dict(model="GLM-6"), dict(platform="Intel"), dict(feature="DCP"), dict(text="maybe"), dict(leads=["L9"])):
+            args = {"model": "glm", "platform": "amd", "feature": "sp", "text": "✗", "why": "w", "github": False, **bad}
+            with self.assertRaises(model_support.Unreadable, msg=bad):
+                model_support.set_cell(dash, state, **args)
+        with self.assertRaises(model_support.Unreadable):
+            model_support.skip_leads(state, ["L9"], "w")
+        with self.assertRaises(model_support.Unreadable, msg="main refuses it or has it"):
+            model_support.set_cell(dash, state, "glm", "amd", "sp", "✗; open #50", "w", fetch=merged)
+        # The lead nobody decided goes with the report, and comes back in the next scan with the cells still open.
+        block = model_support.render(state, dash)
+        self.assertIn("<!-- leads: check:sp -->", block)
+        self.assertIn("- 1 lead was not decided in this scan and goes over to the next: the startup checks of SP.", block)
+        self.assertEqual(model_support.summary(state, dash)["leads"], {"listed": 3, "decided": 2, "carried": 1})
+        again, s2 = model_support.start(self.tiny(), block.replace("check:sp", "check:sp; draft #70=glm/amd/pd,glm/amd/sp; open #71=glm/amd/sp; "
+                                                                               "open #72=kimi/nvidia/pd; open #73 into miles=glm/amd/sp"))
+        self.assertEqual(self.text(again, "glm_amd_pd"), "#50")
+        model_support.find_leads(again, s2, github=True, listing=lambda url, retries=0: [], pull_of=self.github({
+            70: self.pull(70, "open", title="t70"), 71: self.pull(71, "closed"), 72: self.pull(72), 73: model_support.urllib.error.URLError("down")}))
+        self.assertEqual([(l["kind"], l["as"], [c["feature"] for c in l["cells"]]) for l in s2["leads"]],
+                         [("carried", "open #70", ["sp"]), ("check", "the startup checks of SP", ["sp", "sp", "sp"]),
+                          ("carried", "open #73 into miles", ["sp"])],
+                         "with the state GitHub has now; not the cell that is supported since, a pull request that closed, or a "
+                         "cell that was supported all along")
+        # A scan is given so many leads; the rest stay for the next one.
+        with mock.patch.object(model_support, "MAX_LEADS", 1):
+            model_support.find_leads(again, s2, github=False)
+        self.assertEqual(s2["leads"], [])
+        s2["carried"] = {"open #70": [("glm", "amd", "sp")], "open #74": [("glm", "amd", "sp")], "open #75": [("glm", "amd", "sp")]}
+        with mock.patch.object(model_support, "MAX_LEADS", 1), mock.patch.object(model_support, "KEPT_LEADS", 2):
+            model_support.find_leads(again, s2, github=False)
+        self.assertEqual([(l["id"], l.get("later", False)) for l in s2["leads"]], [("L1", False), ("L2", True)])
+        self.assertIn("and 1 more, which stay for the next scan: #74", model_support.worklist(again, {**s2, "base_from": "x", "base_as_of": again.as_of}))
+        self.assertIn("<!-- leads: open #70=glm/amd/sp; open #74=glm/amd/sp -->", model_support.render(s2, again))
+        self.assertIn("1 lead beyond the 2 a dashboard keeps was dropped, the oldest: #75.", s2["notes"][-1],
+                      "what no scan decides does not grow with every report")
+
+    def test_the_commands(self):
+        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as d:
+            store, state, report, saved = (str(Path(d, n)) for n in ("store.json", "model_support.json", "daily_report.md", "saved.json"))
+            Path(store).write_text(json.dumps(self.TINY), encoding="utf-8")
+            Path(report).write_text(template, encoding="utf-8")
+
+            def run(*argv):
+                with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    rc = model_support.main(list(argv))
+                return rc, out.getvalue(), err.getvalue()
+
+            rc, out, err = run("refresh", "--store", store, "--previous", str(Path(d, "no_previous.md")), "--no-github", "--out", state)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("model support dashboard: from the repository's table (pull requests as of 2026-11-25 00:00 UTC); 0 cells changed", out)
+            rc, out, err = run("set", "--state", state, "--model", "Kimi-K3.1", "--platform", "AMD", "--feature", "PD", "--cell",
+                               "open #20", "--why", "ready for review | it says", "--no-github")
+            self.assertEqual((rc, json.loads(out)["cell"], json.loads(out)["was"]), (0, "open #20", "draft #20"), err)
+            self.assertEqual(run("set", "--state", state, "--model", "Qwen", "--platform", "AMD", "--feature", "PD", "--cell", "#1",
+                                 "--why", "w", "--no-github")[0::2][0], 2, "a model the dashboard does not have")
+            rc, out, err = run("set", "--state", state, "--model", "kimi", "--platform", "amd", "--feature", "pd", "--cell", "soon",
+                               "--why", "w", "--no-github")
+            self.assertEqual(rc, 2)
+            self.assertIn("is no entry of a cell", err)
+            self.assertEqual(run("skip", "--state", state, "--lead", "L1", "--why", "w")[0], 2, "no such lead")
+            # Into the report, in place of the template's block; the report then reads back, and may be shared.
+            self.assertEqual(run("check", report, "--store", store)[0], 7)
+            rc, out, err = run("render", "--state", state, "--into", report)
+            self.assertEqual((rc, json.loads(out)["changed"], json.loads(out)["counts"]["amd"]["pending"]), (0, 1, 2), err)
+            written = Path(report).read_text(encoding="utf-8")
+            self.assertEqual(written.count(model_support.OPEN), 1)
+            self.assertIn("## 5. Model support dashboard\n\n%s pulls=" % model_support.OPEN, written)
+            self.assertIn("| PD | Kimi-K3.1 | AMD | draft #20 | open #20 | [#20](https://redirect.github.com/o/fw/pull/20); ready for review "
+                          "/ it says |", written, "a | in the reason ends no cell")
+            self.assertTrue(written.rstrip().endswith("a log that could not be read, a source that was left out. -->"), "the rest is left as it was")
+            self.assertEqual(run("render", "--state", state, "--into", report)[0], 0)
+            self.assertEqual(Path(report).read_text(encoding="utf-8"), written, "written again, it is the same")
+            rc, out, err = run("check", report, "--store", store)
+            self.assertEqual((rc, json.loads(out)), (0, {"pulls": "2026-11-25T00:00:00Z", "cells": 12, "leads": 0}), err)
+            block = model_support.BLOCK.search(written).group(0)
+            self.assertEqual(run("render", "--state", state)[1].strip(), block, "printed without --into")
+            # A report that lost the block gets its dashboard all the same: under its heading, before the Notes, or last.
+            for lost, want in (
+                    ("# r\n\n## 4. Suggested tasks\n\nt\n\n## 5. Model support dashboard\n\nthe table, by hand\n\n## Notes\n\nn\n",
+                     "# r\n\n## 4. Suggested tasks\n\nt\n\n## 5. Model support dashboard\n\n%s\n\n## Notes\n\nn\n" % block),
+                    ("# r\n\n## 4. Suggested tasks\n\nt\n\n## Notes\n\nn\n",
+                     "# r\n\n## 4. Suggested tasks\n\nt\n\n## 5. Model support dashboard\n\n%s\n\n## Notes\n\nn\n" % block),
+                    ("# r\n\n## 4. Suggested tasks\n\nt\n", "# r\n\n## 4. Suggested tasks\n\nt\n\n## 5. Model support dashboard\n\n%s\n\n" % block)):
+                Path(report).write_text(lost, encoding="utf-8")
+                self.assertEqual(run("render", "--state", state, "--into", report)[0], 0)
+                self.assertEqual(Path(report).read_text(encoding="utf-8"), want)
+                self.assertEqual(run("check", report, "--store", store)[0], 0)
+            # Back to the repository's file, as it is kept.
+            rc, out, err = run("save", "--state", state, "--store", saved)
+            self.assertEqual(rc, 0, err)
+            kept = model_support.load_store(saved)
+            self.assertEqual((self.text(kept, "kimi_amd_pd"), Path(saved).read_text(encoding="utf-8")), ("open #20", model_support.store_text(kept)))
+            self.assertEqual(run("save", "--store", store)[0], 0, "without a scan's: the file again as it is kept, after an edit by hand")
+            self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
+            self.assertEqual(run("render", "--state", str(Path(d, "nothing.json")))[0], 1)
+
+    def test_a_dashboard_that_cannot_be_read_says_why(self):
+        for change, said in ((lambda d: d.update(schema=2), "schema 2"), (lambda d: d["repos"].pop(""), "no framework repository"),
+                             (lambda d: d["groups"][0]["features"].pop(), "exactly one group"),
+                             (lambda d: d["models"].append(dict(d["models"][0])), "an id and a name of its own"),
+                             (lambda d: d["cells"]["kimi"].update(intel={"pd": ["#1"]}), "which it does not define"),
+                             (lambda d: d["cells"]["kimi"]["amd"].update(pd=["✗", "#1"]), "cannot both hold"),
+                             (lambda d: d["features"][0].update(repo="elsewhere"), "a repository the dashboard does not have"),
+                             (lambda d: d.pop("as_of"), "KeyError")):
+            d = json.loads(json.dumps(self.TINY))
+            change(d)
+            with self.assertRaises(model_support.Unreadable) as e:
+                model_support.Dashboard(d, "the store")
+            self.assertIn(said, str(e.exception))
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp, "store.json")
+            bad.write_text("{")
+            self.assertIn("cannot be read", model_support.problem("a report", bad), "a report is not shared on a store nobody can read")
+
+    def test_the_section_is_public_and_takes_what_the_report_leaves_it(self):
+        block = dashboard()
+        self.assertEqual((daily_report.leaks(block), daily_report.untitled(block)), ([], []))
+        self.assertLess(len(block), 17000, "the template and the dispatcher give the dashboard about 15,000 characters of the issue")
+        self.assertNotIn("https://github.com/", block,
+                         "a plain link adds a mention to each pull request it names, upstream, in every report: the dashboard's go "
+                         "through GitHub's redirect")
+        self.assertEqual(block.count("](https://redirect.github.com/sgl-project/"), 156, "every pull request and commit the table cites")
+        self.assertEqual(model_support.problem("# report\n\n" + block), "")
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
