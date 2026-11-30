@@ -79,7 +79,8 @@ def main() -> None:
     ap.add_argument("--concurrency", type=positive_int, default=1)
     ap.add_argument("--no-warm", action="store_true", help="no warm pass before the timed ones")
     ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each timed pass")
-    ap.add_argument("--passes", type=positive_int, default=1, help="timed passes (each reported)")
+    ap.add_argument("--passes", type=positive_int, default=2,
+                    help="timed passes, each reported (two or more show whether the server was steady)")
     ap.add_argument("--out", default=None, help="a JSON file for the results and the last timed pass's rows")
     args = ap.parse_args()
 

@@ -10,13 +10,14 @@ chunk to the first request's last one), as the tokens all of them produced in it
 
 The prompts are generated text (no data set): a context is "about N tokens", and each line prints the
 prompt tokens the server counted. Each context first runs warm, at the measured concurrency and length, until
-a run shows no request turning from several tokens a chunk to one: a serve-mode server measures plain decode
-once for a batch size before its cost model decides, and a request decoded plainly stays so (SKILL.md,
-Pitfalls). Then, after the prefix cache is emptied (knowledge/perf_evaluation.md), the measured run, which is
-refused if it shows such a turn. A context that fails (too long for the server, an aborted or cut stream, no
-window in which all requests decode, a cost model that has not decided) is told and skipped, and the exit
-status is then 1; where /server_info shows that the server cannot run the requests at once, a warning says so
-first.
+two runs in a row decode the same way: several tokens a chunk up to the end, or one token a chunk throughout.
+A serve-mode server measures a batch size before it serves it (speculative rounds, then plain decode, and a
+request decoded plainly stays so: SKILL.md, Pitfalls), so a run that turns to one token a chunk, or one run
+alone that is plain, may be that measurement. Then, after the prefix cache is emptied
+(knowledge/perf_evaluation.md), the measured run, which is refused unless it decodes as the warm runs did. A
+context that fails (too long for the server, an aborted or cut stream, no window in which all requests
+decode, a cost model that has not decided) is told and skipped, and the exit status is then 1; where
+/server_info shows that the server cannot run the requests at once, a warning says so first.
 
 A speed is a measurement only with no other job on any GPU of the machine, and with a server log that shows
 no out-of-memory retraction and no kernel compiled inside the measured run (knowledge/perf_evaluation.md).
@@ -83,24 +84,34 @@ def run_streams(port: int, context: int, new_tokens: int, concurrency: int) -> l
         return list(pool.map(lambda k: stream_one(port, prompt_of(context, k), new_tokens), range(concurrency)))
 
 
-def plain_decode_took_over(counts: list[int]) -> bool:
-    """Whether a stream that began with several tokens a chunk ended with one token a chunk.
+# One-token chunks in a row up to a stream's end that are plain decode, not the spread of accept lengths.
+PLAIN_RUN = 32
 
-    A serve-mode server measures plain decode once for a batch size before its cost model decides, after
-    its speculative rounds, and a request decoded plainly does not speculate again (SKILL.md, Pitfalls): such
-    a run is the cost model's measurement, not the steady state of that batch size. A server without
-    speculation streams one token a chunk from the start, which is its steady state.
+
+def stream_mode(counts: list[int]) -> str:
+    """How a request decoded, from the tokens of its chunks: "speculative" (several tokens a chunk up to its
+    end), "plain" (one token a chunk throughout) or "turned" (several tokens a chunk, then one a chunk to the end).
+
+    A serve-mode server measures a batch size before it serves it: speculative rounds, then plain decode, and a
+    request decoded plainly does not speculate again (SKILL.md, Pitfalls). A stream that turned holds that
+    measurement, however few speculative chunks came first, and so may one that is plain throughout: the
+    requests that arrive while plain decode is being measured stay plain to their end.
     """
     steps = [after - before for before, after in zip(counts, counts[1:])]
-    third = len(steps) // 3
-    if third < 8:  # too few chunks to tell a turn from the spread of accept lengths
-        return False
-    return sum(steps[:third]) / third >= 1.5 and max(steps[-third:]) <= 1
+    if all(step <= 1 for step in steps):
+        return "plain"
+    tail = 0
+    for step in reversed(steps):
+        if step > 1:
+            break
+        tail += 1
+    return "turned" if tail >= PLAIN_RUN else "speculative"
 
 
-def settled(streams: list[tuple[int, list[float], list[int]]]) -> bool:
-    """Whether no request of a run turned to plain decode inside it."""
-    return not any(plain_decode_took_over(counts) for _, _, counts in streams)
+def run_mode(streams: list[tuple[int, list[float], list[int]]]) -> str:
+    """The way every request of a run decoded, or "mixed" where they differ."""
+    modes = {stream_mode(counts) for _, _, counts in streams}
+    return modes.pop() if len(modes) == 1 else "mixed"
 
 
 def decode_speed(streams: list[tuple[int, list[float], list[int]]]) -> tuple[int, int, float]:
@@ -130,9 +141,11 @@ def main() -> None:
     ap.add_argument("--new-tokens", type=positive_int, default=400, help="tokens generated after each prompt")
     ap.add_argument("--concurrency", type=positive_int, default=1, help="requests decoding together")
     ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each measured run")
-    ap.add_argument("--warm-runs", type=positive_int, default=4,
-                    help="warm runs a context may take until one shows no turn to plain decode")
+    ap.add_argument("--warm-runs", type=positive_int, default=8,
+                    help="warm runs a context may take until two in a row decode the same way (at least 2)")
     args = ap.parse_args()
+    if args.warm_runs < 2:
+        ap.error("--warm-runs must be at least 2: a context is warm when two runs in a row decode the same way")
     limits = server_limits(args.port)
     try:
         run_streams(args.port, 1000, 64, 1)  # warm
@@ -146,26 +159,33 @@ def main() -> None:
         try:
             # Warm at the measured concurrency and length: the kernels of this shape, and on a serve-mode
             # server the rounds its cost model needs for this batch size. Each run ends with the batch empty.
+            # Warm is two runs in a row that decode the same way, speculative or plain, with no turn in them.
+            modes: list[str] = []
             for _ in range(args.warm_runs):
-                if settled(run_streams(args.port, context, args.new_tokens, args.concurrency)):
+                modes.append(run_mode(run_streams(args.port, context, args.new_tokens, args.concurrency)))
+                if modes[-2:] in (["speculative"] * 2, ["plain"] * 2):
                     break
             else:
                 raise RuntimeError(
-                    f"plain decode took over inside each of {args.warm_runs} warm runs: the server's cost model "
-                    "has not decided for this batch size (raise --warm-runs)"
+                    f"no two warm runs in a row decoded the same way ({', '.join(modes)}): the server's cost "
+                    "model has not decided for this batch size (raise --warm-runs)"
                 )
             if not args.no_flush:
                 flush_cache(args.port)  # the measured run prefills its prompts, as on a server that never saw them
             streams = run_streams(args.port, context, args.new_tokens, args.concurrency)
-            if not settled(streams):
-                raise RuntimeError("plain decode took over inside the measured run: not the batch size's steady state")
+            mode = run_mode(streams)
+            if mode != modes[-1]:
+                raise RuntimeError(
+                    f"the measured run decoded {mode} after warm runs that decoded {modes[-1]}: no steady state"
+                )
             prompt_tokens, tokens, speed = decode_speed(streams)
         except (RuntimeError, requests.RequestException) as error:  # this context failed: go on with the next
             failed += 1
             print(f"context ~{context} tokens: {error}", flush=True)
             continue
         at = f" x {args.concurrency} requests" if args.concurrency > 1 else ""
-        print(f"context {prompt_tokens:6d} tokens{at}: {speed:7.1f} tok/s decode ({tokens} tokens counted)", flush=True)
+        print(f"context {prompt_tokens:6d} tokens{at}: {speed:7.1f} tok/s decode ({tokens} tokens counted, "
+              f"{mode} after {len(modes)} warm runs)", flush=True)
     if failed:
         sys.exit(f"{failed} of {len(args.contexts)} contexts were not measured")
 
