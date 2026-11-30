@@ -30,7 +30,13 @@ Inputs: `candidates_path`, `model_support_path`.
    <inferpilot_dir>/scripts/model_support.py refresh --previous RUN_DIR/previous_report.md --out
    RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to the
    next scan (with `--no-github`, when that fails as well, it is the dashboard as it was); say so in
-   the report's Notes.
+   the report's Notes. Either way give it, after `RUN_DIR/previous_report.md`, the reports before that
+   one as the scout's step 4 has them (`RUN_DIR/shared_report.md` when the scout saved it, and the
+   `daily_report.md` of the scans before under `exp_root`, the one whose scan started latest first):
+   its first line says which report it started from, and one that starts from the repository's table
+   though an earlier report has the dashboard loses what was decided since. When it stops with `Update
+   the InferPilot checkout` (exit 1), make no dashboard: the report says in its Notes that this
+   checkout's table is older than the one the last report was written with, and it is not shared.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not

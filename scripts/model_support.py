@@ -83,6 +83,7 @@ MAX_LEADS = 40   # leads a scan is given to decide
 KEPT_LEADS = 120  # leads a dashboard keeps, those of this scan and those carried from scan to scan
 WHY_MAX = 400    # characters of the reason a cell is set with: the report gives it whole, and an issue holds 65,536
 BLOCK_MAX = 25000  # characters of a report the dashboard takes at most: the rest of a report takes about 40,000 of them
+LEADS_MAX = 6000   # characters of them the leads it carries to the next scan take at most
 GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, RuntimeError)
 _ENTRY = re.compile(r"^(?:(open|draft|closed|merged)\s+)?(\()?([a-z][a-z0-9-]*)?(?:#(\d+)|@([0-9a-f]{7,40}))(\))?"
                     r"(?:\s+into\s+([\w./+-]+))?$")  # a branch's name, with nothing in it that the notation reads
@@ -96,6 +97,12 @@ _LEADS = re.compile(r"<!-- leads: (.*?) -->", re.S)
 
 class Unreadable(ValueError):
     """A cell, a dashboard or a report's copy of it that cannot be read; the message says what is wrong with it."""
+
+
+class Outdated(Unreadable):
+    """A report's dashboard that this checkout's table is too old to go on from: it has a row or a column the table
+    neither defines nor has retired. A scan that went on without them would share a smaller dashboard, and the next
+    scan would start those cells from the repository's table again."""
 
 
 def now() -> str:
@@ -112,12 +119,14 @@ def phrases(words: list) -> re.Pattern | None:
     """What a model's aliases or a feature's keywords match, in a title or a path: the words as given, in any case,
     a space standing for `-`, `_`, a space or nothing, not inside a longer word or number (`glm5`: GLM5, glm5_next;
     not GLM5.2); a trailing `*` takes the letters and digits that follow (`kimi k3*`: Kimi-K3.1, kimi_k31_pro; not
-    Kimi-K2.5)."""
+    Kimi-K2.5); a trailing `#` takes the digits that follow and no letter, the size a title gives a parallelism with
+    (`pp#`: PP, PP2, PP16; not PPO, and `ep#` not EPD)."""
     alts = []
     for p in words:
-        body = "[-_ ]?".join(re.escape(w) for w in p.rstrip("*").split())
+        body = "[-_ ]?".join(re.escape(w) for w in p.rstrip("*#").split())
         if body:
-            alts.append("%s%s" % (body, "[a-z0-9]*" if p.endswith("*") else r"(?![a-z0-9]|\.[0-9])"))
+            alts.append("%s%s" % (body, "[a-z0-9]*" if p.endswith("*") else
+                                  ("[0-9]*" if p.endswith("#") else "") + r"(?![a-z0-9]|\.[0-9])"))
     return re.compile("(?<![a-z0-9])(?:%s)" % "|".join(alts), re.I) if alts else None
 
 
@@ -254,6 +263,9 @@ class Dashboard:
         self.platforms, self.models, self.features = list(d["platforms"]), list(d["models"]), list(d["features"])
         self.groups = list(d["groups"])
         self.other_platforms = [str(t).lower() for t in d.get("other_platforms", [])]
+        # The names of rows and columns that were taken out of the table, or renamed, on purpose: a report that
+        # still has one is read without it. One that has a name the table never had is from a newer table.
+        self.retired = [str(n) for n in d.get("retired", [])]
         for what, items in (("platform", self.platforms), ("model", self.models), ("feature", self.features)):
             ids = [i["id"] for i in items]
             names = [i["name"].lower() for i in items]
@@ -335,7 +347,8 @@ class Dashboard:
     # -- as JSON --
     def definition(self) -> dict:
         return {"schema": 1, "source": self.source, "as_of": self.as_of, "repos": self.repos, "platforms": self.platforms,
-                "other_platforms": self.other_platforms, "models": self.models, "groups": self.groups, "features": self.features}
+                "other_platforms": self.other_platforms, "retired": self.retired, "models": self.models, "groups": self.groups,
+                "features": self.features}
 
     def cells_json(self, cells: dict | None = None) -> dict:
         cells = self.cells if cells is None else cells
@@ -364,7 +377,7 @@ def store_text(dash: Dashboard) -> str:
     so that a change to one cell is a change to one line."""
     j = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731
     d = dash.definition()
-    lines = ["{"] + [' "%s": %s,' % (k, j(d[k])) for k in ("schema", "source", "as_of", "repos", "other_platforms")]
+    lines = ["{"] + [' "%s": %s,' % (k, j(d[k])) for k in ("schema", "source", "as_of", "repos", "other_platforms", "retired")]
     for k in ("platforms", "models", "groups", "features"):
         lines += [' "%s": [' % k, ",\n".join("  " + j(i) for i in d[k]), " ],"]
     lines.append(' "cells": {')
@@ -386,22 +399,31 @@ def row_label(dash: Dashboard, model: dict, platform: dict) -> str:
 
 
 def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
-    """The dashboard a report carries: its cells, when it was read, and what of it this definition does not have
-    (`skipped`). strict: it must be whole, every cell of the definition in it, as a report to share has it. Not
-    strict: a row or a column this definition does not have is skipped, and one the report lacks is left out, as
-    for a report written before the definition grew."""
+    """The dashboard a report carries: its cells, when it was read, and what of it this definition does not have: a
+    row or a column that was retired (`skipped`), and one it never had (`unknown`), which a newer table wrote.
+    strict: it must be whole and nothing more, every cell of the definition in it, as a report to share has it. Not
+    strict: a row or a column the report lacks is left out, as for a report written before the definition grew.
+    Either way it is no dashboard to read when it has a row twice in a table (a model's own row is gone, and the
+    row under it would pass for the model's before), or fewer cells than it says it was written with."""
     block = BLOCK.search(text or "")
     if not block:
         raise Unreadable("it has no %s: the block from `%s -->` to `%s`" % (NAME, OPEN, CLOSE))
     attrs = dict(_ATTR.findall(block.group("attrs")))
-    pulls, commits_at = attrs.pop("pulls", ""), attrs.pop("commits_at", "")
+    pulls, commits_at, written = attrs.pop("pulls", ""), attrs.pop("commits_at", ""), attrs.pop("cells", "")
     if not _STAMP.fullmatch(pulls):
         raise Unreadable("its %s is not filled in: the opening marker does not say when it was read (pulls=<UTC time>)" % NAME)
     features = {f["name"].lower(): f["id"] for f in dash.features}
     models = {m["name"].lower(): m for m in dash.models}
     platforms = {p["name"].lower(): p for p in dash.platforms}
-    cells, seen, skipped = {}, set(), []
-    columns, model = None, None
+    retired = {n.lower() for n in dash.retired}
+    cells, seen, skipped, unknown, total = {}, set(), [], [], 0
+    columns, model, rows = None, None, set()
+
+    def left_out(what: str, name: str) -> None:
+        if strict:
+            raise Unreadable("its %s has a %s the dashboard does not: %s" % (NAME, what, name))
+        (skipped if name.lower() in retired else unknown).append("%s %s" % (what, name))
+
     for line in block.group("body").splitlines():
         if not line.startswith("|"):
             columns = None
@@ -409,24 +431,29 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
         row = [c.strip() for c in re.sub(r"\|\s*$", "", line[1:]).split("|")]  # the outer pipes only: an empty cell is a cell
         if columns is None:
             # Only a table that opens with a Model column is the matrix; the counts and the changes are for readers.
-            columns, model = ([features.get(c.lower(), "") for c in row[1:]] if row[0] == "Model" else []), None
-            unknown = [c for c, f in zip(row[1:], columns) if not f]
-            if unknown and strict:
-                raise Unreadable("its %s has a column the dashboard does not: %s" % (NAME, ", ".join(unknown)))
-            skipped += ["column %s" % c for c in unknown]
+            columns, model, rows = ([features.get(c.lower(), "") for c in row[1:]] if row[0] == "Model" else []), None, set()
+            for c, f in zip(row[1:], columns):
+                if not f:
+                    left_out("column", c)
             continue
         if not columns or set(row[0]) <= set("-: "):
             continue
+        total += len(row) - 1
         label = row[0].replace("**", "").strip()
         if label.startswith("↳"):
             platform = platforms.get(label[1:].strip().lower())
+            if model is not None and platform is None:  # under a model's row that is left out, its other rows go with it
+                left_out("row", label[1:].strip())
         else:
             model, platform = models.get(label.lower()), dash.platforms[0]
+            if model is None:
+                left_out("row", label)
         if model is None or platform is None:
-            if strict:
-                raise Unreadable("its %s has a row the dashboard does not: %s" % (NAME, row[0]))
-            skipped.append("row %s" % label)
             continue
+        if (model["id"], platform["id"]) in rows:
+            raise Unreadable("its %s has the row of %s on %s twice in one table: a row before it is gone" % (
+                NAME, model["name"], platform["name"]))
+        rows.add((model["id"], platform["id"]))
         if len(row) != len(columns) + 1:
             raise Unreadable("its %s has a row of %d cells under %d columns: %s" % (NAME, len(row) - 1, len(columns), row[0]))
         for f, text_ in zip(columns, row[1:]):
@@ -445,13 +472,16 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
         m, p, f = (missing or dash.keys())[0]
         raise Unreadable("its %s lacks %d of the dashboard's %d cells, %s / %s / %s among them" % (
             NAME, len(missing), len(dash.keys()), dash.name("model", m), dash.name("platform", p), dash.name("feature", f)))
+    if written.isdigit() and total < int(written):
+        raise Unreadable("its %s holds %d of the %d cells it was written with: rows or columns of it are gone" % (
+            NAME, total, int(written)))
     leads = {}
     carried = _LEADS.search(block.group("body"))
     for item in carried.group(1).split(";") if carried else []:
         name, _, keys = item.strip().rpartition("=")
         leads[name or item.strip()] = [tuple(k.split("/")) for k in keys.split(",") if name and k.count("/") == 2]
     as_of = {"pulls": pulls, "commits": attrs, **({"commits_at": commits_at} if _STAMP.fullmatch(commits_at) else {})}
-    return {"cells": cells, "seen": seen, "as_of": as_of, "skipped": skipped,
+    return {"cells": cells, "seen": seen, "as_of": as_of, "skipped": skipped, "unknown": unknown,
             "leads": {k: v for k, v in leads.items() if k}}
 
 
@@ -549,15 +579,25 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
     # When the commits were read is written where it is another time than the pull requests': a scan without a
     # checkout reads no commit, and one that could not read GitHub reads commits all the same.
     apart = dash.as_of.get("commits_at") not in (None, "", dash.as_of["pulls"])
+    # cells: how many cells the tables below hold. A report that reads back with fewer has lost rows or columns.
     attrs = " ".join(["pulls=%s" % dash.as_of["pulls"]] + (["commits_at=%s" % dash.as_of["commits_at"]] if apart else [])
-                     + ["%s=%s" % (r, commits[r]) for r in dash.repos.values() if commits.get(r)])
+                     + ["cells=%d" % len(dash.keys())] + ["%s=%s" % (r, commits[r]) for r in dash.repos.values() if commits.get(r)])
     read_at = ", ".join("%s main `%s`" % (r.split("/")[-1], commits[r][:10]) for r in dash.repos.values() if commits.get(r))
     first = dash.platforms[0]
     # The leads no reader decided go with the report, in a comment the next scan reads, each with the cells of its
     # that are still to decide: none is lost between scans.
-    open_leads = undecided(state)
-    carried = "; ".join(l["ref"] if l["kind"] == "check" else "%s=%s" % (l["as"], ",".join(
-        "/".join((c["model"], c["platform"], c["feature"])) for c in l["cells"] if not c.get("decided"))) for l in open_leads)
+    # They take LEADS_MAX characters at most, in the order they are listed in: a lead that names many cells is
+    # long, and the count of leads alone does not bound what the report carries. The rest are named and dropped.
+    open_leads, crowded, kept = [], [], []
+    for l in undecided(state):
+        text = l["ref"] if l["kind"] == "check" else "%s=%s" % (l["as"], ",".join(
+            "/".join((c["model"], c["platform"], c["feature"])) for c in l["cells"] if not c.get("decided")))
+        if sum(len(k) + 2 for k in kept) + len(text) > LEADS_MAX:
+            crowded.append(l)
+        else:
+            open_leads.append(l)
+            kept.append(text)
+    carried = "; ".join(kept)
     out = ["%s %s -->" % (OPEN, attrs)] + (["<!-- leads: %s -->" % carried] if carried else []) + [
            "Which sglang features each roadmap model supports, each feature on its own, as %s and the pull requests of "
            "%s show. Nothing is run for it. A model's first row is %s%s." % (
@@ -610,6 +650,10 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         notes.append("%d cells changed, more than a report has room to give with their evidence: they are given %s here, "
                      "and the scan's own record has each with what shows it." % (
                          len(changed), "with their pull requests alone" if level == 1 else "by name, and marked in the tables"))
+    if crowded:
+        notes.append("%d lead%s the report has no room to carry %s dropped: %s%s." % (
+            len(crowded), "" if len(crowded) == 1 else "s", "was" if len(crowded) == 1 else "were",
+            ", ".join(l["ref"] for l in crowded[:60]), " and %d more" % (len(crowded) - 60) if len(crowded) > 60 else ""))
     if open_leads:
         shown = [l["as"] if l["kind"] == "check" else entry_text(parse_entry(l["as"], dash.repos), dash.linked) for l in open_leads[:10]]
         notes.append("%d lead%s not decided in this scan and %s over to the next: %s%s." % (
@@ -1026,7 +1070,8 @@ def start(store: Dashboard, previous="") -> tuple:
     not older than the repository's, with the repository's cells for what that report does not have and with the
     leads it left undecided; from the repository's when none does. A previous report that is partial (a scan whose
     Dispatch failed leaves one) or from before the dashboard does not send a scan back to the repository's table
-    while an earlier report has the dashboard."""
+    while an earlier report has the dashboard. One written with a newer table than this checkout has stops it
+    (Outdated): what it has more would be lost with the report this scan shares."""
     dash = copy.deepcopy(store)
     state = {"base_from": "the repository's table", "log": [], "leads": [], "pulls": {}, "notes": [], "carried": {}}
     reports = [previous] if isinstance(previous, str) else list(previous)
@@ -1040,6 +1085,12 @@ def start(store: Dashboard, previous="") -> tuple:
             got = None
         if not got or got["as_of"]["pulls"] < store.as_of["pulls"]:
             continue
+        if got["unknown"]:
+            raise Outdated("%s report's dashboard has what this checkout's table does not define (%s): a newer table wrote it, "
+                           "and a scan that went on without it would share a smaller dashboard. Update the InferPilot checkout, "
+                           "then scan again. A row or a column that was taken out of the table or renamed on purpose is listed "
+                           "under `retired` in knowledge/model_support.json." % (
+                               "The previous" if n == 0 else "An earlier", ", ".join(got["unknown"])))
         for key in got["seen"]:
             dash.put(key, got["cells"].get(key, []))
         dash.as_of = {"pulls": got["as_of"]["pulls"], "commits": {**store.as_of["commits"], **got["as_of"]["commits"]},
@@ -1049,7 +1100,7 @@ def start(store: Dashboard, previous="") -> tuple:
             state["notes"].append("The previous report carries no dashboard that reads%s: this one goes on from an earlier "
                                   "report's, read %s." % (" (%s)" % unread if unread else "", spoken(dash.as_of["pulls"])))
         if got["skipped"]:
-            state["notes"].append("The %s's dashboard has what this one does not define, left out here: %s."
+            state["notes"].append("The %s's dashboard has what the table has retired since, left out here: %s."
                                   % (state["base_from"][state["base_from"].index(" ") + 1:], ", ".join(got["skipped"])))
         break
     else:

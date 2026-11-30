@@ -114,7 +114,12 @@ needs no judgement:
    scan and the last report shared. Where that report carries none that reads (a scan whose Dispatch
    failed leaves a partial report), from the first earlier report that does, which the scout gives
    after it; from the repository's table for the first scan, and for one that finds no report with a
-   dashboard as new as that table. What the scan reports as changed is changed against that.
+   dashboard as new as that table. What the scan reports as changed is changed against that. A report
+   is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
+   it was written with, has lost rows, and is passed over like a partial one. And only when this
+   checkout's table is no older than the report's: a report with a row or a column the table neither
+   defines nor has retired was written with a newer table, and `refresh` stops and says to update the
+   checkout, since the scan would share a smaller dashboard in its place.
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
@@ -149,17 +154,22 @@ needs no judgement:
    counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
    changed, up to 25,000: with more cells changed than that has room for, they are given with their
-   pull requests alone, and then by name, the tables and the leads staying whole. `scripts/daily_report.py
-   check` does not let a report be shared without a dashboard that reads back whole.
+   pull requests alone, and then by name, the tables staying whole. The leads it carries take 6,000
+   characters at most; those there is no room for are named and dropped, like those beyond the 120.
+   `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
+   whole.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
 `keywords` of a platform after the first, and `other_platforms`, the title tags of platforms without a
 row. Each is words as a title or a path writes them, in any case; a space stands for `-`, `_`, a space
-or nothing, and a trailing `*` takes the letters and digits that follow (`kimi k3*` matches Kimi-K3.1
-and `kimi_k31_pro`, not Kimi-K2.5). A new row or column is added there, with its cells; a report
-written before it had it keeps the store's cells for it. After an edit by hand, `python3
-scripts/model_support.py save` writes the file again as it is kept, a cell on a line.
+or nothing, a trailing `*` takes the letters and digits that follow (`kimi k3*` matches Kimi-K3.1
+and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, the size a title gives a
+parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its
+cells; a report written before it had it keeps the store's cells for it. One that is taken out, or
+renamed, has its old name listed under `retired`: a report that still has it is read without it, where
+a name the table never had stops the scan. After an edit by hand, `python3 scripts/model_support.py
+save` writes the file again as it is kept, a cell on a line.
 
 Leads are a net with holes, and the scout is not held to them. On the table as it started, the title
 of every pull request that was not merged names its cell (23 of 23). Of the 126 cells that cite a

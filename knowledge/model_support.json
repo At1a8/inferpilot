@@ -4,6 +4,7 @@
  "as_of": {"pulls": "2026-11-25T00:00:00Z", "commits": {"sgl-project/sglang": "2c07dbe76be9f2923088efbbc8af4eb2867f083a", "sgl-project/sgl-amd-mono": "900276f48d2a256e42d0002b5d08cb6f22053375"}},
  "repos": {"": "sgl-project/sglang", "mono": "sgl-project/sgl-amd-mono"},
  "other_platforms": ["xpu", "npu", "intel", "ascend", "musa", "cpu", "mps", "metal", "apple", "tpu", "hpu", "habana"],
+ "retired": [],
  "platforms": [
   {"id": "nvidia", "name": "NVIDIA", "is": "sglang main on NVIDIA (CUDA), where these features land first"},
   {"id": "amd", "name": "AMD", "is": "ROCm on MI35x (gfx950)", "keywords": ["amd", "rocm", "hip", "aiter", "mori", "gfx9*", "mi3*", "mi4*"]}
@@ -25,12 +26,12 @@
  "features": [
   {"id": "aggregated", "name": "Aggregated", "keywords": ["support*", "serve*", "serving", "day0", "day 0"]},
   {"id": "pd", "name": "PD", "keywords": ["pd", "prefill decode", "disaggregat*"]},
-  {"id": "tp", "name": "TP", "keywords": ["tp", "tensor parallel*"]},
-  {"id": "dp", "name": "DP", "keywords": ["dp", "dp attention", "attention dp", "attn dp*"]},
-  {"id": "ep", "name": "EP", "keywords": ["ep", "expert parallel*", "deepep*", "megamoe"]},
-  {"id": "pp", "name": "PP", "keywords": ["pp", "pipeline parallel*", "pipeline stage*"], "checks": ["python/sglang/srt/arg_groups/deepseek_v4_hook.py"]},
-  {"id": "dcp", "name": "DCP", "keywords": ["dcp", "decode context parallel*", "decode cp"], "checks": ["docs/docs/advanced_features/dcp.mdx"]},
-  {"id": "pcp", "name": "PCP", "keywords": ["pcp", "prefill context parallel*", "prefill cp", "cp parallel*"], "checks": ["python/sglang/srt/arg_groups/parallel_hook.py", "python/sglang/srt/arg_groups/deepseek_v4_hook.py"]},
+  {"id": "tp", "name": "TP", "keywords": ["tp#", "tensor parallel*"]},
+  {"id": "dp", "name": "DP", "keywords": ["dp#", "dp attention", "attention dp", "attn dp*"]},
+  {"id": "ep", "name": "EP", "keywords": ["ep#", "expert parallel*", "deepep*", "megamoe"]},
+  {"id": "pp", "name": "PP", "keywords": ["pp#", "pipeline parallel*", "pipeline stage*"], "checks": ["python/sglang/srt/arg_groups/deepseek_v4_hook.py"]},
+  {"id": "dcp", "name": "DCP", "keywords": ["dcp#", "decode context parallel*", "decode cp"], "checks": ["docs/docs/advanced_features/dcp.mdx"]},
+  {"id": "pcp", "name": "PCP", "keywords": ["pcp#", "prefill context parallel*", "prefill cp", "cp parallel*"], "checks": ["python/sglang/srt/arg_groups/parallel_hook.py", "python/sglang/srt/arg_groups/deepseek_v4_hook.py"]},
   {"id": "sp", "name": "SP", "keywords": ["sp", "sequence parallel*", "layernorm sp"], "checks": ["python/sglang/srt/layers/layernorm_sp.py"]},
   {"id": "hicache", "name": "HiCache", "keywords": ["hicache", "hi cache", "hierarchical cache"]},
   {"id": "linker", "name": "Linker", "keywords": ["linker"], "checks": ["python/sglang/srt/mem_cache/hybrid_cache/linker_pool_assembler.py"]},

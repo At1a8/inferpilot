@@ -846,7 +846,11 @@ class ModelSupportTest(unittest.TestCase):
                 (["ep"], ["EP>1 32K prefill", "--ep-size 8", "MORI-EP experts"], ["deepep_v2", "one step", "epd"]),
                 (["pd", "disaggregat*"], ["PD KV transfer", "[DSV4.1][PD][1/N]", "srt/disaggregation/x.py", "PD-prefill MTP"],
                  ["update", "pdf"]),
-                (["sp", "layernorm sp"], ["--enable-layernorm-sp", "SP exit gather", "layers/layernorm_sp.py"], ["spec", "DSpark", "wasp"])):
+                (["sp", "layernorm sp"], ["--enable-layernorm-sp", "SP exit gather", "layers/layernorm_sp.py"], ["spec", "DSpark", "wasp"]),
+                # A parallelism comes with its size: # takes the digits that follow, and no letter.
+                (["pp#"], ["GLM-5.3-Flash: PP2 on MI355X", "--pp-size 4", "PP", "pp16 stages", "TP8/PP2"],
+                 ["PPO", "pp2x", "apply", "PP2.5"]),
+                (["ep#", "dp#"], ["EP8", "ep16", "DP8 attention"], ["epd", "EPD8", "dpo", "ep8a"])):
             for text in yes:
                 self.assertTrue(found(words, text), "%s should match %r" % (words, text))
             for text in no:
@@ -867,6 +871,9 @@ class ModelSupportTest(unittest.TestCase):
                 ("[Feat] [AMD] kimi-k3: Sequence-parallel prefill (--enable-layernorm-sp) on gfx950", "kimi-k3.1", "sp", "amd"),
                 ("[Feat] hisparse: host KV tier for the QSA (Qwen4) sparse-attention backend", "qwen3.8-flash", "hisparse", "nvidia"),
                 ("[AMD] [GLM-5.3-Flash Day 0] Enable speculative decoding (MTP) on ROCm", "glm-5.3-flash", "mtp", "amd"),
+                ("GLM-5.3-Flash: PP2 on MI355X", "glm-5.3-flash", "pp", "amd"),
+                ("MiniMax-M3: DP8 attention on MI355X", "minimax-m3.1", "dp", "amd"),
+                ("[Feat] [AMD] kimi-k3: DCP4 decode on gfx950", "kimi-k3.1", "dcp", "amd"),
                 ("[Feat] unified_cache: Support MiniMax-M3.1 in the direct external linker", "minimax-m3.1", "linker", "nvidia")):
             hit = model_support.names(store, title)
             self.assertTrue(model in hit["models"] and feature in hit["features"] and hit["platforms"] == [platform], "%s: %s" % (title, hit))
@@ -875,7 +882,8 @@ class ModelSupportTest(unittest.TestCase):
         dash, state = model_support.start(self.tiny())
         model_support.set_cell(dash, state, "Kimi-K3.1", "AMD", "PD", "#20", "it adds the PD path and its test", github=False)
         block = model_support.render(state, dash)
-        self.assertTrue(block.startswith(model_support.OPEN + " pulls=2026-11-25T00:00:00Z o/fw=%s o/mono=%s -->" % ("a" * 40, "b" * 40)))
+        marker = " pulls=2026-11-25T00:00:00Z cells=12 o/fw=%s o/mono=%s -->" % ("a" * 40, "b" * 40)
+        self.assertTrue(block.startswith(model_support.OPEN + marker), "when it was read, the cells it holds, the commits it is as of")
         self.assertTrue(block.endswith(model_support.CLOSE))
         self.assertIn("| ↳ AMD | [#20](https://redirect.github.com/o/fw/pull/20) *new* | ✗<br>open [#21](https://redirect.github.com/o/fw/pull/21) |", block)
         self.assertIn("| **GLM-5.3-Flash** | ([#12](https://redirect.github.com/o/fw/pull/12))<br>open "
@@ -897,11 +905,73 @@ class ModelSupportTest(unittest.TestCase):
                            ("a row cut short", block.replace(row, "| ↳ AMD |\n| x | y | z |\n"))):
             with self.assertRaises(model_support.Unreadable, msg=what):
                 model_support.read_report(text, self.tiny())
-        older = model_support.read_report(block.replace(row, "").replace("| Model | PD | SP |", "| Model | PD | Sequence |"), self.tiny(),
-                                          strict=False)
-        self.assertEqual((len(older["seen"]), older["skipped"]), (7, ["column Sequence"]), "the columns and rows it has")
         with self.assertRaises(model_support.Unreadable, msg="a row cut short is unreadable, strict or not"):
             model_support.read_report(block.replace(row, "| ↳ AMD |\n"), self.tiny(), strict=False)
+
+    def test_a_report_is_gone_on_from_only_when_it_is_whole_and_of_no_newer_table(self):
+        """The next scan goes on from a report's tables, in any container and from any checkout. A report written with
+        an older table is read for what it has. One that lost rows since it was written, or was written with a newer
+        table than this checkout has, is not gone on from: a scan would share less than it found, and the cells that
+        went missing would start from the repository's table again."""
+        dash, state = model_support.start(self.tiny())
+        block = model_support.render(state, dash)
+        # Written before the definition grew: a table of one model and one group reads into the one of two.
+        small = json.loads(json.dumps(self.TINY))
+        small.update(models=small["models"][:1], groups=small["groups"][:1], features=small["features"][:2])
+        small["cells"] = {"kimi": {p: {f: e for f, e in row.items() if f != "mono"} for p, row in small["cells"]["kimi"].items()}}
+        d0, s0 = model_support.start(model_support.Dashboard(small))
+        older = model_support.render(s0, d0)
+        got = model_support.read_report(older, self.tiny(), strict=False)
+        self.assertEqual((len(got["seen"]), got["skipped"], got["unknown"]), (4, [], []), "the rows and columns it has, all of them")
+        with self.assertRaises(model_support.Unreadable, msg="a report to share is whole"):
+            model_support.read_report(older, self.tiny())
+        self.assertEqual(model_support.start(self.tiny(), older)[1]["base_from"], "the previous report")
+        # It lost a row since it was written: the marker says how many cells its tables held.
+        row = "| ↳ AMD | [mono#3](https://redirect.github.com/o/mono/pull/3) |\n"
+        with self.assertRaisesRegex(model_support.Unreadable, "holds 11 of the 12 cells it was written with"):
+            model_support.read_report(block.replace(row, ""), self.tiny(), strict=False)
+        # A model's own row is gone: the row under it would pass for the model's before, and overwrite its cells.
+        glm = "| **GLM-5.3-Flash** | ([#12](https://redirect.github.com/o/fw/pull/12))<br>open " \
+              "[#14](https://redirect.github.com/o/fw/pull/14) into miles | ✗<br>closed [#13](https://redirect.github.com/o/fw/pull/13) |\n"
+        self.assertIn(glm, block)
+        for strict in (True, False):
+            with self.assertRaisesRegex(model_support.Unreadable, "has the row of Kimi-K3.1 on AMD twice in one table"):
+                model_support.read_report(block.replace(glm, ""), self.tiny(), strict=strict)
+        for damaged in (block.replace(row, ""), block.replace(glm, "")):
+            started, s = model_support.start(self.tiny(kimi_amd_pd="open #20"), [damaged, older])
+            self.assertEqual(s["base_from"], "an earlier report", "a damaged report is passed over for the one before it")
+            self.assertIn("carries no dashboard that reads (its model support dashboard h", s["notes"][0])
+        # A column this table never had: a newer table wrote the report, and this checkout must not go on from it.
+        newer = block.replace("| Model | PD | SP |", "| Model | PD | Sequence |")
+        got = model_support.read_report(newer, self.tiny(), strict=False)
+        self.assertEqual((len(got["seen"]), got["skipped"], got["unknown"]), (8, [], ["column Sequence"]))
+        with self.assertRaisesRegex(model_support.Outdated,
+                                    r"does not define \(column Sequence\): a newer table wrote it.*Update the InferPilot"):
+            model_support.start(self.tiny(), newer)
+        with self.assertRaises(model_support.Outdated, msg="nor from the report before it, which would lose what the newer one has"):
+            model_support.start(self.tiny(), [newer, older])
+        row_of_another = block.replace("| **GLM-5.3-Flash** |", "| **GLM-6** |")
+        self.assertEqual(model_support.read_report(row_of_another, self.tiny(), strict=False)["unknown"], ["row GLM-6", "row GLM-6"],
+                         "in each table; the rows under it go with it")
+        # One the table had and retired, by its name: the report is read without it, and says so.
+        retired = json.loads(json.dumps(self.TINY))
+        retired["retired"] = ["Sequence", "glm-6"]
+        store = model_support.Dashboard(retired)
+        got = model_support.read_report(newer, store, strict=False)
+        self.assertEqual((got["skipped"], got["unknown"]), (["column Sequence"], []))
+        started, s = model_support.start(store, newer)
+        self.assertEqual((s["base_from"], s["notes"]),
+                         ("the previous report", ["The previous report's dashboard has what the table has retired since, left out here: "
+                                                  "column Sequence."]))
+        self.assertEqual(model_support.start(store, row_of_another)[1]["base_from"], "the previous report")
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("store.json", json.dumps(self.TINY)), ("newer.md", newer)):
+                Path(d, name).write_text(text, encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                rc = model_support.main(["refresh", "--store", str(Path(d, "store.json")), "--no-github", "--out", str(Path(d, "s.json")),
+                                         "--previous", str(Path(d, "newer.md"))])
+            self.assertEqual((rc, out.getvalue(), Path(d, "s.json").exists()), (1, "", False), "no dashboard is made of it")
+            self.assertIn("Update the InferPilot checkout, then scan again.", err.getvalue())
 
     def test_a_scan_starts_from_the_previous_reports_dashboard_or_the_repositorys(self):
         store = self.tiny()
@@ -1230,6 +1300,33 @@ class ModelSupportTest(unittest.TestCase):
                          [("opened", "draft #62", ["glm_amd_pd", "glm_amd_sp"]), ("merged", "#70", ["glm_nvidia_sp", "glm_amd_sp"]),
                           ("check", "the startup checks of SP", ["kimi_amd_sp", "glm_nvidia_sp", "glm_amd_sp"])])
 
+    def test_the_leads_a_report_carries_have_a_length(self):
+        """The leads go to the next scan in the report, and a lead that names many cells is long: their number alone
+        does not bound what the report carries. What has no room is named and dropped, the last listed first."""
+        dash, state = model_support.start(self.tiny())
+        cell = {"model": "glm", "platform": "amd", "feature": "sp", "cell": "✗"}
+        state["leads"] = [{"id": "L%d" % n, "kind": "opened", "ref": "#%d" % (70 + n), "as": "open #%d" % (70 + n), "title": "t",
+                           "date": "", "url": "", "cells": [dict(cell)]} for n in range(1, 6)]
+        whole = model_support.render(state, dash)
+        self.assertIn("<!-- leads: open #71=glm/amd/sp; open #72=glm/amd/sp; open #73=glm/amd/sp; open #74=glm/amd/sp; "
+                      "open #75=glm/amd/sp -->", whole)
+        with mock.patch.object(model_support, "LEADS_MAX", 50):
+            short = model_support.render(state, dash)
+        self.assertIn("<!-- leads: open #71=glm/amd/sp; open #72=glm/amd/sp -->", short)
+        self.assertIn("- 3 leads the report has no room to carry were dropped: #73, #74, #75.", short)
+        self.assertIn("- 2 leads were not decided in this scan and go over to the next: open [#71]", short)
+        self.assertEqual(sorted(model_support.read_report("# r\n\n" + short, self.tiny())["leads"]), ["open #71", "open #72"])
+        # The most leads a dashboard keeps, each for every cell of a platform, on the repository's table: the section
+        # is no longer than with none, by more than the leads may take.
+        big, s = model_support.start(model_support.load_store())
+        cells = [{"model": m, "platform": p, "feature": f, "cell": ""} for m, p, f in big.keys() if p == "amd"][:24]
+        s["leads"] = [{"id": "L%d" % n, "kind": "opened", "ref": "#%d" % (90000 + n), "as": "open #%d" % (90000 + n), "title": "t",
+                       "date": "", "url": "", "cells": [dict(c) for c in cells]} for n in range(model_support.KEPT_LEADS)]
+        block = model_support.render(s, big)
+        self.assertLessEqual(len(block), model_support.BLOCK_MAX, "120 leads of 24 cells each were 77,000 characters")
+        self.assertLessEqual(len(model_support._LEADS.search(block).group(1)), model_support.LEADS_MAX)
+        self.assertEqual(model_support.problem("# report\n\n" + block), "")
+
     def test_a_lead_is_decided_cell_by_cell(self):
         """A pull request that names two features is a lead with two cells. Setting one of them with it decides that
         cell, not the lead: the other still goes to the next scan, which lists the lead for it alone."""
@@ -1381,7 +1478,7 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual((dash.as_of["pulls"], dash.as_of["commits_at"], dash.as_of["commits"]["o/fw"]),
                          ("2026-11-28T07:00:00Z", "2026-11-25T00:00:00Z", "a" * 40))
         block = model_support.render(state, dash)
-        marker = "%s pulls=2026-11-28T07:00:00Z commits_at=2026-11-25T00:00:00Z o/fw=%s " % (model_support.OPEN, "a" * 40)
+        marker = "%s pulls=2026-11-28T07:00:00Z commits_at=2026-11-25T00:00:00Z cells=12 o/fw=%s " % (model_support.OPEN, "a" * 40)
         self.assertTrue(block.startswith(marker), block[:160])
         self.assertEqual(model_support.read_report(block, self.tiny())["as_of"]["commits_at"], "2026-11-25T00:00:00Z")
         asked = []
@@ -1404,7 +1501,7 @@ class ModelSupportTest(unittest.TestCase):
                 mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="e" * 40 + "\n")), \
                 mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
             offline, s3 = model_support.refresh(self.tiny(), repo_dir="/a/checkout", github=False)
-        self.assertIn(" pulls=2026-11-25T00:00:00Z commits_at=2026-11-30T07:00:00Z o/fw=%s " % ("e" * 40),
+        self.assertIn(" pulls=2026-11-25T00:00:00Z commits_at=2026-11-30T07:00:00Z cells=12 o/fw=%s " % ("e" * 40),
                       model_support.render(s3, offline))
 
     def test_the_dashboard_keeps_to_its_share_of_the_report_however_many_cells_change(self):

@@ -16,10 +16,12 @@ The previous report is the newer of two: the newest scan under `exp_root` (its `
 `task_queue.md` for a scan from before daily reports; its directory name is its UTC start), and the
 newest report shared in InferPilot's repository, by a scan's director or by a human, which every
 container sees: `python3 <inferpilot_dir>/scripts/daily_report.py latest` prints its date, URL,
-`age_hours` and body (`{}` when there is none). Take the one of the later day, and of two of the same
-day the scan under `exp_root`. Another container may have scanned since this one last did: the model
-support dashboard goes on from the previous report, and from an older one it would lose the cells and
-the leads the newer one decided.
+`age_hours` and body (`{}` when there is none). Take the one whose scan started later: a local one's
+start is its directory name, a shared one's is the end of the window in its header (`→ <YYYY-MM-DD
+HH:MM>`, UTC). Take the scan under `exp_root` when the two started at the same time, or when the
+shared report's header does not say. Another container may have scanned since this one last did, on
+the same day too: the model support dashboard goes on from the previous report, and from an older one
+it would lose the cells and the leads the newer one decided.
 
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
    than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger
@@ -69,13 +71,18 @@ the leads the newer one decided.
    supported yet, startup checks that changed, and the leads the previous scan did not decide.
    - `--previous` takes more reports after the previous one, and the dashboard goes on from the first
      of them that carries one which reads. A scan whose Dispatch failed leaves a partial report, and a
-     report from before the dashboard has none: after `RUN_DIR/previous_report.md`, give the
-     `daily_report.md` of the scans before it under `exp_root`, the newest first, and the newest
-     shared report when the previous report is not that one (its body from `daily_report.py latest`,
-     saved as `RUN_DIR/shared_report.md`). Only when none of them has a dashboard does it start from
-     the repository's table, and its first line says which it started from: when that is the
-     repository's table although an earlier report has the dashboard, run it again with that report
-     given, before you decide anything.
+     report from before the dashboard has none: after `RUN_DIR/previous_report.md`, give the reports
+     before it, the one whose scan started latest first, of whichever kind it is: the
+     `daily_report.md` of the scans before it under `exp_root`, and the newest shared report when the
+     previous report is not that one (its body from `daily_report.py latest`, saved as
+     `RUN_DIR/shared_report.md`). Only when none of them has a dashboard does it start from the
+     repository's table, and its first line says which it started from: when that is the repository's
+     table although an earlier report has the dashboard, run it again with that report given, before
+     you decide anything.
+   - When it stops with `Update the InferPilot checkout` (exit 1), the report was written with a newer
+     table than this checkout has. Make no dashboard and go around nothing: say so in `notes`. The
+     scan's report then has no dashboard and is not shared, which is right: it would put a smaller
+     table in the place of the newer one.
    - Decide each lead by `model_support.md` §3, in the order listed, which puts the AMD rows first:
      read the pull request (`https://api.github.com/repos/<repo>/pulls/<n>` and its `/files`, with
      `GITHUB_TOKEN`) or the commit (`git -C <main> show --stat <sha>`), then in `<main>` the startup
