@@ -6,8 +6,8 @@
      token); the first line lets later scans find the shared copy there. Public: nothing about the
      machine, its paths or internal sources. `scripts/daily_report.py check` verifies that, the titles,
      the model support dashboard and the length: an issue holds 65,536 characters, of which the dashboard
-     takes about 15,000 and some 500 more for each cell that changed, 25,000 at most, so aim for about
-     40,000 without it. Every row links to its evidence; *new* marks what the previous report did not
+     takes about 15,000 and some 500 more for each cell that changed, seldom more than 25,000 (`render`
+     prints it), so aim for about 40,000 without it. Every row links to its evidence; *new* marks what the previous report did not
      have. Times are UTC. -->
 
 | Window (UTC) | Image | Sources | Previous report |

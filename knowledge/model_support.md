@@ -135,13 +135,16 @@ needs no judgement:
    in the store) whose title names the feature, for the cells main refuses there on every platform,
    those of the models the title names or of every model when it names none; and the leads the scan
    before did not decide, each with the cells it was carried for, also when it is found again for other
-   cells. The commits are those since the commit the dashboard was read up to, and where a checkout
-   lacks that one, those since the time it was read (a scan without a checkout reads the pull requests
-   and no commit, and the dashboard keeps both times). A title tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead.
-   The leads of the rows after the first come first, then the newest; a scan is given 40. A dashboard
-   keeps 120 from scan to scan, as many as a report has room for: those beyond are dropped, the last in
-   that order, and the report names them. When GitHub does not list every pull request opened since the
-   dashboard was read, the dashboard keeps the time it was read at, and the next scan lists them again.
+   cells, and a changed check with the commits that changed it. A cell that cites a pull request as
+   open, or as merged into another branch, has not seen its commit on main: that commit is a lead for
+   it. The commits are those since the commit the dashboard was read up to, and where a checkout lacks
+   that one, those since the time it was read (a scan without a checkout reads the pull requests and no
+   commit, and the dashboard keeps both times). A title tagged for a platform without a row (`[NPU]`,
+   `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a scan is
+   given 40. A dashboard keeps 120 from scan to scan, as many as a report has room for: those beyond
+   are dropped, the last in that order, and the report names them. When GitHub does not list every pull
+   request opened since the dashboard was read, the dashboard keeps the time it was read at, and the
+   next scan lists them again.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`). A
@@ -153,9 +156,14 @@ needs no judgement:
    changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
    counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
-   changed, up to 25,000: with more cells changed than that has room for, they are given with their
-   pull requests alone, and then by name, the tables staying whole. The leads it carries take 6,000
-   characters at most; those there is no room for are named and dropped, like those beyond the 120.
+   changed, up to 25,000 while the tables leave room for that: with more cells changed than fit, they
+   are given with their pull requests alone, then by name, then by their number, the tables staying
+   whole. The tables grow with the pull requests the cells cite; `render` prints what the section takes,
+   and the report's other sections have the rest. The leads it carries take 6,000 characters at most;
+   those there is no room for are named and dropped, like those beyond the 120. Every pull request is a
+   link in it, in the changes as in the tables, and what comes from outside (a title, a reason) has its
+   bare `#n` written as code: the report is an issue of InferPilot's repository, where a bare `#n` is
+   that repository's own.
    `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
    whole.
 

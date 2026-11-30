@@ -386,7 +386,7 @@ feature's own metric with no value to compare it with is reported, and is not a 
 ## PHASE=report (every mode, every outcome)
 
 Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
-`share_daily_report` and `long_corrected`, and every artifact path produced so far.
+`share_daily_report`, `dashboard_outdated` and `long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
   When it is not empty, open the report with it: what is left, where, and the command that cleans it.
@@ -396,6 +396,13 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   hours make them `long` (`knowledge/dispatch.md` §6), and InferPilot offers them as long. Before
   anything is shared, mark each one long in `RUN_DIR/task_queue.md`, `RUN_DIR/queue.json` and
   `RUN_DIR/daily_report.md`, so the files say what the tasks to start say.
+- `scan` with `dashboard_outdated` true: no model support dashboard was made, because the last report
+  was written with a newer table of it than this checkout of InferPilot has (`scripts/model_support.py
+  refresh` stops there). The daily report has none, so share nothing, and do not write one into it:
+  there is no `RUN_DIR/model_support.json` to write it from, and a report without it, or with this
+  checkout's smaller table, would take the place of the one the next scan goes on from. Open the
+  report with it and with what puts it right: update the InferPilot checkout (`git -C <inferpilot_dir>
+  pull`), then scan again. `daily_report_url` stays empty.
 - `scan` with `share_daily_report` true (its Dispatch passed): share the daily report as an issue in
   InferPilot's repository (the origin of the InferPilot checkout):
   `python3 <inferpilot_dir>/scripts/share_daily_report.py RUN_DIR/daily_report.md`. It checks the report

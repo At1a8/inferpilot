@@ -1172,6 +1172,9 @@ const DISPATCH = S({
   top: arr(S({ rank: num, task: str, type: str, level: str, priority: str, source: str,
     effort: S({ agent_h: num, gpu_h: num }), long: bool, task_def: obj }, ['task'])),
   matrix_changes: num, // the cells of the model support dashboard that changed since the one the scan started from
+  // true where no dashboard was made, because the last report was written with a newer table than this checkout has
+  // (scripts/model_support.py refresh stops, and says to update the checkout): that report is not to be shared
+  dashboard_outdated: bool,
 }, ['queue_path', 'top']);
 
 // ---------------------------------------------------------------------------
@@ -1296,7 +1299,9 @@ async function finish(status, at) {
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, attention: R.attention,
         spinoffs: R.spinoffs,
-        ...(MODE === 'scan' ? { share_daily_report: status === 'queued', long_corrected: R.long_corrected || [] } : {}) }),
+        // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
+        ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
+          dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
     if (rep) {
       R.report_path = rep.report_path;
@@ -1400,8 +1405,11 @@ function nextSteps(status, at) {
     const named = (ts) => ts.map((t) => (t.rank != null ? `#${t.rank}` : t.task)).join(', ');
     // The daily report carries the model support dashboard whole (section 5); what the user is told is that it moved.
     // Since what, the section says: the previous report's dashboard, or the repository's where that report had none.
-    const dashboard = R.matrix_changes ? ` The model support dashboard changed in ${R.matrix_changes} `
-      + `${R.matrix_changes === 1 ? 'cell' : 'cells'} (section 5 of the daily report).` : '';
+    const dashboard = R.dashboard_outdated
+      ? ' The daily report has no model support dashboard and was not shared: the last report was written with a newer table of it '
+        + 'than this checkout of InferPilot has.'
+      : R.matrix_changes ? ` The model support dashboard changed in ${R.matrix_changes} `
+        + `${R.matrix_changes === 1 ? 'cell' : 'cells'} (section 5 of the daily report).` : '';
     out.say = `${R.queue.length} ${R.queue.length === 1 ? 'task is' : 'tasks are'} ranked in ${C.queue_path}; each starts as a run of its own.`
       + (long.length ? ` ${long.length} of them ${long.length === 1 ? 'is' : 'are'} long (${LONG_GPU_H} GPU hours or more: `
         + `${named(long)}): start each apart from the queue, on a machine and with time of its own.` : '')
@@ -1492,7 +1500,12 @@ function nextSteps(status, at) {
   const user = [];
   if (verified) user.push(`post the verification comment on ${verified}, once you have re-run what it cites: ${R.pr.pr_body_path}`);
   else if (status === 'ready_for_review' && R.pr) user.push(R.pr.push_command || `push ${R.pr.branch}: the report has the command`);
-  if (status === 'queued' && !R.daily_report_url) {
+  if (status === 'queued' && R.dashboard_outdated) {
+    // Not a report to share by hand either: it would put a daily report without the dashboard, or with an older
+    // table of it, in the place of the one the next scan goes on from.
+    user.push(`update the InferPilot checkout (git -C ${INFERPILOT} pull), then scan again with rescan: this scan's daily report has `
+      + 'no model support dashboard, since the last report was written with a newer table of it, and is not to be shared');
+  } else if (status === 'queued' && !R.daily_report_url) {
     // A director that timed out may still be running, and may still share it.
     user.push(TIMED_OUT_CALLS.has('director:report')
       ? `the director timed out and may still share ${C.run_dir}/daily_report.md: once it has stopped, share it as a new issue in InferPilot's repository unless that day's is there already (README step 5)`
@@ -3660,7 +3673,11 @@ async function runScan() {
   // else the repository's), as the dispatcher counted them when it had the dashboard written into the daily report
   // (section 5).
   R.matrix_changes = Number.isFinite(Number(dp.matrix_changes)) ? Math.max(0, Math.round(Number(dp.matrix_changes))) : 0;
-  note('Dispatch', 'pass', `${(dp.top || []).length} ranked; model support dashboard: ${R.matrix_changes} cell(s) changed`);
+  // No dashboard was made: the last report was written with a newer table than this checkout has, and a scan that
+  // went on without what it has more would share a smaller one in its place. The queue stands; the report is kept.
+  R.dashboard_outdated = dp.dashboard_outdated === true;
+  note('Dispatch', 'pass', `${(dp.top || []).length} ranked; model support dashboard: ${R.dashboard_outdated
+    ? 'not made, this checkout\'s table is older than the last report\'s' : `${R.matrix_changes} cell(s) changed`}`);
   return finish('queued', 'Dispatch');
 }
 

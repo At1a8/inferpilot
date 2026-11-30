@@ -35,8 +35,10 @@ Inputs: `candidates_path`, `model_support_path`.
    `daily_report.md` of the scans before under `exp_root`, the one whose scan started latest first):
    its first line says which report it started from, and one that starts from the repository's table
    though an earlier report has the dashboard loses what was decided since. When it stops with `Update
-   the InferPilot checkout` (exit 1), make no dashboard: the report says in its Notes that this
-   checkout's table is older than the one the last report was written with, and it is not shared.
+   the InferPilot checkout` (exit 1), or the scout's `notes` say that its own did, make no dashboard,
+   in no other way either: the report says in its Notes that this checkout's table is older than the
+   one the last report was written with. Skip step 7, return `dashboard_outdated: true`, and leave the
+   exit 7 of step 8 as it is: that report is not to be shared, by the director or by hand.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not
@@ -54,15 +56,17 @@ Inputs: `candidates_path`, `model_support_path`.
    token, no hostnames, no local paths (`/data`, `/mnt`, `/home`, `/workspace`, `/sgl-workspace`, ...),
    weights only as `model_path=<weights>`, no internal sites or names; that and the local detail stay in
    `task_queue.md`. Aim for about 40,000 characters without the dashboard, which takes about 15,000 and
-   some 500 more for each cell that changed, 25,000 at most (an issue holds 65,536): cap the long tables
-   and count the rest.
+   some 500 more for each cell that changed, seldom more than 25,000: step 7 prints what it takes
+   (`chars`), and your sections have the rest of the 65,536 an issue holds. Cap the long tables and
+   count the rest.
 7. Put the dashboard into the report: `python3 <inferpilot_dir>/scripts/model_support.py render --state
    RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` writes section 5 in place of the block:
    the cells that changed since the dashboard the scan started from with their evidence, each
    platform's counts, the tables, the leads left for the next scan. It prints `changed`, the number of
    cells that changed, `since`, what they changed against (the previous report, or the repository's
-   table when no report carried a newer dashboard), and `counts`, each platform's cells as that section
-   counts them (`pending`: in a pull request). The Summary's *Model support* line gives those numbers,
+   table when no report carried a newer dashboard), `counts`, each platform's cells as that section
+   counts them (`pending`: in a pull request), and `chars`, the characters the section takes of the
+   report. The Summary's *Model support* line gives those numbers,
    with `since` as it is printed, and names the change that matters most to AMD, `task_queue.md` lists
    the changed cells as section 5 does, and `matrix_changes` is `changed`. Write nothing between the
    dashboard's two markers yourself: the next scan reads its tables back, and a report whose dashboard
@@ -74,12 +78,13 @@ Inputs: `candidates_path`, `model_support_path`.
    read back: step 7 again).
 
 Return, each top entry with the `task_def` that starts it, as in `queue.json` (the run's `next` offers
-them as runs to start), and `matrix_changes`, the number of dashboard cells that changed (step 7):
+them as runs to start), `matrix_changes`, the number of dashboard cells that changed (step 7), and
+`dashboard_outdated`, true only where no dashboard was made for a checkout that is too old (step 4):
 
 ```json
 {"queue_path": "/abs/RUN_DIR/task_queue.md",
  "top": [{"rank": 1, "task": "GLM-5.3 crashes with --dcp-size 8 on MI300X", "type": "bug", "level": "L1", "priority": "P0", "source": "issues",
           "effort": {"agent_h": 3, "gpu_h": 2}, "long": false,
           "task_def": {"mode": "issue", "task": "https://github.com/sgl-project/sglang/issues/<n>", "framework_dir": "/sgl-workspace/sglang"}}],
- "matrix_changes": 0}
+ "matrix_changes": 0, "dashboard_outdated": false}
 ```

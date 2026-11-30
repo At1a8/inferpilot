@@ -5188,6 +5188,28 @@ const scenarios = [
         && String(phaseOf(none).summary).endsWith('model support dashboard: 0 cell(s) changed'),
       `a dashboard that did not move (${changes}) is not news: ${none.result.next.say} | ${phaseOf(none).summary}`);
     }
+    // A checkout whose table is older than the one the last report was written with makes no dashboard (refresh
+    // stops): the queue stands, and the report, which has none, is shared by nobody, the user included.
+    const outdated = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`,
+      top: [{ rank: 1, task: 'a crash', priority: 'P1', source: 'issues', task_def: { mode: 'issue', task: 'https://github.com/sgl-project/sglang/issues/1' } }],
+      matrix_changes: 0, dashboard_outdated: true }) });
+    const told = outdated.calls.find((c) => c.key === 'director:report').ins;
+    check(outdated.result.status === 'queued' && told.share_daily_report === false && told.dashboard_outdated === true,
+      `the director of a scan without a dashboard shares nothing: ${JSON.stringify([told.share_daily_report, told.dashboard_outdated])}`);
+    check(String(phaseOf(outdated).summary).includes('not made, this checkout\'s table is older than the last report\'s')
+      && outdated.result.next.say.includes('has no model support dashboard and was not shared'),
+      `the run says why: ${phaseOf(outdated).summary} | ${outdated.result.next.say}`);
+    const left = outdated.result.next.user || [];
+    check(left.some((u) => u.includes(`git -C ${INFERPILOT} pull`) && u.includes('is not to be shared'))
+      && !left.some((u) => /share .*daily_report\.md as a new issue/.test(u)),
+      `the user is told to update the checkout, not to share the report by hand: ${JSON.stringify(left)}`);
+    check(r.calls.find((c) => c.key === 'director:report').ins.dashboard_outdated === false
+      && r.calls.find((c) => c.key === 'director:report').ins.share_daily_report === true, 'and any other scan shares its report');
+    const directorDoc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
+    const dispatcherDoc = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
+    check(directorDoc.includes('`scan` with `dashboard_outdated` true') && directorDoc.includes('share nothing, and do not write one into it')
+      && dispatcherDoc.includes('return `dashboard_outdated: true`') && dispatcherDoc.includes('"dashboard_outdated": false'),
+      'the roles do not say what a scan does whose checkout is too old for the dashboard');
     // A scan whose Dispatch failed still has the dashboard the scout made: the report is told.
     const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
     check(failed.result.status === 'blocked' && failed.calls.find((c) => c.key === 'director:report').ins.model_support_path === at

@@ -755,6 +755,8 @@ class ModelSupportTest(unittest.TestCase):
                           "amd": {"sp": ["✗"]}}},
     }
 
+    LINK = "https://redirect.github.com/o/fw/pull/"  # where the small dashboard's pull requests are linked to
+
     def tiny(self, **cells):
         """The small dashboard, with the cells given as model_platform_feature="entries" in place of its own."""
         d = json.loads(json.dumps(self.TINY))
@@ -937,7 +939,12 @@ class ModelSupportTest(unittest.TestCase):
         for strict in (True, False):
             with self.assertRaisesRegex(model_support.Unreadable, "has the row of Kimi-K3.1 on AMD twice in one table"):
                 model_support.read_report(block.replace(glm, ""), self.tiny(), strict=strict)
-        for damaged in (block.replace(row, ""), block.replace(glm, "")):
+        # A column under another's name: its cells would read as that column's, and the column's own not at all.
+        twice = block.replace("| Model | PD | SP |", "| Model | SP | SP |")
+        for strict in (True, False):
+            with self.assertRaisesRegex(model_support.Unreadable, "has the cell of Kimi-K3.1 / NVIDIA / SP twice"):
+                model_support.read_report(twice, self.tiny(), strict=strict)
+        for damaged in (block.replace(row, ""), block.replace(glm, ""), twice):
             started, s = model_support.start(self.tiny(kimi_amd_pd="open #20"), [damaged, older])
             self.assertEqual(s["base_from"], "an earlier report", "a damaged report is passed over for the one before it")
             self.assertIn("carries no dashboard that reads (its model support dashboard h", s["notes"][0])
@@ -1038,10 +1045,14 @@ class ModelSupportTest(unittest.TestCase):
         block = model_support.render(state, dash)
         self.assertIn("**Progress since 2026-11-25 00:00 UTC (the repository's table):** 6 cells changed.", block)
         self.assertIn("| NVIDIA | 2 | 1 | 1 (+1) | 0 (-1) | 0 |\n| AMD | 2 (+1) | 0 | 2 (-2) | 1 | 1 (+1) |", block)
-        self.assertIn("| PD | Kimi-K3.1 | AMD | draft #20 | open #20 | [#20](https://redirect.github.com/o/fw/pull/20) [Feat] [AMD] kimi-k3: "
-                      "PD on MI355X: ready for review |", block)
-        self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open #21 | #21 | [#21](https://redirect.github.com/o/fw/pull/21) pull request 21: merged "
-                      "2026-11-28; not confirmed on main |", block)
+        # Was and Now link each pull request like the tables do: a bare #n in an issue of InferPilot's repository is
+        # that repository's own #n to GitHub, which links it there and adds a mention to it.
+        link = lambda n: "[#%d](https://redirect.github.com/o/fw/pull/%d)" % (n, n)  # noqa: E731
+        self.assertIn("| PD | Kimi-K3.1 | AMD | draft %s | open %s | %s [Feat] [AMD] kimi-k3: PD on MI355X: ready for review |"
+                      % (link(20), link(20), link(20)), block)
+        self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open %s | %s | %s pull request 21: merged 2026-11-28; not confirmed on main |"
+                      % (link(21), link(21), link(21)), block)
+        self.assertNotRegex(model_support.BLOCK.search(block).group("body"), r"(?<![\w`/\[])#\d", "no bare #n in the whole section")
         got = model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", github=False)
         self.assertEqual((got["was"], got["cell"], got["changed"]), ("✗; open #21", "#21", True),
                          "the cell had moved with its pull request, and the reader left it so: what is printed is the cell as the "
@@ -1057,7 +1068,7 @@ class ModelSupportTest(unittest.TestCase):
         dash, state = model_support.start(self.tiny())
         self.assertTrue(model_support.refresh_pulls(dash, state, self.github({20: self.pull(20), 21: self.pull(21), 14: self.pull(14, base="miles")})))
         self.assertEqual((self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_nvidia_sp")), ("open #20", "✗; closed #13"))
-        self.assertIn("o/fw#13 is not on GitHub any more", state["notes"][0], "a pull request that is gone does not stop the others")
+        self.assertIn("`o/fw#13` is not on GitHub any more", state["notes"][0], "a pull request that is gone does not stop the others")
         # The time the dashboard was read moves on only when everything was read.
         listing = lambda url, retries=0: []  # noqa: E731
         with mock.patch.object(model_support, "get_pull", self.github({})), mock.patch.object(model_support.gh, "request", listing), \
@@ -1096,7 +1107,10 @@ class ModelSupportTest(unittest.TestCase):
                 (commit("[Fix] scheduler: a race (#54)", "python/srt/models/glm5_next.py", "python/srt/disaggregation/x.py"), []),
                 (commit("[Feat] [NPU] glm-5.3: PD on Ascend (#55)"), []),                    # a platform without a row
                 (commit("[Feat] [AMD] glm-5.3: sequence parallel prefill"), [("merged @ffffffffff", ["glm_amd_sp"])]),
-                (commit("[Feat] kimi-k3: SP (#21)", "test/registered/amd/x.py"), []),        # the AMD cell cites it already
+                # The AMD cell cites #21 as open: its commit on main is news for that cell, where GitHub did not
+                # say so first. A cell that cites it as merged on main is supported, and no lead.
+                (commit("[Feat] kimi-k3: SP (#21)", "test/registered/amd/x.py"), [("merged #21", ["kimi_amd_sp"])]),
+                (commit("[Feat] kimi-k3: SP (#11)"), []),
                 (commit("[Refactor] sp: tidy the architecture list (#56)", "python/srt/layernorm_sp.py"),
                  [("check check:sp", ["kimi_amd_sp", "glm_nvidia_sp", "glm_amd_sp"])]),
                 (commit("[Refactor] arg_groups: tidy (#57)", "python/srt/layernorm_sp.py"), []),  # its subject does not name the feature
@@ -1253,11 +1267,12 @@ class ModelSupportTest(unittest.TestCase):
             model_support.set_cell(dash, state, "glm", "amd", "sp", "✗; open #50", "w", fetch=merged)
         # The lead nobody decided goes with the report, and comes back in the next scan with the cells still open.
         block = model_support.render(state, dash)
-        self.assertIn("<!-- leads: check:sp -->", block)
+        self.assertIn("<!-- leads: check:sp@ffffffffff -->", block, "a changed check goes with the commit that changed it")
         self.assertIn("- 1 lead was not decided in this scan and goes over to the next: the startup checks of SP.", block)
         self.assertEqual(model_support.summary(state, dash)["leads"], {"listed": 3, "decided": 2, "carried": 1})
-        again, s2 = model_support.start(self.tiny(), block.replace("check:sp", "check:sp; draft #70=glm/amd/pd,glm/amd/sp; open #71=glm/amd/sp; "
-                                                                               "open #72=kimi/nvidia/pd; open #73 into miles=glm/amd/sp"))
+        again, s2 = model_support.start(self.tiny(), block.replace(
+            "check:sp@ffffffffff", "check:sp@ffffffffff; draft #70=glm/amd/pd,glm/amd/sp; open #71=glm/amd/sp; open #72=kimi/nvidia/pd; "
+                                   "open #73 into miles=glm/amd/sp"))
         self.assertEqual(self.text(again, "glm_amd_pd"), "#50")
         model_support.find_leads(again, s2, github=True, listing=lambda url, retries=0: [], pull_of=self.github({
             70: self.pull(70, "open", title="t70"), 71: self.pull(71, "closed"), 72: self.pull(72), 73: model_support.urllib.error.URLError("down")}))
@@ -1267,8 +1282,8 @@ class ModelSupportTest(unittest.TestCase):
                          "with the state GitHub has now; not the cell that is supported since, a pull request that closed, or a "
                          "cell that was supported all along")
         self.assertIn("check: the startup checks of SP  changed before this scan, and no scan has read them since\n"
-                      "         in python/srt/layernorm_sp.py\n", model_support.worklist(again, s2),
-                      "a report carries no commit: the reader is given the files the checks are in")
+                      "         commit ffffffffff listed by an earlier scan, which did not decide it: python/srt/layernorm_sp.py\n",
+                      model_support.worklist(again, s2), "the commit the report carried for it, and the file the checks are in")
         # A scan is given so many leads; the rest stay for the next one.
         with mock.patch.object(model_support, "MAX_LEADS", 1):
             model_support.find_leads(again, s2, github=False)
@@ -1313,7 +1328,8 @@ class ModelSupportTest(unittest.TestCase):
         with mock.patch.object(model_support, "LEADS_MAX", 50):
             short = model_support.render(state, dash)
         self.assertIn("<!-- leads: open #71=glm/amd/sp; open #72=glm/amd/sp -->", short)
-        self.assertIn("- 3 leads the report has no room to carry were dropped: #73, #74, #75.", short)
+        self.assertIn("- 3 leads the report has no room to carry were dropped: `#73`, `#74`, `#75`.", short,
+                      "by their numbers, as code: a bare #n would be InferPilot's own #n to GitHub")
         self.assertIn("- 2 leads were not decided in this scan and go over to the next: open [#71]", short)
         self.assertEqual(sorted(model_support.read_report("# r\n\n" + short, self.tiny())["leads"]), ["open #71", "open #72"])
         # The most leads a dashboard keeps, each for every cell of a platform, on the repository's table: the section
@@ -1326,6 +1342,67 @@ class ModelSupportTest(unittest.TestCase):
         self.assertLessEqual(len(block), model_support.BLOCK_MAX, "120 leads of 24 cells each were 77,000 characters")
         self.assertLessEqual(len(model_support._LEADS.search(block).group(1)), model_support.LEADS_MAX)
         self.assertEqual(model_support.problem("# report\n\n" + block), "")
+
+    def test_a_check_that_changed_before_and_again_comes_with_the_commits_of_both(self):
+        """A changed check nobody decided goes to the next scan with the commit that changed it. The commits that
+        scan reads begin after it: when the same check changes again, the reader is shown both changes, not the
+        newer one alone."""
+        dash, state = model_support.start(self.tiny())
+        state["carried"] = {"check:sp@abcdef1234": []}
+        commit = {"sha": "f" * 40, "date": "2026-11-29", "subject": "[Refactor] sp: tidy the list (#56)",
+                  "files": ["python/srt/layernorm_sp.py"]}
+        with mock.patch.object(model_support, "commits_since", lambda *a: [commit]), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
+            model_support.find_leads(dash, state, repo_dir="/a/checkout", github=False)
+        self.assertEqual([(l["ref"], [c["sha"] for c in l["commits"]]) for l in state["leads"]],
+                         [("check:sp", ["ffffffffff", "abcdef1234"])])
+        self.assertIn("         commit ffffffffff [Refactor] sp: tidy the list (#56): python/srt/layernorm_sp.py\n"
+                      "         commit abcdef1234 listed by an earlier scan, which did not decide it: python/srt/layernorm_sp.py\n",
+                      model_support.worklist(dash, state))
+        self.assertIn("<!-- leads: check:sp@ffffffffff,abcdef1234 -->", model_support.render(state, dash), "and both go on, undecided")
+        # One the report carried without its commit, as a report from before did: the files to read.
+        again, s2 = model_support.start(self.tiny())
+        s2["carried"] = {"check:sp": [], "check:sp@not-a-commit": [], "check:nothing@abcdef1234": []}
+        model_support.find_leads(again, s2, github=False)
+        self.assertEqual([(l["ref"], l["commits"]) for l in s2["leads"]], [("check:sp", [])])
+        self.assertIn("         in python/srt/layernorm_sp.py\n", model_support.worklist(again, s2))
+
+    def test_a_commit_on_main_is_news_for_a_cell_that_cites_its_pull_request_elsewhere(self):
+        """A cell that cites a pull request as merged into a side branch is not on main with it. When a commit of
+        main carries the same number, the cell has not seen it: nothing reads a merged pull request again, so
+        without a lead the cell would stay in a pull request for good."""
+        commit = lambda subject: {"sha": "f" * 40, "date": "2026-11-28", "subject": subject, "files": []}  # noqa: E731
+        def cells(leads):
+            return [(l["as"], ["_".join((c["model"], c["platform"], c["feature"])) for c in l["cells"]]) for l in leads]
+
+        landed = [commit("[Feat] [AMD] glm-5.3: PD on MI355X (#47)")]
+        side = self.tiny(glm_amd_pd="merged #47 into miles")
+        self.assertEqual(cells(model_support.commit_leads(side, landed)), [("#47", ["glm_amd_pd"])])
+        self.assertEqual(cells(model_support.commit_leads(self.tiny(glm_amd_pd="#47"), landed)), [],
+                         "a cell that has it on main has seen it")
+        # A pull request that is listed as open is no news for a cell that cites it, as open or as merged elsewhere.
+        listed = [{"number": 47, "title": "[Feat] [AMD] glm-5.3-flash: PD on MI355X", "created_at": "2026-11-28T01:00:00Z",
+                   "pull_request": {}}]
+        for cited in ("open #47", "draft #47 into miles", "merged #47 into miles"):
+            leads, _ = model_support.opened_leads(self.tiny(glm_amd_pd=cited), {"pulls": {}, "notes": []},
+                                                  lambda url, retries=0: listed if "o/fw" in url else [],
+                                                  self.github({47: self.pull(47, "open")}))
+            self.assertEqual(cells(leads), [], cited)
+
+    def test_what_comes_from_outside_names_no_issue_of_this_repository(self):
+        """The report is an issue of InferPilot's repository. A bare #n in it is that repository's own #n to GitHub,
+        which links it there and adds a mention to it; owner/repo#n adds one upstream with every report."""
+        self.assertEqual(model_support.public("see #12 and o/r#13 (#14), [#15](u), `#16`, mono#17, pull/18, C#, #x"),
+                         "see `#12` and `o/r#13` (`#14`), [#15](u), `#16`, mono#17, pull/18, C#, #x")
+        self.assertEqual(model_support.public(model_support.public("fixes #12")), "fixes `#12`", "once, however often it is written")
+        dash, state = model_support.start(self.tiny())
+        state["pulls"]["o/fw#50"] = self.pull(50, "open", title="[Feat] [AMD] glm-5.3: PD, after #49 (#50)")
+        model_support.set_cell(dash, state, "glm", "amd", "pd", "open #50", "its test passes; #48 is its base, see o/fw#47", github=False)
+        state["notes"].append("o/fw#13 could not be read")
+        body = model_support.BLOCK.search(model_support.render(state, dash)).group("body")
+        self.assertIn("[Feat] [AMD] glm-5.3: PD, after `#49` (`#50`); its test passes; `#48` is its base, see `o/fw#47` |", body)
+        self.assertIn("- `o/fw#13` could not be read", body)
+        self.assertNotRegex(body, r"(?<![\w`/\[])#\d", "no bare #n anywhere between the markers")
 
     def test_a_lead_is_decided_cell_by_cell(self):
         """A pull request that names two features is a lead with two cells. Setting one of them with it decides that
@@ -1520,8 +1597,8 @@ class ModelSupportTest(unittest.TestCase):
         with mock.patch.object(model_support, "BLOCK_MAX", len(whole) - 1):
             short = model_support.render(state, dash)
         self.assertIn("| Feature | Model | Platform | Was | Now | Evidence |", short)
-        self.assertIn("| PD | GLM-5.3-Flash | AMD | empty | open #50 | [#50](https://redirect.github.com/o/fw/pull/50) |", short)
-        self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open #21 | open #21 | a reader's decision |", short,
+        self.assertIn("| PD | GLM-5.3-Flash | AMD | empty | open [#50](%s50) | [#50](%s50) |" % ((self.LINK,) * 2), short)
+        self.assertIn("| SP | Kimi-K3.1 | AMD | ✗; open [#21](%s21) | open [#21](%s21) | a reader's decision |" % ((self.LINK,) * 2), short,
                       "a change that names no pull request")
         self.assertEqual((short.count(reason), short.count("glm-5.3: PD on MI355X")), (0, 0), "neither the reasons nor the titles")
         self.assertIn("- 6 cells changed, more than a report has room to give with their evidence: they are given with their pull "
@@ -1533,14 +1610,20 @@ class ModelSupportTest(unittest.TestCase):
                       "PD · GLM-5.3-Flash · AMD; SP · GLM-5.3-Flash · AMD.", named)
         self.assertIn("they are given by name, and marked in the tables here", named)
         self.assertTrue(len(named) < len(short) < len(whole))
+        with mock.patch.object(model_support, "BLOCK_MAX", len(named) - 1):
+            counted = model_support.render(state, dash)
+        self.assertNotIn("Changed:", counted)
+        self.assertIn("**Progress since 2026-11-25 00:00 UTC (the repository's table):** 6 cells changed.", counted)
+        self.assertIn("they are marked in the tables, and not listed here", counted)
+        self.assertLess(len(counted), len(named))
         cells = {k: model_support.cell_text(v) for k, v in dash.cells.items()}
-        for block in (whole, short, named):
+        for block in (whole, short, named, counted):
             got = model_support.read_report("# report\n\n" + block, self.tiny())
             self.assertEqual(({k: model_support.cell_text(v) for k, v in got["cells"].items()}, block.count(model_support.NEW + " |")),
                              (cells, 6), "the tables are whole whatever the changes are given with, each changed cell marked")
             self.assertIn("| NVIDIA | 1 (-1) | 2 (+1) | 1 (+1) | 0 (-1) | 0 |", block)
         with mock.patch.object(model_support, "BLOCK_MAX", 10):
-            self.assertEqual(model_support.render(state, dash), named, "what nothing fits in is given at its shortest")
+            self.assertEqual(model_support.render(state, dash), counted, "what nothing fits in is given at its shortest")
         # The seed's own table with every cell of a platform changed: far more than a scan changes, and it still fits.
         big, s = model_support.start(model_support.load_store())
         for m, p, f in [k for k in big.keys() if k[1] == "amd" and model_support.status(big.cell(k)) != "na"]:
@@ -1581,8 +1664,8 @@ class ModelSupportTest(unittest.TestCase):
             written = Path(report).read_text(encoding="utf-8")
             self.assertEqual(written.count(model_support.OPEN), 1)
             self.assertIn("## 5. Model support dashboard\n\n%s pulls=" % model_support.OPEN, written)
-            self.assertIn("| PD | Kimi-K3.1 | AMD | draft #20 | open #20 | [#20](https://redirect.github.com/o/fw/pull/20); ready for review "
-                          "/ it says |", written, "a | in the reason ends no cell")
+            self.assertIn("| PD | Kimi-K3.1 | AMD | draft [#20](%s20) | open [#20](%s20) | [#20](%s20); ready for review / it says |"
+                          % ((self.LINK,) * 3), written, "a | in the reason ends no cell")
             self.assertTrue(written.rstrip().endswith("a log that could not be read, a source that was left out. -->"), "the rest is left as it was")
             self.assertEqual(run("render", "--state", state, "--into", report)[0], 0)
             self.assertEqual(Path(report).read_text(encoding="utf-8"), written, "written again, it is the same")

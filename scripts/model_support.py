@@ -464,6 +464,9 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
                 cell = parse_cell(text_, dash.repos)
             except Unreadable as e:
                 raise Unreadable("its %s, %s / %s / %s: %s" % (NAME, model["name"], platform["name"], dash.name("feature", f), e))
+            if key in seen:
+                raise Unreadable("its %s has the cell of %s / %s / %s twice: a column is under another's name" % (
+                    NAME, model["name"], platform["name"], dash.name("feature", f)))
             seen.add(key)
             if cell:
                 cells[key] = cell
@@ -516,12 +519,17 @@ def one_line(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "/")
 
 
+_BARE_REF = re.compile(r"(?<![\w`/\[#])((?:[\w.-]+/[\w.-]+)?#\d+)\b(?![\]`])")
+
+
 def public(text: str) -> str:
     """Words from outside the dashboard (a pull request's title, a reader's reason, an error) as a line of the report
     gives them: on one line, and with nothing that GitHub or the next scan would take for markup of the report's own.
     A title that held the dashboard's closing marker would end the block there, and no report with it would read
-    back; one that opened a comment or a <details> would hide the table from whoever reads the issue."""
-    return one_line(text).replace("<", "&lt;").replace("-->", "--&gt;")
+    back; one that opened a comment or a <details> would hide the table from whoever reads the issue. A bare #n is
+    written as code: in an issue of InferPilot's repository GitHub reads it as that repository's own #n, links
+    it there and adds a mention to it, and owner/repo#n adds one upstream, with every report."""
+    return _BARE_REF.sub(r"`\1`", one_line(text).replace("<", "&lt;").replace("-->", "--&gt;"))
 
 
 def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> str:
@@ -544,6 +552,12 @@ def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> 
     return "; ".join(s for s in said_ if s) or "not recorded"
 
 
+def named(dash: Dashboard, l: dict) -> str:
+    """A lead as a line of the report names it: its pull request or commit as a link, like every one in the section.
+    (The long lists, of the leads a report drops, name each by its number, which `public` writes as code.)"""
+    return l["as"] if l["kind"] == "check" else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
+
+
 def signed(n: int) -> str:
     return " (%+d)" % n if n else ""
 
@@ -559,11 +573,13 @@ def against(state: dict) -> str:
 def render(state: dict, dash: Dashboard) -> str:
     """Section 5 of the daily report, between the dashboard's two markers: what it is, what changed since the
     dashboard the scan started from, each platform's counts, and the tables, which the next scan reads back. It
-    takes BLOCK_MAX characters of the report at most, where the tables and the leads leave room for that: the cells
-    that changed are given with their evidence whole when that fits, else with their pull requests alone, else by
-    name. However many cells change, the report still fits in an issue, and the tables and the leads are whole."""
+    takes BLOCK_MAX characters of the report at most, while the tables leave room for that: the cells that changed
+    are given with their evidence whole when that fits, else with their pull requests alone, else by name, else
+    by their number. The tables are whole whatever it takes, since the next scan goes on from them, and they grow
+    with the pull requests the cells cite: what the section takes is printed (`chars`), and the report's other
+    sections have the rest of what an issue holds."""
     block = ""
-    for level in (0, 1, 2):
+    for level in (0, 1, 2, 3):
         block = _render(state, dash, level)
         if len(block) <= BLOCK_MAX:
             break
@@ -571,7 +587,7 @@ def render(state: dict, dash: Dashboard) -> str:
 
 
 def _render(state: dict, dash: Dashboard, level: int) -> str:
-    """render, with the cells that changed given whole (level 0), short (1) or by name (2)."""
+    """render, with the cells that changed given whole (level 0), short (1), by name (2) or by their number (3)."""
     changed = changes(state, dash)
     marked = {c["key"] for c in changed}
     base_from = state.get("base_from") or "the repository's table"
@@ -590,8 +606,14 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
     # long, and the count of leads alone does not bound what the report carries. The rest are named and dropped.
     open_leads, crowded, kept = [], [], []
     for l in undecided(state):
-        text = l["ref"] if l["kind"] == "check" else "%s=%s" % (l["as"], ",".join(
-            "/".join((c["model"], c["platform"], c["feature"])) for c in l["cells"] if not c.get("decided")))
+        # A changed check goes with the commits that changed it: the next scan's commits begin after them, and
+        # another change to the same check would else be all a reader is shown of it.
+        if l["kind"] == "check":
+            shas = ",".join(c["sha"] for c in l.get("commits", [])[:5])
+            text = l["ref"] + ("@" + shas if shas else "")
+        else:
+            text = "%s=%s" % (l["as"], ",".join(
+                "/".join((c["model"], c["platform"], c["feature"])) for c in l["cells"] if not c.get("decided")))
         if sum(len(k) + 2 for k in kept) + len(text) > LEADS_MAX:
             crowded.append(l)
         else:
@@ -627,10 +649,11 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         for c in changed:
             m, p, f = c["key"]
             out.append("| %s | %s | %s | %s | %s | %s |" % (
-                dash.name("feature", f), dash.name("model", m), dash.name("platform", p), cell_text(c["was"]) or "empty",
-                cell_text(c["now"]) or "empty", evidence(c, state, dash, whole=level == 0)))
+                dash.name("feature", f), dash.name("model", m), dash.name("platform", p),
+                cell_text(c["was"], "; ", dash.linked) or "empty", cell_text(c["now"], "; ", dash.linked) or "empty",
+                evidence(c, state, dash, whole=level == 0)))
         out.append("")
-    elif changed:
+    elif changed and level == 2:
         out += ["Changed: %s." % "; ".join(" · ".join((dash.name("feature", f), dash.name("model", m), dash.name("platform", p)))
                                          for m, p, f in (c["key"] for c in changed)), ""]
     for g in dash.groups:
@@ -647,15 +670,16 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         out.append("")
     notes = list(state.get("notes", []))
     if changed and level:
-        notes.append("%d cells changed, more than a report has room to give with their evidence: they are given %s here, "
-                     "and the scan's own record has each with what shows it." % (
-                         len(changed), "with their pull requests alone" if level == 1 else "by name, and marked in the tables"))
+        notes.append("%d cells changed, more than a report has room to give with their evidence: they are %s here, "
+                     "and the scan's own record has each with what shows it." % (len(changed), (
+                         "given with their pull requests alone", "given by name, and marked in the tables",
+                         "marked in the tables, and not listed")[level - 1]))
     if crowded:
         notes.append("%d lead%s the report has no room to carry %s dropped: %s%s." % (
             len(crowded), "" if len(crowded) == 1 else "s", "was" if len(crowded) == 1 else "were",
             ", ".join(l["ref"] for l in crowded[:60]), " and %d more" % (len(crowded) - 60) if len(crowded) > 60 else ""))
     if open_leads:
-        shown = [l["as"] if l["kind"] == "check" else entry_text(parse_entry(l["as"], dash.repos), dash.linked) for l in open_leads[:10]]
+        shown = [named(dash, l) for l in open_leads[:10]]
         notes.append("%d lead%s not decided in this scan and %s over to the next: %s%s." % (
             len(open_leads), " was" if len(open_leads) == 1 else "s were", "goes" if len(open_leads) == 1 else "go",
             ", ".join(shown), " and %d more" % (len(open_leads) - 10) if len(open_leads) > 10 else ""))
@@ -769,7 +793,7 @@ def refresh_pulls(dash: Dashboard, state: dict, fetch=None) -> bool:
             pull = fetch(full, number)
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):
-                state["notes"].append("%s#%d is not on GitHub any more (HTTP %d): its cells keep it as it was." % (full, number, e.code))
+                state["notes"].append("`%s#%d` is not on GitHub any more (HTTP %d): its cells keep it as it was." % (full, number, e.code))
                 continue
             state["notes"].append("GitHub could not be read (HTTP %d) for %d of the %d pull requests the dashboard cites as not "
                                   "merged: their cells show them as of %s." % (e.code, len(todo) - n, len(todo),
@@ -866,11 +890,14 @@ def cell_of(dash: Dashboard, key) -> dict:
 
 
 def still_open(dash: Dashboard, keys, entry: dict | None = None) -> list:
-    """Of these cells, those a pull request or commit could still change: not supported yet, and not citing it."""
+    """Of these cells, those a pull request or commit could still change: not supported yet, and not citing it. A
+    cell that cites a pull request as open, or as merged into another branch, does not cite its commit on main:
+    the same number in a commit of main is news for that cell."""
     out = []
     for key in keys:
         cell = dash.cell(key)
-        cites = entry is not None and any(e["kind"] not in ("refused", "na") and ref(e) == ref(entry) for e in cell)
+        cites = entry is not None and any(e["kind"] not in ("refused", "na") and ref(e) == ref(entry)
+                                          and (on_main(e) or not on_main(entry)) for e in cell)
         if status(cell) not in ("supported", "na") and not cites:
             out.append(cell_of(dash, key))
     return out
@@ -980,10 +1007,13 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = Tr
     that are still open. A pull request among them takes the state GitHub has now; one that closed is no lead."""
     out, pull_of = [], pull_of or get_pull
     for name, keys in carried.items():
-        if name.startswith("check:"):
-            feature = [f for f in dash.features if f["id"] == name[len("check:"):]]
+        if name.startswith("check:"):  # check:<feature>, or check:<feature>@<commit>,<commit> with what changed it
+            ident, _, shas = name[len("check:"):].partition("@")
+            feature = [f for f in dash.features if f["id"] == ident]
             if feature and refused_cells(dash, feature[0]["id"]):
-                out.append(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since"))
+                out.append(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since", "", [
+                    {"sha": s, "subject": "listed by an earlier scan, which did not decide it", "files": list(feature[0].get("checks", []))}
+                    for s in shas.split(",") if re.fullmatch(r"[0-9a-f]{7,40}", s)]))
             continue
         try:
             entry = parse_entry(name, dash.repos)
@@ -1025,6 +1055,9 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
                 continue
             have = {(c["model"], c["platform"], c["feature"]) for c in known["cells"]}
             known["cells"] += [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) not in have]
+            if l.get("commits"):  # a check that changed before and again: the commits of both, the newer first
+                known.setdefault("commits", []).extend(
+                    c for c in l["commits"] if c["sha"] not in {k["sha"] for k in known.get("commits", [])})
 
     main = dash.repos[""]
     commits = None
