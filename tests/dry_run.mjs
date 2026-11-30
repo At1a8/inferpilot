@@ -1594,8 +1594,10 @@ const scenarios = [
       // The moment is not a field the answer must have: an answer without it would be discarded whole (below).
       check(!mustHave(r, 'director:setup').includes('started_utc'), `${mode}: Setup's answer is not discarded for the moment alone: ${mustHave(r, 'director:setup')}`);
       // The task again in the same run directory is another invocation, with a record of its own; the moment is
-      // its date and time of day to the second, however Setup punctuated them.
-      for (const said of ['2026-01-02T03:04:06Z', '2026-01-02 03:04:06', '2026-01-02T03:04:06.250+00:00', '20260102T030406Z']) {
+      // its date and time of day to the second, however Setup punctuated them, where it says that they are UTC:
+      // by the Z the command the role is given prints, by that name, or by an offset of zero.
+      for (const said of ['2026-01-02T03:04:06Z', '2026-01-02 03:04:06 UTC', '2026-01-02T03:04:06.250+00:00', '20260102T030406Z',
+        '20260102_030406Z', '(2026-01-02 03:04:06 GMT)', '20260102T030406-0000', '2026-01-02t03:04:06,5z']) {
         const later = await run({ mode, task: 't' }, { ...silent, ...setupAt(said) }, tool);
         check(record(later, 'verify_engineer:recheck') === `${RUN}/recheck_env.20260102T030406Z.txt`
           && record(later, 'verify_engineer:gpus') === record(later, 'verify_engineer:recheck'),
@@ -1605,13 +1607,21 @@ const scenarios = [
       // So does one whose Setup left the moment out. Either has its run directory, which Setup made and took the
       // machine's lock for: the report is called on it, which says why the run stopped and frees the machine.
       // Null is no moment either, and no wrong answer: one discarded for it would lose the run directory too.
-      for (const said of ['', 'just now', '1767323045', '2026-01-02', undefined, null]) {
+      // A moment that says another zone than UTC, or none, is none: read by its digits, 03:04:05+02:00 would be
+      // 03:04:05Z, which is two hours later, and the two invocations would write under one name. Nor is a value
+      // that is no string read by its digits, and none of them is a wrong answer: each stops the run with its
+      // directory and its report.
+      for (const said of ['', 'just now', '1767323045', '2026-01-02', undefined, null,
+        '2026-01-02T03:04:05+02:00', '20260102T030405-0800', '2026-01-02 03:04:05 PST', '2026-01-02T03:04:05Z+02:00', '20260102T030405Z or so',
+        '2026-01-02 03:04:05', '20260102_030405', '2026-01-02T03:04:05+00:30', '2026-01-02T03:04Z',
+        1767323045, 20260102030405, ['20260102T030405Z'], { utc: '20260102T030405Z' }, true]) {
         const bare = await run({ mode, task: 't' }, { ...silent, ...setupAt(said) }, tool);
         const why = bare.result.phases.filter((p) => p.phase === 'Setup' && p.verdict === 'fail').map((p) => p.summary).join(' ');
         const shown = said === undefined ? 'nothing' : JSON.stringify(said);
         check(bare.result.status === 'blocked' && bare.result.stopped_at === 'Setup'
           && !bare.keys.some((k) => /^(implementer|verify_engineer|issue_triager|ci_guardian):/.test(k))
-          && why.includes(`Setup did not say when it began (started_utc: ${JSON.stringify(said || '')})`) && why.includes('this run has no clock'),
+          && why.includes('Setup did not say when it began as a date and a time of day that say they are UTC (date -u +%Y%m%dT%H%M%SZ; '
+            + `started_utc: ${JSON.stringify(said || '')}), and this run has no clock`),
         `${mode}: Setup that says ${shown} for the moment stops the run there: ${ended(bare)}, ${why}`);
         const setups = bare.calls.filter((c) => c.key === 'director:setup');
         const report = bare.calls.find((c) => c.key === 'director:report');
@@ -1620,6 +1630,12 @@ const scenarios = [
         `${mode}: and Setup's answer is kept with its run directory, not asked for again: the report, which frees the machine, is given the reason (${
           shown}): ${setups.length} Setup, ${report ? `report on ${report.ins.run_dir}` : 'no report'}`);
       }
+      // What Setup gave instead can be anything, of any length: the reason shows the start of it, and goes whole.
+      const long = await run({ mode, task: 't' }, { ...silent, ...setupAt({ said: 'z'.repeat(900) }) }, tool);
+      const longWhy = long.result.phases.filter((p) => p.phase === 'Setup' && p.verdict === 'fail').map((p) => p.summary).join(' ');
+      check(long.result.status === 'blocked' && longWhy.includes(`started_utc: {"said":"${'z'.repeat(108)}...), and this run has no clock`)
+        && longWhy.endsWith('would have no record of its own'),
+      `${mode}: a long value for the moment is cut in the reason, which goes whole: ${ended(long)}, ${longWhy.length} characters`);
       // InferPilot's runner has a clock: the record is named by it, a limit comes with its moment, and Setup is
       // not held to say when it started, nor believed over the clock where it does.
       const runner = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, { ...silent, ...setupAt('just now') });
@@ -1632,17 +1648,22 @@ const scenarios = [
         `${mode}: and every limit comes with the moment it ends: ${timed.map((c) => `${c.key} ${c.ins.deadline_utc}`).join(', ')}`);
       check(!mustHave(runner, 'director:setup').includes('started_utc'), `${mode}: with a clock, Setup's answer need not say when it started: ${mustHave(runner, 'director:setup')}`);
       // A Setup that says null for the moment has given none, which a run with a clock never reads: the answer
-      // is kept, and the run goes on with the run directory it names.
-      const nulled = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, { ...silent, ...setupAt(null) });
-      const nulledAs = record(nulled, 'verify_engineer:recheck') || '';
-      check(nulled.result.status === 'ready_for_review' && nulled.calls.filter((c) => c.key === 'director:setup').length === 1
-        && new RegExp(`^${RUN}/recheck_env\\.[0-9a-z]+\\.txt$`).test(nulledAs),
-      `${mode}: under the runner a Setup that says null for the moment is not asked again, and the run goes on: ${ended(nulled)}, ${nulledAs}`);
+      // is kept, and the run goes on with the run directory it names. So is one that gives a number, a list, or
+      // a moment in another zone.
+      for (const said of [null, 1767323045, ['20260102T030405Z'], '2026-01-02T03:04:05+02:00']) {
+        const kept = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, { ...silent, ...setupAt(said) });
+        const keptAs = record(kept, 'verify_engineer:recheck') || '';
+        check(kept.result.status === 'ready_for_review' && kept.calls.filter((c) => c.key === 'director:setup').length === 1
+          && new RegExp(`^${RUN}/recheck_env\\.[0-9a-z]+\\.txt$`).test(keptAs),
+        `${mode}: under the runner a Setup that says ${JSON.stringify(said)} for the moment is not asked again, and the run goes on: ${
+          ended(kept)}, ${keptAs}`);
+      }
     }
     // A feature or a perf run makes no check on main and writes no such record: its Setup is not held to say when
-    // it began, and the run goes on whatever it said, null among it.
+    // it began, and the run goes on whatever it said: null, a number, an object or a moment in another zone.
     for (const mode of ['feature', 'perf']) {
-      for (const how of [setupAt('just now'), setupAt(undefined), setupAt(null)]) {
+      for (const how of [setupAt('just now'), setupAt(undefined), setupAt(null), setupAt(1767323045), setupAt({ utc: '20260102T030405Z' }),
+        setupAt('2026-01-02T03:04:05+02:00')]) {
         const r = await run({ mode, task: 't', agent_timeout_ms: 7200000 }, how, tool);
         const limited = r.calls.filter((c) => c.ins.time_limit_min > 0);
         check(r.result.status === 'ready_for_review' && limited.length >= 2 && limited.every((c) => !('deadline_utc' in c.ins))
@@ -1703,7 +1724,8 @@ const scenarios = [
     const setupDoc = role('director', 'setup');
     check(setupDoc.includes('"started_utc": "<YYYYMMDDTHHMMSSZ>"')
       && setupDoc.includes('`started_utc` is the moment this call began: read it with your first command (`date -u +%Y%m%dT%H%M%SZ`) and give it in every answer that names a run directory.')
-      && setupDoc.includes('An issue or a ci run without a clock stops at Setup where the answer gives no date and time of day for it.'),
+      && setupDoc.includes('An issue or a ci run without a clock stops at Setup where the answer gives no date and time of day for it, or gives '
+        + 'them without the `Z` that says they are UTC: give the line the command prints, as it prints it.'),
     'roles/director.md PHASE=setup says when Setup began, and what a run without a clock does with it');
   }],
   ['feature: a work package that never passes is rolled back', async () => {

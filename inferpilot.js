@@ -120,6 +120,8 @@ const num = { type: 'number' };
 const obj = { type: 'object' };
 const arr = (items) => (items ? { type: 'array', items } : { type: 'array' });
 const strs = arr(str);
+// Any JSON value: a field an answer is not to be discarded for, whatever it gives there (started_utc).
+const any = { type: ['string', 'number', 'boolean', 'object', 'array', 'null'] };
 // The clock, where this script has one: null where it has none. Claude Code's Workflow tool keeps it from a
 // workflow script, since a run that tool resumes replays the script and would read another time: Date.now() and
 // new Date() throw there, as Math.random() does. InferPilot's runner has a clock. Nothing else here reads it, and
@@ -136,11 +138,17 @@ function clockMs() {
 }
 const STARTED_MS = clockMs();
 // A moment an agent gave, as it goes into a file's name: its date and its time of day to the second
-// (20261129T142355Z), however it punctuated them (2026-11-29T14:23:55.120Z, 2026-11-29 14:23:55); '' for
-// anything else.
+// (20261129T142355Z), however it punctuated them (2026-11-29T14:23:55.120Z, 2026-11-29 14:23:55 UTC); '' for
+// anything else. The moment says that it is UTC: by the Z the command gives it (date -u +%Y%m%dT%H%M%SZ), by
+// that name, or by an offset of zero. One that says another zone, or none, is not read by its digits:
+// 03:04:05+02:00 would be 03:04:05Z, which is two hours later, and the two invocations would write under one
+// name. Nor is a number or a list read by its digits: only a string is a moment. The pattern: the date, the
+// time of day, a fraction of a second, what says UTC, and nothing after it.
 const stampOf = (v) => {
-  const m = /^(\d{8})T?(\d{6})/.exec(String(v == null ? '' : v).replace(/[^0-9A-Za-z]/g, ''));
-  return m ? `${m[1]}T${m[2]}Z` : '';
+  if (typeof v !== 'string' || v.length > 64) return '';
+  const m = /^[^0-9A-Za-z]*(\d{4})[^0-9A-Za-z]*(\d{2})[^0-9A-Za-z]*(\d{2})(?:[^0-9A-Za-z]*T)?[^0-9A-Za-z]*(\d{2})[^0-9A-Za-z]*(\d{2})[^0-9A-Za-z]*(\d{2})(?:[.,]\d+)?[^0-9A-Za-z+-]*(?:Z|UTC|GMT|[+-]00(?:[^0-9A-Za-z]?00)?)[^0-9A-Za-z]*$/i
+    .exec(v);
+  return m ? `${m[1]}${m[2]}${m[3]}T${m[4]}${m[5]}${m[6]}Z` : '';
 };
 // A word for a POSIX shell, in a command the user is given to paste.
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`);
@@ -880,8 +888,9 @@ const SETUP = S({
   import_rejected: str,
   // the moment Setup began (date -u +%Y%m%dT%H%M%SZ). A run without a clock names what this invocation writes by
   // it, and stops at Setup without it where the run has such a thing to write (setup); one with a clock does
-  // not read it. Not among the fields an answer must have, and null for it is none, not a wrong answer: see there
-  started_utc: { type: ['string', 'null'] },
+  // not read it. Not among the fields an answer must have, and of no one type: an answer is not discarded for
+  // what it gives here, which setup judges once it has the run directory (see there)
+  started_utc: any,
 }, ['lock', 'run_dir', 'baseline_status', 'gpu_ids']);
 // workload_gap: the task's client does not run the scenarios the source measured its gain on; the run asks.
 // perf_cost: perf_claim is a cost the user stated (a bound), not a gain: it is the claim on any client.
@@ -1743,10 +1752,10 @@ async function setup(requireBaseline) {
   enter('Setup');
   // A run without a clock names what this invocation writes by the moment Setup began (clockMs). The fix of an
   // issue or a ci task is checked on the latest main under that name (recheckOnMain), so such a run does not go
-  // on unless its Setup says it. The answer is not held to it as a field it must have, and null is taken for
-  // none (SETUP): an answer discarded for either would be discarded whole, its run directory with it, and the
-  // run would end with no report, and with the machine lock that Setup took still held, also where the run has
-  // a clock and never reads the field. The run directory is kept first, and the moment looked for after.
+  // on unless its Setup says it. The answer is not held to it by its schema, as a field it must have or as a
+  // value of one type (SETUP): an answer discarded for that would be discarded whole, its run directory with it,
+  // and the run would end with no report, and with the machine lock that Setup took still held, also where the
+  // run has a clock and never reads the field. The run directory is kept first, and the moment looked for after.
   const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];
   // The caller's word on the model goes to Setup with the rest of the task: the run's record of its inputs has
   // it, and a retry is matched on it. Setup still says what it finds itself (below).
@@ -1802,7 +1811,10 @@ async function setup(requireBaseline) {
   if (needsStart) {
     RECHECK_ENV_ID = stampOf(s.started_utc);
     if (!RECHECK_ENV_ID) {
-      note('Setup', 'fail', `Setup did not say when it began (started_utc: ${JSON.stringify(s.started_utc == null ? '' : s.started_utc)}), `
+      // What Setup gave instead, which can be anything (SETUP): shown cut, so that the reason goes whole.
+      const said = JSON.stringify(s.started_utc == null ? '' : s.started_utc);
+      note('Setup', 'fail', 'Setup did not say when it began as a date and a time of day that say they are UTC (date -u +%Y%m%dT%H%M%SZ; '
+        + `started_utc: ${said.length > 120 ? `${said.slice(0, 117)}...` : said}), `
         + 'and this run has no clock to name its records by: the check of the fix on the latest main would have no record of its own');
       return false;
     }

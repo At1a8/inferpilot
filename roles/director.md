@@ -297,7 +297,8 @@ Claude Code's Workflow tool has no clock of its own, which that tool keeps from 
 what this invocation writes by yours: the record that the check of a fix on the latest main makes of
 the image (`RUN_DIR/recheck_env.<moment>.txt`), which a retry of the task in the same run directory
 must not take for its own. An issue or a ci run without a clock stops at Setup where the answer
-gives no date and time of day for it.
+gives no date and time of day for it, or gives them without the `Z` that says they are UTC: give the
+line the command prints, as it prints it.
 
 An issue or a ci task with a `model_path` adds `"text_model": true | false` (step 4). A feature or a
 perf task adds `"baseline_accuracy": [{"set": "gsm8k", "score": 0.901, "questions": 1319}]`, one entry
