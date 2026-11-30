@@ -5181,7 +5181,8 @@ const scenarios = [
     for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
       ['director', 'model_support.py render'],
       // the reports a dashboard goes on from where the previous one has none: those shared, saved as files
-      ['scout', 'daily_report.py shared --out-dir RUN_DIR/shared'], ['dispatcher', 'daily_report.py shared --out-dir RUN_DIR/shared'],
+      ['scout', 'daily_report.py shared --out-dir "$(mktemp -d)"'], ['scout', 'move the shared reports you saved into it as `RUN_DIR/shared/`'],
+      ['scout', 'When that command fails, scan nothing'], ['dispatcher', 'which the scout saved when it started (`RUN_DIR/shared/*.md`)'],
       ['scout', 'whose account can write there'], ['director', 'whose account cannot write to the repository']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);

@@ -16,18 +16,20 @@ The previous report is the newer of two: the newest scan under `exp_root` (its `
 `task_queue.md` for a scan from before daily reports; its directory name is its UTC start), and the
 newest report shared in InferPilot's repository, by a scan's director or by a human whose account can
 write there (anyone can open an issue, and the script passes over the others'), which every
-container sees: `python3 <inferpilot_dir>/scripts/daily_report.py latest` prints its date, URL,
-`age_hours` and body (`{}` when there is none). Take the one whose scan started later: a local one's
-start is its directory name, a shared one's is the end of the window in its header (`→ <YYYY-MM-DD
-HH:MM>`, UTC). Take the scan under `exp_root` when the two started at the same time, or when the
+container sees. Read the shared ones first, once: `python3 <inferpilot_dir>/scripts/daily_report.py
+shared --out-dir "$(mktemp -d)"` saves the last five as files and prints them, the newest first, each
+with its date, URL, `age_hours` and `path` (`[]` when there is none). Take the one whose scan started
+later: a local one's start is its directory name, a shared one's is the end of the window in its
+header (`→ <YYYY-MM-DD HH:MM>`, UTC). Take the scan under `exp_root` when the two started at the same time, or when the
 shared report's header does not say. Another container may have scanned since this one last did, on
 the same day too: the model support dashboard goes on from the previous report, and from an older one
 it would lose the cells and the leads the newer one decided.
 
-When `latest` ends with exit 6, it cannot tell whose issues are reports, and so not which report is
-the last: GitHub says what an account may do in the repository only to a `GITHUB_TOKEN` that can
-write there. Scan nothing then, since the scan would go on from an older report and its own would
-take the newer one's place: create nothing and return `lock: "blocked"`, `run_dir: ""`,
+When that command fails, scan nothing: without the shared reports the scan would go on from an older
+report, or from the table as it started, and its own report would take the newer one's place. Exit
+6: it cannot tell whose issues are reports, and so not which report is the last (GitHub says what an
+account may do in an organization's repository only to a `GITHUB_TOKEN` that can write there). Any
+other failure: GitHub could not be read. Create nothing and return `lock: "blocked"`, `run_dir: ""`,
 `candidates_path: ""`, with what the script said in `notes`.
 
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
@@ -39,8 +41,9 @@ take the newer one's place: create nothing and return `lock: "blocked"`, `run_di
    machine first — one InferPilot task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire
    --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another
    task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, with
-   the holder in `notes`. Otherwise create `RUN_DIR`, and copy the previous report into it as
-   `RUN_DIR/previous_report.md` when there is one: the dispatcher marks what changed against it. Record
+   the holder in `notes`. Otherwise create `RUN_DIR`, move the shared reports you saved into it as
+   `RUN_DIR/shared/`, and copy the previous report into it as `RUN_DIR/previous_report.md` when there
+   is one: the dispatcher marks what changed against it. Record
    the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
    <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code
    and GitHub, so an older image does not stop it.
@@ -82,10 +85,8 @@ take the newer one's place: create nothing and return `lock: "blocked"`, `run_di
      dashboard among them all, by the time each was read. A scan whose Dispatch failed leaves a
      partial report, and a report from before the dashboard has none: after
      `RUN_DIR/previous_report.md` give, in any order, the `daily_report.md` of the scans before it
-     under `exp_root` and the last reports shared, which `python3
-     <inferpilot_dir>/scripts/daily_report.py shared --out-dir RUN_DIR/shared` saves there
-     (`RUN_DIR/shared/*.md`: the same reports `latest` answered for, which is why it answers only
-     when it can for all of them). Only when none of them has a dashboard does it start from the
+     under `exp_root` and the last reports shared, as you saved them when you started
+     (`RUN_DIR/shared/*.md`). Only when none of them has a dashboard does it start from the
      repository's table, and its first line says which it started from: when that is the repository's
      table although a report has the dashboard, run it again with that report given, before you
      decide anything.
@@ -104,8 +105,10 @@ take the newer one's place: create nothing and return `lock: "blocked"`, `run_di
      their pull request brought (a revert may be undone again, or take back a part), set each cell
      that changed as main has it, with `--lead <id>`, and skip the lead for those main still has. A
      `pin` lead lists every cell of a feature kept in another repository: read what that repository
-     got between the two commits (the lead gives GitHub's comparison of them; its API is
-     `/repos/<repo>/compare/<old>...<new>`), and decide the cells in the same way.
+     got or lost with each step of the pin (the lead gives GitHub's comparison for each; its API is
+     `/repos/<repo>/compare/<old>...<new>`), and decide the cells in the same way. A pull request of
+     that repository counts as supported (`mono#n`) only when the pinned commit has it; one that
+     merged there since is `merged mono#n into <branch>` until then.
    - A cell you decided: `python3 <inferpilot_dir>/scripts/model_support.py set --state
      RUN_DIR/model_support.json --model "<model>" --platform <platform> --feature "<feature>" --cell
      '<its entries, apart by ;>' --why '<one line: the test, the recipe or the check that shows it>'`.

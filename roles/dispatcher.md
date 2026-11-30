@@ -31,9 +31,8 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to the
    next scan (with `--no-github`, when that fails as well, it is the dashboard as it was); say so in
    the report's Notes. Either way give it, after `RUN_DIR/previous_report.md`, the reports before that
-   one as the scout's step 4 has them, in any order: the last ones shared (`RUN_DIR/shared/*.md`; where
-   the scout saved none, `python3 <inferpilot_dir>/scripts/daily_report.py shared --out-dir
-   RUN_DIR/shared` does) and the `daily_report.md` of the scans before under `exp_root`. It goes on
+   one as the scout's step 4 has them, in any order: the last ones shared, which the scout saved when it
+   started (`RUN_DIR/shared/*.md`), and the `daily_report.md` of the scans before under `exp_root`. It goes on
    from the newest dashboard among them: its first line says which report it started from, and one
    that starts from the repository's table though a report has the dashboard loses what was decided
    since. `scout_notes` is what the

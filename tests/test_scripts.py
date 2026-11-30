@@ -502,17 +502,23 @@ class DailyReportTest(unittest.TestCase):
                 "html_url": "https://github.com/At1a8/inferpilot/issues/%d" % number, "author_association": author,
                 "user": {"login": login}, "body": ("q\n" + daily_report.MARKER) if marker else "unrelated"}
 
-    def github(self, issues, permissions, denied=0):
-        """daily_report.get scripted: the repository's issues, and what an account may do there (admin, write, read,
-        none) for those GitHub answers for; `denied`: the HTTP status it gives a token that may not ask."""
+    def github(self, issues, permissions=None, denied=0, owner="Organization"):
+        """daily_report.get scripted: the repository's issues, a page of 100 at a time; whose it is (an
+        organization's, or a person's: "User"); and what an account may do there (admin, write, read, none) for
+        those GitHub answers for. `denied`: the HTTP status it gives a token that may not ask. What was asked for,
+        apart from the issues, is listed."""
         asked = []
 
         def get(path):
+            if "/issues?" in path:
+                page = int(path.rsplit("page=", 1)[1])
+                return issues[(page - 1) * 100:page * 100]
             if "/collaborators/" not in path:
-                return issues
+                asked.append("whose")
+                return {"full_name": "At1a8/inferpilot", "owner": {"login": "At1a8", "type": owner}}
             login = path.split("/collaborators/")[1].split("/")[0]
             asked.append(login)
-            if denied or login not in permissions:
+            if denied or login not in (permissions or {}):
                 raise daily_report.urllib.error.HTTPError("https://api.github.com", denied or 404, "no", {}, None)
             return {"permission": permissions[login], "user": {"login": login}}
         return get, asked
@@ -521,8 +527,8 @@ class DailyReportTest(unittest.TestCase):
         """Anyone can open an issue in a public repository, titled and marked like a report, of any date, and change
         it afterwards. A scan goes on from the report it finds, and its model support dashboard is kept in the
         reports alone: an issue of an account that cannot write to the repository is no report, whatever it says.
-        Who that is GitHub says: the owner, and of the owner's organization and the collaborators those it has
-        given the right, which is not every one of them."""
+        Who that is GitHub says: the owner; every collaborator of a repository a person owns; and in an
+        organization's, of its members and the collaborators those it has given the right, which is not every one."""
         theirs = [self.issue(30, "2099-01-01", author="NONE", login="stranger"), self.issue(29, "2026-11-28", author="CONTRIBUTOR", login="helper"),
                   self.issue(28, "2026-11-27", author="FIRST_TIME_CONTRIBUTOR", login="newcomer"),
                   {k: v for k, v in self.issue(27, "2026-11-26").items() if k != "author_association"},
@@ -537,8 +543,8 @@ class DailyReportTest(unittest.TestCase):
             get, asked = self.github(theirs + [self.issue(8, "2026-11-21", author=author, login=login), self.issue(7, "2026-11-20")], may)
             with mock.patch.object(daily_report, "get", get):
                 self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 8 if counts else 7, (author, login))
-            self.assertEqual(asked, ["colleague", "triager", "reader"] + ([] if author == "OWNER" else [login]),
-                             "the owner is not asked about, a stranger neither, and each of the others once")
+            self.assertEqual(asked, ["whose", "colleague", "triager", "reader"] + ([] if author == "OWNER" else [login]),
+                             "whose repository it is, once; the owner is not asked about, a stranger neither, and each of the others once")
         get, asked = self.github(theirs, may)
         with mock.patch.object(daily_report, "get", get):
             self.assertEqual(daily_report.latest("At1a8/inferpilot"), {}, "none of them is a report")
@@ -548,10 +554,22 @@ class DailyReportTest(unittest.TestCase):
         get, asked = self.github(twice, may)
         with mock.patch.object(daily_report, "get", get):
             self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [9, 8])
-        self.assertEqual(asked, ["committer"])
+        self.assertEqual(asked, ["whose", "committer"])
+        # A repository that a person owns has the owner and collaborators, who all can write: nobody is asked about,
+        # with whatever token, or with none.
+        mine = [self.issue(9, "2026-11-22", author="COLLABORATOR", login="triager"), self.issue(8, "2026-11-21", author="NONE", login="stranger"),
+                self.issue(7, "2026-11-20")]
+        for status in (0, 401, 403):
+            get, asked = self.github(mine, may, status, owner="User")
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose"]), status)
+        # (Only a collaborator is taken so: whatever else GitHub calls an account there is asked about.)
+        get, asked = self.github(mine + [self.issue(6, "2026-11-19", author="MEMBER", login="colleague")], may, owner="User")
+        with mock.patch.object(daily_report, "get", get):
+            self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose", "colleague"]))
         # GitHub answers a token that can itself write there. Without one it does not say, and where such an
-        # account's issue would be the answer, which report is the last cannot be told: an older one in its place
-        # would start a scan from a dashboard that the newer one has moved on from.
+        # account's issue would be among the last reports, which report is the last cannot be told: an older one in
+        # its place would start a scan from a dashboard that the newer one has moved on from.
         for status in (401, 403):
             get, asked = self.github(twice + [self.issue(5, "2026-11-19", author="COLLABORATOR", login="admin"), self.issue(4, "2026-11-18")], may, status)
             with mock.patch.object(daily_report, "get", get), self.assertRaisesRegex(
@@ -561,8 +579,7 @@ class DailyReportTest(unittest.TestCase):
             # newest carries no dashboard, and those are not known.
             get, asked = self.github([self.issue(10, "2026-11-23")] + twice, may, status)
             with mock.patch.object(daily_report, "get", get):
-                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 1)], [10])
-                self.assertEqual(asked, [], "nobody is asked about whose issue is beyond what was asked for")
+                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 1)], [10], "the one asked for is known")
                 for call in (lambda: daily_report.latest("At1a8/inferpilot"), lambda: daily_report.shared("At1a8/inferpilot", 2)):
                     with self.assertRaises(daily_report.Unverified):
                         call()
@@ -570,7 +587,7 @@ class DailyReportTest(unittest.TestCase):
             owners = [self.issue(20 + n, "2026-11-2%d" % (3 + n)) for n in range(daily_report.LAST)]
             get, asked = self.github(owners + twice, may, status)
             with mock.patch.object(daily_report, "get", get):
-                self.assertEqual((daily_report.latest("At1a8/inferpilot")["number"], asked), (24, []))
+                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 24)
             # The command says so with an exit of its own: it read GitHub, and what it read does not say.
             get, asked = self.github(twice, may, status)
             with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
@@ -585,20 +602,20 @@ class DailyReportTest(unittest.TestCase):
     def test_the_last_reports_shared_are_given_newest_first_each_as_a_file(self):
         """The newest report is not always one a scan's dashboard can go on from: a scan whose Dispatch failed
         shares none, but a human may share what it left. The reports before it are there to fall back on."""
-        prs = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": daily_report.MARKER} for k in range(98)]
+        def other(n, day):
+            return {"number": n, "title": "a pull request", "pull_request": {}, "body": daily_report.MARKER, "created_at": "2026-11-%02dT00:00:00Z" % day}
+
         late = self.issue(120, "2026-11-20", created="T09:00:00Z")  # of the 20th, shared after the one of the 22nd
-        first, second = [late, self.issue(119, "2026-11-23")] + prs, [self.issue(8, "2026-11-22"), self.issue(7, "2026-11-21", author="NONE")]
-        with mock.patch.object(daily_report, "get", side_effect=[first, second]) as get:
+        late["created_at"] = "2026-11-24T09:00:00Z"
+        issues = [late, self.issue(119, "2026-11-23")] + [other(1000 + k, 23) for k in range(98)] \
+            + [self.issue(8, "2026-11-22"), self.issue(7, "2026-11-21", author="NONE", login="stranger")]
+        get, asked = self.github(issues)
+        with mock.patch.object(daily_report, "get", get):
             got = daily_report.shared("At1a8/inferpilot")
-        self.assertEqual((get.call_count, [(r["date"], r["number"]) for r in got]),
-                         (2, [("2026-11-23", 119), ("2026-11-22", 8), ("2026-11-20", 120)]), "every page, the latest date first")
-        with mock.patch.object(daily_report, "get", side_effect=[first, second]):
+            self.assertEqual([(r["date"], r["number"]) for r in got], [("2026-11-23", 119), ("2026-11-22", 8), ("2026-11-20", 120)],
+                             "every page, the latest date first")
             self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 2)], [119, 8])
-        with mock.patch.object(daily_report, "get", side_effect=[first, second]) as get:
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", pages=1)], [119, 120], "as many pages as it is given")
-            self.assertEqual(get.call_count, 1)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(daily_report, "get", side_effect=[first, second]), \
-                redirect_stdout(io.StringIO()) as out:
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out:
             rc = daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", str(Path(d, "shared")), "--limit", "2"])
             listed = json.loads(out.getvalue())
             self.assertEqual((rc, [(r["date"], Path(r["path"]).name, "body" in r) for r in listed]),
@@ -609,6 +626,44 @@ class DailyReportTest(unittest.TestCase):
                 redirect_stderr(io.StringIO()) as err:
             self.assertEqual((daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", "/nowhere/at/all"]), out.getvalue()), (1, ""))
             self.assertIn("down", err.getvalue())
+
+    def test_the_issues_are_read_as_far_as_a_report_among_the_last_can_be(self):
+        """The issues come newest first, a hundred at a time, and a repository has any number of them. An issue
+        opened before a day is no report of that day or of a later one: once the last reports asked for are found
+        and the issues go back beyond the day of the oldest of them, no issue further on can be among them. Where
+        the reading cannot get that far, the answer is not known, and is not given as if it were."""
+        def other(n, day):
+            return {"number": n, "title": "an issue", "body": "", "created_at": "2026-%02d-%02dT00:00:00Z" % (10 + (day > 0), day or 31)}
+
+        calls = []
+
+        def paged(issues):
+            get, _asked = self.github(issues)
+            return lambda path: calls.append(path) or get(path)
+
+        # Two reports on the first page, then pages of other issues, all opened in November: for the last two reports
+        # the first page is enough only when it goes back beyond the day of the older one.
+        reports = [self.issue(9, "2026-11-25"), self.issue(8, "2026-11-24")]
+        issues = reports + [other(1000 + k, 24) for k in range(98)] + [other(2000 + k, 23) for k in range(100)] + [other(3000 + k, 0) for k in range(150)]
+        for limit, pages_read, numbers in ((2, 2, [9, 8]), (1, 1, [9]), (3, 4, [9, 8]), (0, 4, [9, 8])):
+            del calls[:]
+            with mock.patch.object(daily_report, "get", paged(issues)):
+                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", limit)], numbers, limit)
+            self.assertEqual(len(calls), pages_read, "the last %d: %s" % (limit, calls))
+        # A report shared late, opened after newer ones and dated before them, is found on the way: the reading does
+        # not stop at the first page that holds a report of an older day.
+        late = self.issue(120, "2026-11-20")
+        late["created_at"] = "2026-11-26T09:00:00Z"
+        with mock.patch.object(daily_report, "get", paged([late] + [other(1000 + k, 25) for k in range(99)] + reports)):
+            self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9)
+        # As many pages as it is given, and then it does not know: a newer report may be further on.
+        with mock.patch.object(daily_report, "get", paged(issues)), self.assertRaisesRegex(
+                daily_report.Unverified, "the newest 200 issues of At1a8/inferpilot were read without reaching the 5 last reports"):
+            daily_report.latest("At1a8/inferpilot", pages=2)
+        with mock.patch.object(daily_report, "get", paged(issues)), self.assertRaisesRegex(daily_report.Unverified, "without reaching the end of them"):
+            daily_report.shared("At1a8/inferpilot", pages=3)
+        with mock.patch.object(daily_report, "get", paged(issues)):
+            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 2, pages=2)], [9, 8], "far enough is enough")
 
     def test_repo_from_url(self):
         for url in ("https://github.com/At1a8/inferpilot.git", "git@github.com:At1a8/inferpilot.git", "https://github.com/At1a8/inferpilot"):
@@ -1929,7 +1984,32 @@ class ModelSupportTest(unittest.TestCase):
         model_support.find_leads(dash, state, github=False)
         self.assertEqual(state["notes"], ["The table has rows or columns that the report before did not, 8 cells: what happened to them between "
                                           "2026-11-25 00:00 UTC, when the table was read, and that report could not all be read. Their cells "
-                                          "are the table's."])
+                                          "are the table's, and the next scan reads it again."])
+        # They stay to read. This scan's report has the cells, so the one after it would not know that they were
+        # never read from the table's time: the report carries them, with that time and the table's commit.
+        block = model_support.render(state, dash)
+        cells = "glm/nvidia/pd,glm/nvidia/sp,glm/nvidia/mono,glm/amd/pd,glm/amd/sp,glm/amd/mono,kimi/nvidia/mono,kimi/amd/mono"
+        self.assertEqual(sorted(cells.split(",")), sorted("/".join(k) for k in state["grown"]["keys"]))
+        self.assertIn("<!-- leads: grown:2026-11-25T00:00:00Z@%s=" % ("a" * 40), block)
+        again, s2 = model_support.start(self.tiny(), "# r\n\n%s\n" % block)
+        self.assertEqual((len(s2["grown"]["keys"]), s2["grown"]["as_of"], s2["carried"]),
+                         (8, {"pulls": "2026-11-25T00:00:00Z", "commits": {"o/fw": "a" * 40}, "commits_at": "2026-11-25T00:00:00Z"}, {}),
+                         "though the report has every cell of the table: not a lead, and not lost")
+        del asked[:]
+        with mock.patch.object(model_support, "commits_since", commits_since), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
+            model_support.find_leads(again, s2, repo_dir="/a/checkout", listing=lambda url, retries=0: opened if "o/fw" in url else [],
+                                     pull_of=self.github({82: self.pull(82, "open")}))
+        self.assertEqual(asked[-1], ("a" * 40, "2026-11-25T00:00:00Z"))
+        self.assertEqual(([(l["as"], [c["feature"] for c in l["cells"]]) for l in s2["leads"]], "grown" in s2, s2["notes"]),
+                         ([("open #82", ["pd"]), ("#84", ["sp"])], False, []), "read whole this time: nothing of it goes on")
+        self.assertNotIn("grown:", model_support.render(s2, again))
+        # A shallow checkout that has the report's commit and not the table's older one has not read them whole.
+        dash, state = model_support.start(self.tiny(), report)
+        with mock.patch.object(model_support, "commits_since", lambda *a: []), mock.patch.object(model_support, "lacks", lambda d, c: c == "a" * 40), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
+            model_support.find_leads(dash, state, repo_dir="/a/checkout", listing=lambda url, retries=0: [], pull_of=self.github({}))
+        self.assertEqual(("grown" in state, len(state["notes"])), (True, 1))
 
     def test_another_commit_of_a_repository_the_framework_pins_is_a_lead_for_what_is_kept_there(self):
         """A feature kept in another repository is as the commit of it that the framework pins. The framework's own
@@ -1960,7 +2040,8 @@ class ModelSupportTest(unittest.TestCase):
                              "the cells of the feature kept there, the supported one and the empty one; not those it does not apply to")
             self.assertEqual(dash.as_of["commits"]["o/mono"], "c" * 40, "the dashboard is as of the commit that is pinned now")
             self.assertIn("  L1   pin: the commit of o/mono that o/fw pins  now cccccccccc, where the dashboard was read at bbbbbbbbbb\n"
-                          "         compare https://github.com/o/mono/compare/bbbbbbbbbb...cccccccccc  (python/pyproject_other.toml)\n"
+                          "         compare https://github.com/o/mono/compare/bbbbbbbbbb...cccccccccc\n"
+                          "         pinned in python/pyproject_other.toml\n"
                           "         AMD monokernel · Kimi-K3.1 · AMD (now: mono#3)\n", model_support.worklist(dash, state))
             # Decided like a check, cell by cell; what is left goes on with the two commits, and comes back for those cells.
             model_support.set_cell(dash, state, "kimi", "amd", "mono", "mono#3", "its spec is still registered at the new commit",
@@ -1974,14 +2055,64 @@ class ModelSupportTest(unittest.TestCase):
                              [("pin:mono", ["b" * 40, "c" * 40], ["glm"],
                                "pinned before this scan, and no scan has read it since: cccccccccc, where the dashboard was read at bbbbbbbbbb")],
                              "the same pin is no news, and the lead nobody decided is carried")
-            # The pin moves again before anyone read it: one lead, from where the first began.
+            # The pin moves again before anyone read the first move: one lead, with each step. The cell a reader
+            # decided at the commit before is to read again, and what it is compared with is that commit.
             pin.write_text('deps = ["mono @ git+https://github.com/o/mono.git@%s"]\n' % ("d" * 40))
             run("commit", "-q", "-am", "[Chore] deps: bump the plugin again")
             third, s3 = model_support.start(store, "# r\n\n%s\n" % block)
             model_support.find_leads(third, s3, repo_dir=d, github=False)
             self.assertEqual([(l["ref"], l["range"], sorted(c["model"] for c in l["cells"])) for l in s3["leads"]],
-                             [("pin:mono", ["b" * 40, "d" * 40], ["glm", "kimi"])])
-            self.assertIn("compare/bbbbbbbbbb...dddddddddd", s3["leads"][0]["url"])
+                             [("pin:mono", ["b" * 40, "c" * 40, "d" * 40], ["glm", "kimi"])])
+            self.assertEqual((s3["leads"][0]["compare"], s3["leads"][0]["title"]),
+                             (["https://github.com/o/mono/compare/bbbbbbbbbb...cccccccccc", "https://github.com/o/mono/compare/cccccccccc...dddddddddd"],
+                              "now dddddddddd, where the dashboard was read at bbbbbbbbbb, by way of cccccccccc"))
+            self.assertIn("compare/cccccccccc...dddddddddd", s3["leads"][0]["url"])
+            # It goes back where it was: from the first commit to the last there is nothing to compare, and the step
+            # back is what took from the cell that was decided at the step before.
+            pin.write_text('deps = ["mono @ git+https://github.com/o/mono.git@%s"]\n' % ("b" * 40))
+            run("commit", "-q", "-am", "[Chore] deps: back to the plugin as it was")
+            back, s4 = model_support.start(store, "# r\n\n%s\n" % block)
+            model_support.find_leads(back, s4, repo_dir=d, github=False)
+            self.assertEqual((s4["leads"][0]["range"], s4["leads"][0]["compare"], sorted(c["model"] for c in s4["leads"][0]["cells"])),
+                             (["b" * 40, "c" * 40, "b" * 40], ["https://github.com/o/mono/compare/bbbbbbbbbb...cccccccccc",
+                                                             "https://github.com/o/mono/compare/cccccccccc...bbbbbbbbbb"], ["glm", "kimi"]))
+            self.assertIn("<!-- leads: pin:mono@%s,%s,%s=" % ("b" * 40, "c" * 40, "b" * 40), model_support.render(s4, back))
+            many = model_support.pin_lead(back, "mono", ["%x" % n * 40 for n in range(1, 10)])
+            self.assertEqual([c[0] for c in many["range"]], ["1", "5", "6", "7", "8", "9"], "the commit it was read at, and the last pins")
+            self.assertEqual(model_support.pin_lead(back, "mono", ["b" * 40, "b" * 40, "c" * 40, ])["compare"],
+                             ["https://github.com/o/mono/compare/bbbbbbbbbb...cccccccccc"], "a step that changes nothing is none to compare")
+            self.assertEqual(model_support.pin_lead(back, "mono", ["", "c" * 40])["compare"], [], "nor one from no commit")
+            # Where the pin cannot be read any more (the file moved, or pins it in other words), that is said: it is
+            # not a pin that did not move.
+            run("rm", "-q", "python/pyproject_other.toml")
+            run("commit", "-q", "-m", "[Chore] deps: move the pins")
+            gone, s5 = model_support.start(store, "# r\n\n%s\n" % block)
+            model_support.find_leads(gone, s5, repo_dir=d, github=False)
+            self.assertEqual((gone.as_of["commits"]["o/mono"], [n for n in s5["notes"] if "could not be read" in n]),
+                             ("c" * 40, ["Where main pins o/mono could not be read (python/pyproject_other.toml, as `pins` in the table has it): "
+                                         "the cells of the features kept there are as of cccccccccc, and whether main still pins that commit "
+                                         "is to check."]))
+        # A pull request of that repository that merges is not in the commit main pins by merging: it counts as in a
+        # pull request until a reader, who has the pin to read, writes it as there.
+        dash, state = model_support.start(model_support.Dashboard({**pinned, "cells": {**pinned["cells"], "glm": {
+            **pinned["cells"]["glm"], "amd": {"sp": ["✗"], "mono": ["✗", "open mono#4"]}}}}))
+        merged = {"number": 4, "title": "t", "state": "merged", "base": "", "branch": "main", "at": "2026-11-28"}
+        model_support.refresh_pulls(dash, state, self.github({4: merged, 20: self.pull(20, "draft"), 21: self.pull(21), 14: self.pull(14, base="miles"),
+                                                              13: self.pull(13, "closed")}))
+        self.assertEqual((self.text(dash, "glm_amd_mono"), model_support.status(dash.cell(("glm", "amd", "mono")))),
+                         ("✗; merged mono#4 into main", "pending"))
+        self.assertEqual([(e["ref"], e["why"], e["confirm"]) for e in state["log"]],
+                         [("mono#4", "merged into main 2026-11-28, not yet in the commit main pins", True)])
+        self.assertEqual(model_support.read_report(model_support.render(state, dash), store)["cells"][("glm", "amd", "mono")],
+                         dash.cell(("glm", "amd", "mono")), "it reads back so")
+        got = model_support.set_cell(dash, state, "glm", "amd", "mono", "mono#4", "the pinned commit has its spec", fetch=self.github({4: merged}))
+        self.assertEqual((got["cell"], got["status"], got["notes"]), ("mono#4", "supported", []), "a reader's word that the pinned commit has it")
+        got = model_support.set_cell(dash, state, "kimi", "amd", "mono", "mono#3; open mono#4", "a follow-up", fetch=self.github({
+            4: merged, 3: {**merged, "number": 3}}))
+        self.assertEqual((got["cell"], got["notes"]), ("mono#3; merged mono#4 into main", ["mono#4 is merged on GitHub: written as `merged mono#4 into main`"]))
+        # The framework's own pull request is on main when it merged into main, and `into main` says nothing of it.
+        self.assertEqual(model_support.cell_text(model_support.parse_cell("merged #5 into main; merged mono#6 into main", store.repos)),
+                         "#5; merged mono#6 into main")
         # A table says where the pin is, for a repository it has beside the framework's.
         for bad in ({"": {"file": "f", "match": "(x)"}}, {"other": {"file": "f", "match": "(x)"}}, {"mono": {"file": "f", "match": "x"}}):
             with self.assertRaises(model_support.Unreadable, msg=bad):

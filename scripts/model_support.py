@@ -172,7 +172,9 @@ def parse_entry(text: str, repos=("",)) -> dict:
             t, repo, ", ".join("%s#n" % r for r in repos)), repo)
     if bool(left) != bool(right):
         raise Unreadable("%r: a parenthesis is missing" % t)
-    base = "" if base == TRUNK else (base or "")
+    # `into main` says nothing of the framework's own pull request. Of one of another repository it says: merged
+    # there, and not, as far as anyone has read, in the commit of it that the framework pins.
+    base = "" if base == TRUNK and not repo else (base or "")
     if left and (state or base or sha):
         raise Unreadable("%r: (#n) is a pull request merged on main; it takes no state and no branch" % t)
     if sha and (state or base):
@@ -688,6 +690,11 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         else:
             open_leads.append(l)
             kept.append(text)
+    # The cells a table got since a report, where what happened to them before that report is still to read (find_leads).
+    grown = state.get("grown")
+    if grown:
+        kept.insert(0, "grown:%s@%s=%s" % (grown["as_of"]["pulls"], grown["as_of"]["commits"].get(dash.repos[""], ""),
+                                           ",".join("/".join(k) for k in grown["keys"])))
     carried = "; ".join(kept)
     out = ["%s %s -->" % (OPEN, attrs)] + (["<!-- leads: %s -->" % carried] if carried else []) + [
            "Which sglang features each roadmap model supports, each feature on its own, as %s and the pull requests of "
@@ -792,7 +799,7 @@ def pull_state(d: dict) -> dict:
     merged = d.get("merged_at") or ""
     return {"number": d.get("number"), "title": d.get("title", ""),
             "state": "merged" if merged else "closed" if d.get("state") == "closed" else "draft" if d.get("draft") else "open",
-            "base": "" if branch == default or (not default and branch == TRUNK) else branch,
+            "base": "" if branch == default or (not default and branch == TRUNK) else branch, "branch": branch,
             "at": (merged or d.get("closed_at") or d.get("created_at") or "")[:10]}
 
 
@@ -803,14 +810,20 @@ def get_pull(repo: str, number: int) -> dict:
     return pull_state(d)
 
 
-def as_github_has_it(e: dict, pull: dict) -> dict:
+def as_github_has_it(e: dict, pull: dict, pinned: bool = False) -> dict:
     """An entry with the state its pull request has now. Only a reader tells #n from (#n): a merged one keeps which
-    it was, and one that was open becomes #n, the pull request that said it brings the combination."""
+    it was, and one that was open becomes #n, the pull request that said it brings the combination. `pinned`: it
+    is of a repository that the framework pins a commit of. Merged there is not in that commit yet: it becomes
+    `merged <repo>#n into <branch>`, which counts as in a pull request, unless the entry has it as on main already,
+    which is a reader's word that the pinned commit has it."""
     out = {"kind": pull["state"], "repo": e.get("repo", ""), "number": e["number"]}
     if pull["base"]:
         out["base"] = pull["base"]
-    if pull["state"] == "merged" and e["kind"] == "reachable" and not pull["base"]:
-        out["kind"] = "reachable"
+    if pull["state"] == "merged" and not pull["base"]:
+        if e["kind"] == "reachable":
+            out["kind"] = "reachable"
+        elif pinned and not on_main(e):
+            out["base"] = pull.get("branch") or TRUNK
     return out
 
 
@@ -839,7 +852,7 @@ def apply_pulls(dash: Dashboard, state: dict, pulls: dict) -> None:
         cur, moves = [], []
         for e in was:
             pull = pulls.get((e.get("repo", ""), e.get("number"))) if "number" in e else None
-            new = as_github_has_it(e, pull) if pull else e
+            new = as_github_has_it(e, pull, e.get("repo", "") in dash.pins) if pull else e
             cur.append(new)
             if entry_text(new) != entry_text(e):
                 moves.append((e, new, pull))
@@ -849,8 +862,11 @@ def apply_pulls(dash: Dashboard, state: dict, pulls: dict) -> None:
         cur = normalize([e for e in cur if not (landed and e["kind"] == "refused")])
         dash.put(key, cur)
         for e, new, pull in moves:
+            # Merged in a repository that main pins a commit of: whether that commit has it is a reader's to confirm too.
+            unpinned = new["kind"] == "merged" and not pull["base"] and not on_main(new)
             state["log"].append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was), "now": cell_text(cur),
-                                 "ref": ref(new), "why": moved(e, new, pull), "by": "refresh", "confirm": on_main(new)})
+                                 "ref": ref(new), "why": moved(e, new, pull) + (", not yet in the commit main pins" if unpinned else ""),
+                                 "by": "refresh", "confirm": on_main(new) or unpinned})
 
 
 def apply_pull(dash: Dashboard, state: dict, repo_key: str, number: int, pull: dict) -> None:
@@ -896,6 +912,13 @@ def refresh_pulls(dash: Dashboard, state: dict, fetch=None) -> bool:
 def git(repo: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
                           env={**os.environ, "TZ": "UTC"})  # a commit's day is its UTC day, as the report's times are
+
+
+def lacks(repo_dir: str, commit: str) -> bool:
+    """Whether a shallow checkout does not go back to a commit: read since a time instead, it has not every commit
+    since, and nothing says which it lacks."""
+    return bool(commit) and git(repo_dir, "merge-base", "--is-ancestor", commit, "HEAD").returncode != 0 \
+        and git(repo_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
 
 
 def commits_since(repo_dir: str, commit: str, since: str) -> list | None:
@@ -1035,16 +1058,25 @@ def pinned(repo_dir: str, pin: dict) -> str:
     return found.group(1) if found else ""
 
 
-def pin_lead(dash: Dashboard, key: str, old: str, new: str, date: str = "", earlier: bool = False) -> dict:
+PIN_STEPS = 6  # commits of a pinned repository a lead keeps: the one the dashboard was read at, and the last pins
+
+
+def pin_lead(dash: Dashboard, key: str, pins: list, date: str = "", earlier: bool = False) -> dict:
     """A lead for every cell of the features kept in another repository, the supported ones too: the framework pins
     another commit of it than the dashboard was read at, and what that repository got or lost in between is in no
-    commit of the framework's. `range`: the commit it was read at and the one pinned now."""
+    commit of the framework's. `range`: the commit it was read at, then each commit pinned since, the last one now.
+    Each step is kept, PIN_STEPS commits at most: a pin that goes back where it was has taken back what a reader
+    took from the step before, and from the first commit to the last there would be nothing to compare."""
     full, features = dash.repos[key], {f["id"] for f in dash.features if f.get("repo", "") == key}
+    pins = [pins[0]] + pins[1:][-(PIN_STEPS - 1):]
+    steps = [(a, b) for a, b in zip(pins, pins[1:]) if a and a != b]
     return {"kind": "pin", "ref": "pin:%s" % key, "as": "the commit of %s that %s pins" % (full, dash.repos[""]),
-            "title": "%s %s, where the dashboard was read at %s" % (
-                "pinned before this scan, and no scan has read it since:" if earlier else "now", new[:10], old[:10] or "none"),
-            "date": date, "url": "%s/%s/compare/%s...%s" % (LINKS, full, old[:10], new[:10]) if old else "",
-            "files": [dash.pins[key]["file"]], "range": [old, new],
+            "title": "%s %s, where the dashboard was read at %s%s" % (
+                "pinned before this scan, and no scan has read it since:" if earlier else "now", pins[-1][:10], pins[0][:10] or "none",
+                ", by way of %s" % ", ".join(c[:10] for c in pins[1:-1]) if len(pins) > 2 else ""),
+            "date": date, "url": "%s/%s/compare/%s...%s" % (LINKS, full, steps[-1][0][:10], steps[-1][1][:10]) if steps else "",
+            "compare": ["https://github.com/%s/compare/%s...%s" % (full, a[:10], b[:10]) for a, b in steps],
+            "files": [dash.pins[key]["file"]], "range": pins,
             "cells": [cell_of(dash, k) for k in dash.keys() if k[2] in features and status(dash.cell(k)) != "na"]}
 
 
@@ -1125,7 +1157,8 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
             try:  # the pull request itself, for its base; without it the lead still stands
                 if pull_of:
                     pull = pull_of(full, p["number"])
-                    entry = as_github_has_it(entry, pull)
+                    # (as open, whatever the listing said: no reader has said that a pinned commit has it)
+                    entry = as_github_has_it({**entry, "kind": "open"}, pull, repo_key in dash.pins)
             except GITHUB_ERRORS:
                 pull_of = None  # GitHub does not answer: the others are not asked for, each would wait in turn
             # The cells with its base known: the listing gives a merged one as if on main, and one that merged into
@@ -1169,11 +1202,12 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = Tr
             if found and found["cells"]:
                 out.append(found)
             continue
-        if name.startswith("pin:"):  # pin:<repository>@<commit it was read at>,<commit pinned>
+        if name.startswith("pin:"):  # pin:<repository>@<commit it was read at>,<commit pinned>[,<commit pinned after it> ...]
             key, _, shas = name[len("pin:"):].partition("@")
-            ends = shas.split(",")
-            found = kept(pin_lead(dash, key, ends[0], ends[1], "", earlier=True), keys) \
-                if key in dash.pins and len(ends) == 2 and _SHA.fullmatch(ends[1]) and (not ends[0] or _SHA.fullmatch(ends[0])) else None
+            pins = shas.split(",")
+            found = kept(pin_lead(dash, key, pins, "", earlier=True), keys) \
+                if key in dash.pins and len(pins) > 1 and all(_SHA.fullmatch(c) for c in pins[1:]) and (not pins[0] or _SHA.fullmatch(pins[0])) \
+                else None
             if found and found["cells"]:
                 out.append(found)
             continue
@@ -1194,7 +1228,7 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = Tr
                 state["pulls"]["%s#%d" % (dash.repo_of(entry), entry["number"])] = pull
                 title, date = pull["title"], pull["at"]
                 if not landed:
-                    entry = as_github_has_it(entry, pull)
+                    entry = as_github_has_it(entry, pull, entry.get("repo", "") in dash.pins)
             except GITHUB_ERRORS:
                 github = False  # the others keep the state the report gave them: each would wait in turn
         cells = still_open(dash, [k for k in keys if k in known], entry)
@@ -1231,9 +1265,10 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             if l.get("commits"):  # a check that changed, or a revert, before and again: the commits of both, the newer first
                 known.setdefault("commits", []).extend(
                     c for c in l["commits"] if c["sha"] not in {k["sha"] for k in known.get("commits", [])})
-            if l.get("range") and known.get("range"):  # a pin that moved before and again: from where the first began
-                again = pin_lead(dash, known["ref"][len("pin:"):], l["range"][0], known["range"][1], known["date"])
-                known.update({k: again[k] for k in ("title", "url", "range")})
+            if l.get("range") and known.get("range"):  # a pin that moved before and again: each step, from the first
+                earlier, later = l["range"], known["range"]
+                again = pin_lead(dash, known["ref"][len("pin:"):], earlier + later[earlier[-1] == later[0]:], known["date"])
+                known.update({k: again[k] for k in ("title", "url", "compare", "range")})
 
     main = dash.repos[""]
     commits, partial = None, False
@@ -1245,8 +1280,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             state["notes"].append("The framework's checkout could not be read: no commit merged since %s was looked at for the "
                                   "dashboard." % spoken(since))
             commits = None
-        elif upto and git(repo_dir, "merge-base", "--is-ancestor", upto, "HEAD").returncode != 0 \
-                and git(repo_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        elif lacks(repo_dir, upto):
             # Read since the time, then, and a shallow checkout does not go back to any time: what it lacks is not
             # seen. The dashboard stays as of the commit it was read up to, so that a scan with the history reads
             # them all; this one gives the commits it has, and the next one here gives them again.
@@ -1261,8 +1295,12 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     pins = {}
     for key, pin in (dash.pins.items() if commits is not None else ()):
         full, new = dash.repos[key], pinned(repo_dir, pin)
-        if new and new != dash.as_of["commits"].get(full, ""):
-            add([pin_lead(dash, key, dash.as_of["commits"].get(full, ""), new, (at or now())[:10])])
+        if not new:  # the file moved, or pins it in other words: not the same as a pin that did not move
+            state["notes"].append("Where main pins %s could not be read (%s, as `pins` in the table has it): the cells of the "
+                                  "features kept there are as of %s, and whether main still pins that commit is to check."
+                                  % (full, pin["file"], dash.as_of["commits"].get(full, "")[:10] or "no commit"))
+        elif new != dash.as_of["commits"].get(full, ""):
+            add([pin_lead(dash, key, [dash.as_of["commits"].get(full, ""), new], (at or now())[:10])])
             pins[full] = new
     if github:
         opened, read = opened_leads(dash, state, listing, pull_of)
@@ -1276,7 +1314,8 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
         dash.as_of = since
         try:
             older = commits_since(repo_dir, since["commits"].get(main, ""), since["commits_at"]) if commits is not None else None
-            whole, more = older is not None and not partial, commit_leads(dash, older or [])
+            whole = older is not None and not lacks(repo_dir, since["commits"].get(main, ""))
+            more = commit_leads(dash, older or [])
             if github:
                 opened, listed = opened_leads(dash, state, listing, pull_of)
                 whole, more = whole and listed, more + opened
@@ -1287,10 +1326,11 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
         for l in more:
             l["cells"] = [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) in keys]
         add([l for l in more if l["cells"]])
-        if not whole:  # said once, and by this report alone: the next scan goes on from it, with those cells in it
+        if not whole:  # they stay to read: the report carries them, and the scan after it reads again from that time
+            state["grown"] = grown
             state["notes"].append("The table has rows or columns that the report before did not, %d cells: what happened to them "
                                   "between %s, when the table was read, and that report could not all be read. Their cells are the "
-                                  "table's." % (len(keys), spoken(since["pulls"])))
+                                  "table's, and the next scan reads it again." % (len(keys), spoken(since["pulls"])))
     add(carried_leads(dash, state, state.pop("carried", {}), github, pull_of))
     # The rows after the first are what the dashboard is kept for: their leads first, then the newest.
     first = dash.platforms[0]["id"]
@@ -1364,6 +1404,19 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
         if grown and store.as_of["pulls"] < got["as_of"]["pulls"]:
             state["grown"] = {"keys": grown, "as_of": {**copy.deepcopy(store.as_of), "commits_at": store.as_of.get(
                 "commits_at") or store.as_of["pulls"]}}
+        # And those a scan before could not read from the table's time: the report carries them with that time and
+        # commit (grown:<time>@<commit>=<cells>), among its leads. With cells this report does not have either, the
+        # earlier time stands for all of them.
+        for name in [n for n in got["leads"] if n.startswith("grown:")]:
+            stamp, _, commit = name[len("grown:"):].partition("@")
+            keys = [list(k) for k in got["leads"].pop(name) if tuple(k) in set(store.keys())]
+            if keys and _STAMP.fullmatch(stamp) and (not commit or _SHA.fullmatch(commit)):
+                older = state.get("grown")
+                if not older or stamp <= older["as_of"]["pulls"]:
+                    state["grown"] = {"keys": keys + [k for k in (older or {}).get("keys", []) if k not in keys], "as_of": {
+                        "pulls": stamp, "commits": {store.repos[""]: commit} if commit else {}, "commits_at": stamp}}
+                else:
+                    older["keys"] += [k for k in keys if k not in older["keys"]]
         dash.as_of = {"pulls": got["as_of"]["pulls"], "commits": {**store.as_of["commits"], **got["as_of"]["commits"]},
                       "commits_at": got["as_of"].get("commits_at") or got["as_of"]["pulls"],
                       **({"at": got["as_of"]["at"]} if got["as_of"].get("at") else {})}
@@ -1480,7 +1533,7 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
             except GITHUB_ERRORS as err:
                 notes.append("GitHub could not be read for %s (%s): it is kept as written" % (name, one_line(err) or type(err).__name__))
                 continue
-        entries[n] = as_github_has_it(e, pull)
+        entries[n] = as_github_has_it(e, pull, e.get("repo", "") in dash.pins)
         if on_main(e) and entries[n]["kind"] == "merged" and not on_main(entries[n]) and ref(e) in landed:
             entries[n] = e
         if entry_text(entries[n]) != entry_text(e):
@@ -1536,8 +1589,9 @@ def worklist(dash: Dashboard, state: dict) -> str:
             "; ".join("%s %s" % kv for kv in c["moved"].items()), "; to confirm on main" if c["unconfirmed"] else ""))
     for l in now_:
         lines.append("  %-4s %s: %s  %s" % (l["id"], l["kind"], l["as"], one_line(l["title"])))
-        if l["kind"] == "pin":  # what to read: what the other repository got between the two commits
-            lines.append("         compare %s  (%s)" % (l["url"].replace(LINKS, "https://github.com") or "its history", ", ".join(l["files"])))
+        if l["kind"] == "pin":  # what to read: what the other repository got or lost with each step of the pin
+            lines += ["         compare %s" % url for url in l.get("compare", [])] or ["         its history, up to %s" % l["range"][-1][:10]]
+            lines.append("         pinned in %s" % ", ".join(l["files"]))
         if l["kind"] in ("check", "revert"):  # what to read: the commits that changed the checks, else the files they are in
             commits, more = l.get("commits", []), len(l.get("commits", [])) - 5
             lines += ["         commit %s %s%s" % (c["sha"], one_line(c["subject"]), ": " + ", ".join(c["files"]) if c["files"] else "")

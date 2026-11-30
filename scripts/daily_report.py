@@ -14,10 +14,11 @@ reads back whole (scripts/model_support.py render writes it, and the next scan g
 is longer than a GitHub issue allows.
 latest: the shared report of the latest date in InferPilot's repository (the origin of this checkout), an issue that
 carries the report's marker and was opened by an account that can write to the repository (anyone can open an issue
-there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set. What an account other
-than the owner may do there GitHub says to a token that can itself write. Exit 6 when it does not say, and such an
-account's issue would be among the last reports a scan may go on from (five): which report is the last cannot be
-told, and no scan goes on from an older one in its place.
+there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set. In a repository a person
+owns that is the owner and every collaborator; in an organization's, what a member or a collaborator may do GitHub
+says to a token that can itself write. Exit 6 when it does not say, and such an account's issue would be among the
+last reports a scan may go on from (five), or when the issues are too many to read as far as those: which report
+is the last cannot be told, and no scan goes on from an older one in its place.
 shared: the shared reports of the latest dates, --limit of them (5), each saved under --out-dir as <date>_<issue>.md;
 it prints them, the latest first, with the file of each. A scan's model support dashboard goes on from the newest
 one that carries a dashboard which reads, and the newest report is not always that one.
@@ -222,15 +223,21 @@ class Unverified(OSError):
 
 def writes(repo: str, issue: dict, asked: dict):
     """Whether the account that opened an issue can write to the repository: only its issue is a report. The owner
-    can. A member of the owner's organization may have no access to this repository, and a collaborator may have
-    been let in to read or to triage: GitHub is asked what the account may do there, once for each (`asked`). It
-    answers a token that can itself write to the repository. None where it does not answer (the HTTP status is
-    kept under `asked[""]`): the account's issue may be a report or not."""
+    can, and so can every collaborator of a repository that a person owns: such a repository has no other kind.
+    In an organization's, a member may have no access to this repository, and a collaborator may have been let in
+    to read or to triage: GitHub is asked what the account may do there, once for each (`asked`, which also keeps
+    whose repository it is under "" and the HTTP status of a refusal under "status"). It answers a token that can
+    itself write to the repository. None where it does not answer: the account's issue may be a report or not."""
     login, association = (issue.get("user") or {}).get("login") or "", issue.get("author_association")
     if association == "OWNER":
         return True
     if association not in WRITERS or not login:
         return False
+    if "" not in asked:  # an account's login is never empty
+        about = get("/repos/%s" % repo)
+        asked[""] = ((about.get("owner") or {}).get("type") if isinstance(about, dict) else "") or "unknown"
+    if association == "COLLABORATOR" and asked[""] == "User":
+        return True
     if login not in asked:
         try:
             may = get("/repos/%s/collaborators/%s/permission" % (repo, urllib.parse.quote(login, safe="")))
@@ -240,43 +247,53 @@ def writes(repo: str, issue: dict, asked: dict):
                 raise
             asked[login] = False if e.code == 404 else None  # 404: no such account; else GitHub does not say
             if e.code != 404:
-                asked[""] = e.code  # an account's login is never empty
+                asked["status"] = e.code
     return asked[login]
 
 
-def shared(repo: str, limit: int = 0, pages: int = 10) -> list:
+def shared(repo: str, limit: int = 0, pages: int = 100) -> list:
     """The shared reports, the latest date first (by its title; one shared late is older all the same), `limit` of
     them at most, all of them when 0: the issues that carry the marker and whose author can write to the
-    repository (writes), among the newest issues, a page of 100 at a time and `pages` of them at most. The issues
+    repository (writes), among the repository's issues, a page of 100 at a time from the newest on. The issues
     come in the order they were opened in, which is not the order of the reports' dates: a report shared late sits
-    before newer ones, so the first page that holds a report is not the last word, and every page is read.
-    Unverified when GitHub does not say whether an account can write whose issue would be among them: the answer
-    is not known then, and an older report given in its place would start a scan from a dashboard that a newer
-    one has moved on from. It says so to a token that can itself write to the repository."""
-    items, asked, out = [], {}, []
+    before newer ones, so the first page that holds a report is not the last word. The reading stops where no issue
+    further on can be among them: at the end of the issues, or, once `limit` of them are found, where the issues
+    were opened before the day of the oldest of those, since an issue opened before a day is no report of that day
+    or of a later one. Unverified when the answer is not known: `pages` pages do not get that far, or GitHub does
+    not say whether an account can write whose issue would be among them (it says so to a token that can itself
+    write to the repository). An older report given in its place would start a scan from a dashboard that a newer
+    one has moved on from."""
+    maybe, asked = [], {}  # the issues that may be reports, each with whether its account can write: True, or None
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
-        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")]
+        for i in batch:
+            if "pull_request" not in i and MARKER in (i.get("body") or ""):
+                can = writes(repo, i, asked)
+                if can is not False:
+                    maybe.append((i, can))
         if len(batch) < 100:
             break
-    items.sort(key=lambda i: (report_date(i), i.get("created_at") or ""), reverse=True)
-    for i in items:  # the latest first, and no account asked about whose issue is beyond what was asked for
-        if limit and len(out) == limit:
+        newest = sorted((report_date(i) for i, _can in maybe), reverse=True)[:limit]
+        if limit and len(newest) == limit and min((b.get("created_at") or "")[:10] for b in batch) < newest[-1]:
             break
-        can = writes(repo, i, asked)
+    else:
+        raise Unverified("the newest %d issues of %s were read without reaching %s: which report is the last cannot be told"
+                         % (pages * 100, repo, "the %d last reports" % limit if limit else "the end of them"))
+    maybe.sort(key=lambda m: (report_date(m[0]), m[0].get("created_at") or ""), reverse=True)
+    out = []
+    for i, can in (maybe[:limit] if limit else maybe):
         if can is None:
             raise Unverified("GitHub does not say what %s may do in %s (HTTP %s: GITHUB_TOKEN is not set, or its account cannot "
                              "write there), so whether its issue #%s of %s is a report cannot be told, nor which report is the "
                              "last: read them with a token that can write to the repository (README step 1)"
-                             % ((i.get("user") or {}).get("login"), repo, asked.get(""), i.get("number"), report_date(i) or "no date"))
-        if can:
-            out.append(i)
+                             % ((i.get("user") or {}).get("login"), repo, asked.get("status"), i.get("number"), report_date(i) or "no date"))
+        out.append(i)
     return [{"date": report_date(i), "number": i["number"], "url": i.get("html_url", ""), "state": i.get("state", ""),
              "created_at": i.get("created_at") or "", "age_hours": age_hours(i["created_at"]) if i.get("created_at") else None,
              "body": i.get("body", "")} for i in out]
 
 
-def latest(repo: str, pages: int = 10) -> dict:
+def latest(repo: str, pages: int = 100) -> dict:
     """The shared report of the latest date, {} when there is none (shared). It is the first of the last reports
     a scan may go on from, and is told only when all of them can be: Unverified otherwise, though the newest one
     alone may be the owner's. A scan that starts on it reads the others next."""

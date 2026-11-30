@@ -87,7 +87,7 @@ A cell holds entries, the older first, one per line in the report:
 | `open #n`, `draft #n` | a pull request that is not merged and says it brings the combination; `into <branch>` names its base when that is not main | in a pull request |
 | `merged #n into <branch>` | such a pull request, merged into a branch that is not main: main does not have it | in a pull request |
 | `closed #n` | such a pull request, closed without merging; listed only where nothing merged or open covers the cell | nothing found |
-| `mono#n`, `mono@<sha>` | a pull request of sgl-project/sgl-amd-mono, or a commit of it that had none; with the states above | as above |
+| `mono#n`, `mono@<sha>` | a pull request of sgl-project/sgl-amd-mono, or a commit of it that had none, which the commit of the plugin that main pins has; with the states above. One that merged in the plugin is `merged mono#n into <branch>` until a reader finds it in the pinned commit | as above |
 | ✗ | main refuses the combination at startup, or the model's cookbook page says it is not available there. With an open pull request beside it, the cell counts as in a pull request | refused |
 | – | does not apply | not counted |
 | empty | nothing found either way | nothing found |
@@ -119,12 +119,16 @@ needs no judgement:
    requests where it was, and decides cells all the same): those of the scans before it in this
    container, and the last ones shared (`daily_report.py shared`); from the repository's table for the
    first scan, and for one that finds no report with a dashboard as new as that table. A shared report
-   is an issue of an account that can write to InferPilot's repository, as GitHub says of the account:
-   anyone can open an issue there, and the dashboard is kept nowhere else. Where GitHub does not say
-   (it answers a token that can itself write there), which report is the last cannot be told, and the
-   scan does not start. One that says it was made at a time that has not come is passed over. The
-   rows and columns the table has got since the report start from the table's cells, and for them
-   the reading below starts at the time the table was read. What the scan reports as changed is changed against that. A report
+   is an issue of an account that can write to InferPilot's repository: the owner, every collaborator
+   of a repository a person owns, and in an organization's those GitHub says may write. Anyone can
+   open an issue there, and the dashboard is kept nowhere else. The scout reads the shared reports
+   once, when the scan starts. Where they cannot be read, or GitHub does not say what an account may
+   do (it answers a token that can itself write there), or the issues are too many to read as far as
+   the last reports, which report is the last cannot be told, and the scan does not start. One that
+   says it was made at a time that has not come is passed over. The rows and columns the table has
+   got since the report start from the table's cells, and for them the reading below starts at the
+   time the table was read; where that cannot be read whole, the report carries them, and the next
+   scan reads again. What the scan reports as changed is changed against that. A report
    is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
    it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
    does not say how many. And only when this checkout's table is no older than the report's: a report
@@ -134,7 +138,10 @@ needs no judgement:
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
-   combination. A cell takes the states of all its pull requests at once. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
+   combination. A cell takes the states of all its pull requests at once. A pull request of the
+   monokernel's plugin that merges is not thereby in the commit main pins: it becomes `merged mono#n
+   into <branch>`, which counts as in a pull request, and the scout writes `mono#n` when the pinned
+   commit has it. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
    report whose scan did not says *not confirmed on main*, once: the next scan goes on from the cell as
    it is, and keeps no list of merges to confirm. A pull request that closes beside one that still
    covers its cell leaves the cell (§3): that day's report says that it closed, and it is followed no
@@ -149,7 +156,9 @@ needs no judgement:
    the one lead a supported cell gets, since nothing else reads it again; another commit of a
    repository that main pins (`pins` in the store: the AMD monokernel's plugin) than the dashboard was
    read at, for every cell of the features kept there, since what that repository got or lost between
-   the two is in no commit of main; and the leads the scan before did not decide, each with the cells it was carried for, also when it is found again for other
+   the two is in no commit of main (each step of the pin is kept until the lead is decided, and a pin
+   that cannot be read where the table says it is, is said); and the leads the scan before did not
+   decide, each with the cells it was carried for, also when it is found again for other
    cells, and a changed check or a revert with every commit it was found by. A cell that cites a pull
    request as open, or as merged into another branch, has not seen its commit on main: that commit is a
    lead for it. A lead found as a commit of main is carried as such (`main:`), and stays on main
