@@ -30,7 +30,12 @@ Where `RUN_DIR/feature_spec.md` or the test plan of `design.md` has one, return 
 `legacy_gates`, as it is written there, with `gate_ok` false. The run stops at Design, before it
 implements against them: a human brings the criteria to the gates as they are, with G3 as the workload
 stress test or `not run: not asked`, and approves them again. Without such a row, leave `legacy_gates`
-out.
+out. Return `g3_criterion` as well, what the approved spec has of G3: true when its row makes the
+workload stress test a criterion, false when the row says `not run: not asked` or the spec has none.
+InferPilot holds it against the run's `stress`. A criterion with `stress` off stops the run at Design,
+since Verify would leave the approved test out and report it as not asked: a human runs it again with
+`stress` on, or approves the spec without the test. With `stress` on and no criterion, the test runs
+on the run's word, and the phase says so.
 
 Otherwise complete `RUN_DIR/design.md` (`templates/design.md`) sections 4–11:
 
@@ -66,6 +71,9 @@ Return:
  "needs_human_review": false, "perf_claim": "", "perf_cost": false,
  "summary": "<n packages, key decisions>"}
 ```
+
+With `approved_design`, the answer has `"g3_criterion": true` or `false` as well, and `legacy_gates`
+where the spec or the test plan has such rows.
 
 ## PHASE=perf_plan (perf)
 

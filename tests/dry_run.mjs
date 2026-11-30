@@ -1009,12 +1009,12 @@ const scenarios = [
       'a claim that is not marked as one is a gain, never claimed there');
     check(await claimed({ mode: 'feature', task: 't' }, stated(true)) === BOUND, 'and on the task\'s own client, as any claim is');
     const approvedCost = { 'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true,
-      perf_claim: BOUND, perf_cost: true }) };
+      perf_claim: BOUND, perf_cost: true, g3_criterion: false }) };
     check(await claimed({ ...ours, resume_from: 'implement', run_dir: RUN }, approvedCost) === BOUND,
       'a resumed run keeps it, from the approved design');
     // A design a human approved carries its claim: a resumed run judges an empty one the same way.
     const resumed = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN }, {
-      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '' }),
+      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '', g3_criterion: false }),
       ...measured({ claim_reproduced: false }),
     });
     const rp = resumed.calls.find((c) => c.key === 'perf_engineer:perf_eval');
@@ -1088,7 +1088,7 @@ const scenarios = [
     for (const [stress, ok] of [[true, true], [false, true], [true, false]]) {
       const legacy = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress }, {
         'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: ok, perf_claim: '+20% output tok/s at equal HBM',
-          legacy_gates: rows }),
+          legacy_gates: rows, g3_criterion: false }),
       });
       const at = legacy.result.phases.find((p) => p.phase === 'Design') || {};
       check(legacy.result.status === 'blocked' && legacy.result.stopped_at === 'Design' && !legacy.keys.includes('implementer:implement')
@@ -1109,7 +1109,7 @@ const scenarios = [
     const long = ['feature_spec.md: | G3 long context (only with `long_context` on; else `not run: not asked`) | ' + 'the task\'s `long_context_script` at two or more concurrencies, '.repeat(6) + '| pass rate |',
       'feature_spec.md: | G4 stability (only with `stability` on; else `not run: not asked`) | ' + 'the run\'s `client_script` run back to back for more than 48 hours, '.repeat(6) + '| no crash |'];
     const cut = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN }, {
-      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: false, perf_claim: '', legacy_gates: long }),
+      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: false, perf_claim: '', legacy_gates: long, g3_criterion: false }),
     });
     const cutAt = cut.result.phases.find((p) => p.phase === 'Design') || {};
     check(long.join('; ').length > 800 && cutAt.summary.length === 600
@@ -1124,14 +1124,70 @@ const scenarios = [
     for (const legacyGates of [[], ['', '  '], undefined]) {
       const fine = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress: true }, {
         'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '+20% output tok/s at equal HBM',
-          ...(legacyGates ? { legacy_gates: legacyGates } : {}) }),
+          g3_criterion: true, ...(legacyGates ? { legacy_gates: legacyGates } : {}) }),
       });
       check(fine.result.status === 'ready_for_review' && fine.keys.includes('implementer:implement'),
         `a design with no row of the gates before G3 is implemented: ${JSON.stringify(legacyGates)}, ${fine.result.status}`);
     }
+    // What a human approved is what the run verifies, G3 too: the architect says whether the approved spec has G3,
+    // the workload stress test, as a criterion, and the run holds that against its own stress. A criterion that
+    // stress off would leave out (the field dropped from the resumed call, an Intake that read the request another
+    // way, criteria brought over from the two gates beside an answer that the gate is off) stops the run at
+    // Design, before anything is implemented: Verify would report the approved test as not asked.
+    const approvedWith = (criterion, more) => ({ 'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true,
+      perf_claim: '+20% output tok/s at equal HBM', ...(criterion === undefined ? {} : { g3_criterion: criterion }), ...more }) });
+    const resumeArgs = { mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN };
+    for (const off of [{}, { stress: false }, { stress: 'false' }, { stress: '' }]) {
+      const skipped = await run({ ...resumeArgs, ...off }, approvedWith(true));
+      const at = skipped.result.phases.find((p) => p.phase === 'Design') || {};
+      check(skipped.result.status === 'blocked' && skipped.result.stopped_at === 'Design' && !skipped.keys.includes('implementer:implement')
+        && !skipped.keys.includes('verify_engineer:verify'),
+        `an approved G3 that stress ${JSON.stringify(off)} would leave out stops the run at Design: ${skipped.result.status} at ${skipped.result.stopped_at}`);
+      check(at.verdict === 'fail' && at.summary === 'the approved spec has G3, the workload stress test, as a criterion, and stress is off in this run: Verify '
+        + 'would not run the test, and would report it as not asked. Run again with stress: true, or bring the row of G3 to "not run: not asked" and approve '
+        + `the spec again: ${RUN}/feature_spec.md` && skipped.result.next.say.startsWith('Blocked at Design: the approved spec has G3, the workload stress test, as a criterion'),
+        `the stop says what was approved, what the run would do, and the two ways on: ${at.summary}`);
+    }
+    // With stress on and the criterion approved, the run goes on and Verify runs the gate.
+    const both = await run({ ...resumeArgs, stress: true }, approvedWith(true));
+    const bothAt = both.result.phases.find((p) => p.phase === 'Design') || {};
+    const bothVerify = both.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(both.result.status === 'ready_for_review' && bothVerify && bothVerify.ins.stress === true
+      && bothAt.verdict === 'approved' && bothAt.summary === '1 work package(s) from the approved design',
+      `a criterion and stress that agree go on: ${both.result.status}, ${bothAt.summary}`);
+    // The other way round the user's word decides, as everywhere: stress is on, so G3 runs, and the phase says
+    // that the approved spec has no criterion for it. With neither, nothing is said.
+    const unapproved = await run({ ...resumeArgs, stress: true }, approvedWith(false));
+    const unapprovedAt = unapproved.result.phases.find((p) => p.phase === 'Design') || {};
+    const unapprovedVerify = unapproved.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(unapproved.result.status === 'ready_for_review' && unapprovedVerify && unapprovedVerify.ins.stress === true
+      && unapprovedAt.verdict === 'approved' && unapprovedAt.summary === '1 work package(s) from the approved design; stress is on, and the approved spec '
+        + 'has no criterion for G3: the test runs on the word of this run, and is judged as validation_doctrine.md has it',
+      `stress on without an approved criterion runs G3 on the run's word, and says so: ${unapproved.result.status}, ${unapprovedAt.summary}`);
+    const neither = await run(resumeArgs, approvedWith(false));
+    const neitherAt = neither.result.phases.find((p) => p.phase === 'Design') || {};
+    check(neither.result.status === 'ready_for_review' && neitherAt.summary === '1 work package(s) from the approved design',
+      `no criterion and no stress go on without a word: ${neither.result.status}, ${neitherAt.summary}`);
+    // An architect that does not say what the spec has of G3 is asked again: its silence is not taken for a no,
+    // which would let an approved test be left out. One that never says leaves the run without a design.
+    let asked = 0;
+    const again = await run(resumeArgs, { 'architect:design': () => {
+      asked += 1;
+      return approvedWith(asked === 1 ? undefined : true)['architect:design']();
+    } }, { schemaRetries: 1 });
+    check(asked === 2 && again.result.status === 'blocked' && again.result.stopped_at === 'Design'
+      && (again.result.phases.find((p) => p.phase === 'Design') || {}).summary.startsWith('the approved spec has G3'),
+      `an answer without the word is asked for again, and the word then decides: asked ${asked} time(s), ${again.result.status}`);
+    const silent = await run({ ...resumeArgs, stress: true }, approvedWith(undefined));
+    check(silent.result.status === 'blocked' && silent.result.stopped_at === 'Design' && !silent.keys.includes('implementer:implement'),
+      `an architect that never says is no approved design to go on from: ${silent.result.status} at ${silent.result.stopped_at}`);
+    // A design made in this run has its spec from this run's stress, and its answer needs no such word.
+    const fresh = await run({ mode: 'feature', task: 't', stress: true }, approvedWith(undefined));
+    check(fresh.result.status === 'ready_for_review', `a design of this run is not asked for it: ${fresh.result.status}`);
     const doc = readFileSync(path.join(INFERPILOT, 'roles', 'architect.md'), 'utf8').replace(/\s+/g, ' ');
     check(doc.includes('has criteria the run no longer verifies: G3 as the task\'s long-context test, a row for G4')
-      && doc.includes('return each such row in `legacy_gates`, as it is written there, with `gate_ok` false'),
+      && doc.includes('return each such row in `legacy_gates`, as it is written there, with `gate_ok` false')
+      && doc.includes('Return `g3_criterion` as well, what the approved spec has of G3'),
       'the architect is told what to return for a design approved under the gates before G3');
   }],
   ['agents: a timed-out call is not retried and goes on the attention list', async () => {

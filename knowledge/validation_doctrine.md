@@ -187,6 +187,13 @@ Notes per gate:
   human approved before: a run that resumes it (`resume_from`) and finds criteria for those two
   gates in its spec or its test plan stops at Design, before it implements against criteria it
   would not verify, for a human to bring them to the gates as they are and approve them again.
+- **A resumed run verifies what was approved, G3 too.** A run that resumes an approved design
+  (`resume_from`) takes `stress` from its own arguments, and the approved spec has its row for G3
+  from the run that wrote it. Where the spec has G3 as a criterion and `stress` is off, Verify would
+  leave out a test a human approved, and report it as not asked: the run stops at Design, for a human
+  to run it again with `stress` on, or to approve the spec without the test. With `stress` on and no
+  criterion in the spec, G3 runs on the run's word, judged as these notes have it, and the Design
+  phase says so.
 - **G3 is the task's performance test, run back to back for more than 48 hours.** One server, not
   restarted, under the run's performance client (the task's `client_script`, or InferPilot's `perf.sh` on
   the task's workload), one pass after another, at the highest concurrency of the task's workload:

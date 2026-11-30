@@ -140,7 +140,9 @@ the user, but for the server a fix is measured on (G2, G5) when the report or th
   decides, and the run says that the old field is none and that no long-context test runs. A run
   that resumes a design approved for the two gates (`resume_from`) stops at Design where its spec
   or its test plan still has a test for one of them: the criteria are brought to the gates as they
-  are and approved again.
+  are and approved again. So does a resumed run whose approved spec has G3 as a criterion while
+  `stress` is off: the approved test would be left out. With `stress` on and no such criterion, G3
+  runs on the run's word.
 
 ```bash
 # server.sh

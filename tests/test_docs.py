@@ -1617,6 +1617,55 @@ class StressGateTest(unittest.TestCase):
                                                      "verify")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
+    def test_a_resumed_run_holds_the_approved_spec_to_its_own_stress(self):
+        """A run that resumes an approved design takes stress from its own arguments, and the approved spec has
+        its row for G3 from the run that wrote it. With G3 a criterion there and stress off here, Verify would
+        leave out a test a human approved and report it as not asked: the run stops at Design. The other way
+        round the user's word decides, and the phase says that the spec has no criterion for the test."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        design = re.search(r"\nconst DESIGN = S\(\{(.*?)\n\}, \[", src, re.S).group(1)
+        self.assertIn("\n  g3_criterion: bool,\n", design, "the architect has nowhere to say what the approved spec has of G3")
+        # an answer without that word is asked for again: taken for a no, it would let an approved test be left out
+        self.assertIn("\nconst APPROVED_DESIGN = S(DESIGN.properties, [...DESIGN.required, 'g3_criterion']);\n", src,
+                      "the architect's silence on G3 is taken for a no")
+        self.assertEqual(src.count("APPROVED_DESIGN);"), 1, "only the design a run resumes is asked for it")
+        resumed = re.search(r"\n  if \(RESUME === 'implement'\) \{\n(.*?)\n  \}\n\n  enter\('Spec'\);", src, re.S).group(1)
+        for line, broken in (
+                ("const approved = await call('architect', 'design', inputs({ approved_design: true }), APPROVED_DESIGN);\n",
+                 "the resumed run does not ask what the approved spec has of G3"),
+                ("    const criterion = approved.g3_criterion === true;\n    if (criterion && !STRESS) {\n",
+                 "an approved G3 that stress off would leave out is implemented without it, or stress on without a criterion stops "
+                 "the run against the user's word"),
+                ("note('Design', 'fail', 'the approved spec has G3, the workload stress test, as a criterion, and stress is off in this "
+                 "run: Verify '\n        + 'would not run the test, and would report it as not asked. Run again with stress: true, or "
+                 "bring the row of G3 to \"not run: '\n        + `not asked\" and approve the spec again: ${C.spec_path}`);\n"
+                 "      return finish('blocked', 'Design');\n", "the stop does not say what was approved, what the run would do, and "
+                                                                 "the two ways on"),
+                ("      + (STRESS && !criterion ? '; stress is on, and the approved spec has no criterion for G3: the test runs on the "
+                 "word of this run, '\n", "stress on without an approved criterion runs G3 without a word")):
+            self.assertIn(line, resumed, broken)
+        # after the criteria of the gates before G3 and the design's own gate, before anything is delivered
+        self.assertLess(resumed.index("if (legacy.length) {"), resumed.index("if (criterion && !STRESS) {"))
+        self.assertLess(resumed.index("approved.gate_ok !== true"), resumed.index("if (criterion && !STRESS) {"))
+        self.assertLess(resumed.index("if (criterion && !STRESS) {"), resumed.index("return deliver("))
+        for path, said in (
+                ("roles/architect.md", "Return `g3_criterion` as well, what the approved spec has of G3: true when its row makes the workload "
+                                       "stress test a criterion, false when the row says `not run: not asked` or the spec has none"),
+                ("roles/architect.md", "A criterion with `stress` off stops the run at Design, since Verify would leave the approved test out "
+                                       "and report it as not asked"),
+                ("roles/architect.md", "With `stress` on and no criterion, the test runs on the run's word, and the phase says so"),
+                ("roles/architect.md", 'With `approved_design`, the answer has `"g3_criterion": true` or `false` as well'),
+                ("knowledge/validation_doctrine.md", "A resumed run verifies what was approved, G3 too"),
+                ("knowledge/validation_doctrine.md", "Where the spec has G3 as a criterion and `stress` is off, Verify would leave out a test a "
+                                                     "human approved, and report it as not asked: the run stops at Design"),
+                ("knowledge/validation_doctrine.md", "With `stress` on and no criterion in the spec, G3 runs on the run's word"),
+                ("templates/task_definition.md", "So does a resumed run whose approved spec has G3 as a criterion while `stress` is off: the "
+                                                 "approved test would be left out"),
+                ("README.md", "So does a run whose approved spec has G3 as a criterion while `stress` is off: the approved test would be "
+                              "left out"),
+                ("README.zh-CN.md", "审阅通过的 spec 把 G3 列为验收标准、而继续运行时 `stress` 没有开启的，同样会停在 Design")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
     def test_a_feature_skill_gives_g3_only_the_load_of_more_than_48_hours(self):
         """A skill written for the gates before G3 has short stress loads (a reproducer of two rounds, a set of
         prompts run a few times). They are regressions worth keeping, and no G3: a row or a status that gives

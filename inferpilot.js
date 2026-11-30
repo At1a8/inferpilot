@@ -988,8 +988,14 @@ const DESIGN = S({
   // approved_design: the rows of the approved spec or test plan for a gate the run no longer has (G3 as the
   // task's long-context test, or the earlier G4), each as it is written there
   legacy_gates: strs,
+  // approved_design: the approved spec has G3, the workload stress test, as a criterion; false when its row
+  // says that the gate is not run, or when it has none
+  g3_criterion: bool,
   summary: str,
 }, ['work_packages', 'gate_ok', 'perf_claim']);
+// A run that resumes an approved design holds the approved spec to its own stress (runFeature), so the architect
+// says what the spec has of G3: an answer without that word is asked for again, not taken for a no.
+const APPROVED_DESIGN = S(DESIGN.properties, [...DESIGN.required, 'g3_criterion']);
 const TRIAGE = S({
   priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
   // with push_existing_pr: the priority the problem has when no usable fix PR exists, which the run takes when
@@ -3133,7 +3139,7 @@ async function runFeature() {
     // The run this one resumes passed these stops: one named for them now never holds.
     for (const p of ['spec', 'recon', 'design']) STOPS_PASSED.add(p);
     enter('Design');
-    const approved = await call('architect', 'design', inputs({ approved_design: true }), DESIGN);
+    const approved = await call('architect', 'design', inputs({ approved_design: true }), APPROVED_DESIGN);
     // What a human approved is what the run verifies. A spec or a test plan approved before long context and
     // stability became one test has criteria the run no longer verifies (G3 as the task's long-context test, a
     // row for G4): Verify would run another test as G3 than the one approved, and no G4 at all. The run does not
@@ -3153,7 +3159,22 @@ async function runFeature() {
       note('Design', 'fail', approved ? (approved.summary || 'approved design has no usable work packages') : 'no design');
       return finish('blocked', 'Design');
     }
-    note('Design', 'approved', `${approved.work_packages.length} work package(s) from the approved design`);
+    // What a human approved is what the run verifies, G3 too. With G3 a criterion of the approved spec and stress
+    // off in this run (the field dropped from the resumed call, an Intake that read the request another way,
+    // criteria brought over from the two gates beside an answer that the gate is off), Verify would leave the
+    // approved test out and report it as not asked. That is not the run's to choose: it stops, for a human to
+    // turn stress on, or to approve the spec without the test. The other way round the user's word decides, as
+    // it does everywhere: stress is on, so G3 runs, and the phase says that the spec has no criterion for it.
+    const criterion = approved.g3_criterion === true;
+    if (criterion && !STRESS) {
+      note('Design', 'fail', 'the approved spec has G3, the workload stress test, as a criterion, and stress is off in this run: Verify '
+        + 'would not run the test, and would report it as not asked. Run again with stress: true, or bring the row of G3 to "not run: '
+        + `not asked" and approve the spec again: ${C.spec_path}`);
+      return finish('blocked', 'Design');
+    }
+    note('Design', 'approved', `${approved.work_packages.length} work package(s) from the approved design`
+      + (STRESS && !criterion ? '; stress is on, and the approved spec has no criterion for G3: the test runs on the word of this run, '
+        + 'and is judged as validation_doctrine.md has it' : ''));
     return deliver(approved.work_packages, [], claimOf(approved.perf_claim, approved.perf_cost), true);
   }
 
