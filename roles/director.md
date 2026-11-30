@@ -494,6 +494,10 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   (`kernel_backend=geak` with `kernel_backend_dir`, or `kernel_backend=command` with
   `kernel_backend_command`; `knowledge/kernel_backends.md`). List reply drafts. State the timezone of
   every time.
+- With `legacy_gates` (a resumed design whose spec or test plan still has criteria for the gates
+  before G3: its long-context test, a row for G4): say near the top that nothing was implemented, list
+  each row whole, and say what resumes the run: the criteria brought to the gates as they are, with G3
+  as the workload stress test or `not run: not asked`, and approved again.
 - With `unchecked` (a ci task of which a part is outside what the run answers for: tests or lanes it
   could not run on this machine, tests that fail only now and then next to ones that fail every
   time), name that part and say that the fix does not answer for it: it is handed over, to be run

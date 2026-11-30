@@ -93,7 +93,9 @@ nowhere, whatever the request says of a stop.
      hours, and runs no long-context test beside it. A request that asks for a long-context test,
      with a script of its own or without one, asks for a test InferPilot no longer runs, and G3 is
      what comes nearest: ask whether the run should include G3 (`stress`), and say in the question
-     that it keeps the client up for more than 48 hours and runs no test of the request's own.
+     that it keeps the client up for more than 48 hours and runs no test of the request's own. Not
+     where `given` or `answers` has `stress`: the caller has said, and the question is not put
+     against that word.
    - feature skills (feature mode): `python3 <inferpilot_dir>/scripts/find_skill.py "<request, task title>"`;
      list each candidate in `assumptions` as `feature skill candidate: <id> (<status>)`. The director
      makes the choice at Spec.

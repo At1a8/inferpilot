@@ -193,10 +193,13 @@ const RETIRED_GATE_FIELDS = ['long_context', 'stability'];
 // The script the earlier G3 ran, the task's own long-context test. G3 runs no such test beside its load: the
 // script is no field either, and a definition that still names one is told that it is not run (intakeStage).
 const RETIRED_SCRIPT = 'long_context_script';
-// The ones a caller still sets, as a field or as an answer, to anything but false.
+// The ones a caller still sets, as a field or as an answer, to anything but false. Only a boolean or a string
+// is off or blank: a list or an object is there, whatever it reads as once it is made a string ([] as blank,
+// [false] as false), and so is a number. Taken for off, it would leave the gate out without a question.
 function retiredGateFields(raw, fields = RETIRED_GATE_FIELDS) {
   const answers = asObject(raw.answers);
-  const set = (v) => v != null && !['', 'false'].includes(String(v).trim().toLowerCase());
+  const off = (v) => (typeof v === 'boolean' || typeof v === 'string') && ['', 'false'].includes(String(v).trim().toLowerCase());
+  const set = (v) => v != null && !off(v);
   return fields.filter((k) => set(raw[k]) || set(answers[k]));
 }
 // The user's word on what the model of a fix is (text_model): true when it answers text questions, false when it
@@ -487,6 +490,11 @@ async function intakeStage(raw) {
   // did, would stop the run before Setup hears the word.
   const asked = (res && res.status === 'needs_input' ? (res.questions || []) : [])
     .filter((q) => !(callersModelWord(raw) === true && q && q.field === 'output_script'));
+  // So with the caller's word on G3. A request that asks for a long-context test has the Intake ask about the
+  // gate (intake.md), and the request is read again by every rerun: the question put once more against a word
+  // that is true or false would keep the run at its questions for good. A word that is neither is still asked
+  // about, by the Intake or by the check below.
+  const put = asked.filter((q) => !(stressWord(callers.stress) !== null && q && q.field === 'stress'));
   // G3 is not the Intake's to turn on where it has no request to read: stress is set only when the request or an
   // answer asks for the gate, and an answer is the caller's, which wins. What the Intake returns of it without a
   // request is on nobody's word, and is not taken: the gate's two days start on the user's alone.
@@ -499,7 +507,7 @@ async function intakeStage(raw) {
   const old = open([...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])], read);
   const script = unread(res && res.task_def);
   tell(script);
-  const questions = [...asked, ...missingFields(merged, old, script.length > 0).filter((q) => !asked.some((a) => a.field === q.field))];
+  const questions = [...put, ...missingFields(merged, old, script.length > 0).filter((q) => !put.some((a) => a.field === q.field))];
   const provenance = (res && res.provenance) || {};
   const assumptions = [...((res && res.assumptions) || []), ...script];
   const stopped = (status, summary, extra) => {
@@ -1486,10 +1494,13 @@ function nextSteps(status, at) {
     // Nor is what a model is the scan's to say for the user (text_model): Setup says, and the user corrects it.
     const offered = (def) => Object.fromEntries(Object.entries(pick(def, TASK_KEYS))
       .filter(([k]) => k !== 'text_model' && !(k === 'apply_prs' && ['ci', 'issue'].includes(String(def.mode).trim().toLowerCase()))));
+    // Nor is G3 the scan's to turn on (stress): a load of more than two days starts on the user's word, and a
+    // field offered with the task would reach the run it starts as the caller's own, which nothing asks about.
+    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));
     out.start = R.queue.filter((t) => t.task_def && t.task_def.mode).slice(0, 5)
       .map((t) => ({ rank: t.rank, task: t.task, ...(t.effort ? { effort: t.effort } : {}),
         long: t.long === true ? true : gpuHours(t) === null ? null : false,
-        args: { inferpilot_dir: INFERPILOT, ...offered(t.task_def) } }));
+        args: { inferpilot_dir: INFERPILOT, ...unasked(offered(t.task_def)) } }));
   } else if (status === 'awaiting_design_review' || (status === 'stopped' && at === 'Design' && MODE === 'feature')) {
     out.say = `The design waits for you: ${C.design_path || `${C.run_dir}/design.md`}. To go on with it, run again from `
       + `Implement in this run directory; to change it, say how and run the task again.${report}`;
@@ -3083,9 +3094,13 @@ async function runFeature() {
     // implement against them: it stops for a human to bring them to the gates as they are and approve them again.
     const legacy = ((approved && approved.legacy_gates) || []).map((g) => String(g || '').trim()).filter(Boolean);
     if (legacy.length) {
-      note('Design', 'fail', `the approved design has criteria for gates the run no longer has (${legacy.join('; ')}): long context and `
-        + 'stability are one test now, G3, the workload stress test, which stress turns on, and there is no G4. Bring the criteria of '
-        + `${C.spec_path} and the test plan of ${C.design_path} to the gates as they are, approve them again, and resume`);
+      // The rows are kept whole in the result and for the report: a note keeps 600 characters, and the rows of a
+      // spec are long. So the note says what a human does first, and names the files and the rows after it.
+      C.legacy_gates = R.legacy_gates = legacy;
+      note('Design', 'fail', 'the approved design has criteria for gates the run no longer has: long context and stability are one test '
+        + 'now, G3, the workload stress test, which stress turns on, and there is no G4. Bring the criteria of the spec and the test '
+        + `plan of the design to the gates as they are, approve them again, and resume. The spec: ${C.spec_path}; the design: `
+        + `${C.design_path}. The rows (legacy_gates has them whole): ${legacy.join('; ')}`);
       return finish('blocked', 'Design');
     }
     if (!approved || approved.gate_ok !== true || !(approved.work_packages || []).length) {

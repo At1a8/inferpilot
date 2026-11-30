@@ -1095,11 +1095,31 @@ const scenarios = [
         && !legacy.keys.includes('verify_engineer:verify'),
         `criteria approved for the gates before G3 are not implemented against (stress ${stress}, gate_ok ${ok}): ${legacy.result.status} at ${legacy.result.stopped_at}`);
       check(at.verdict === 'fail' && rows.every((row) => at.summary.includes(row)) && at.summary.includes('there is no G4')
-        && at.summary.includes(`Bring the criteria of ${RUN}/feature_spec.md and the test plan of ${RUN}/design.md to the gates as they are, approve them again, and resume`),
+        && at.summary.includes('Bring the criteria of the spec and the test plan of the design to the gates as they are, approve them again, and resume. '
+          + `The spec: ${RUN}/feature_spec.md; the design: ${RUN}/design.md.`),
         `the stop names the rows and what a human does with them: ${at.summary}`);
       check(legacy.result.next.say.startsWith('Blocked at Design: the approved design has criteria for gates the run no longer has'),
         `and the result says it first: ${legacy.result.next.say}`);
+      const reported = legacy.calls.find((c) => c.key === 'director:report');
+      check(eqList(legacy.result.legacy_gates, rows) && reported && eqList(reported.ins.legacy_gates, rows),
+        `the rows are in the result and go to the report: ${JSON.stringify(legacy.result.legacy_gates)}`);
     }
+    // A note keeps 600 characters, and the rows of a spec are long (the template's own were). What a human does
+    // comes first and is never cut; the rows are whole in the result and for the report, whatever the note holds.
+    const long = ['feature_spec.md: | G3 long context (only with `long_context` on; else `not run: not asked`) | ' + 'the task\'s `long_context_script` at two or more concurrencies, '.repeat(6) + '| pass rate |',
+      'feature_spec.md: | G4 stability (only with `stability` on; else `not run: not asked`) | ' + 'the run\'s `client_script` run back to back for more than 48 hours, '.repeat(6) + '| no crash |'];
+    const cut = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN }, {
+      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: false, perf_claim: '', legacy_gates: long }),
+    });
+    const cutAt = cut.result.phases.find((p) => p.phase === 'Design') || {};
+    check(long.join('; ').length > 800 && cutAt.summary.length === 600
+      && cutAt.summary.includes('approve them again, and resume.') && cutAt.summary.includes(`the design: ${RUN}/design.md.`)
+      && cut.result.next.say.includes('approve them again, and resume.'),
+      `rows longer than a note do not cut what a human does: ${cutAt.summary}`);
+    check(eqList(cut.result.legacy_gates, long) && eqList(cut.calls.find((c) => c.key === 'director:report').ins.legacy_gates, long),
+      'and the rows stay whole in the result and for the report');
+    const plainResume = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN });
+    check(!('legacy_gates' in plainResume.result), 'a design without such a row has no such field in its result');
     // A design without such a row goes on as before: an empty list, or blanks, name no row.
     for (const legacyGates of [[], ['', '  '], undefined]) {
       const fine = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress: true }, {
@@ -5264,6 +5284,20 @@ const scenarios = [
     const wordOffer = (worded.result.next.start || [])[0];
     check(wordOffer && wordOffer.args.model_path === '/models/sd' && !('text_model' in wordOffer.args),
       `an issue task a scan offers says nothing of what its model is: ${JSON.stringify(wordOffer && wordOffer.args)}`);
+    // Nor does a scan turn G3 on (stress): what a model put in a definition would reach the run it starts as the
+    // caller's own field, which nothing asks about, and start a load of more than two days on nobody's word.
+    for (const mode of ['issue', 'ci', 'feature', 'perf']) {
+      for (const stress of [true, 'true', false]) {
+        const loaded = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`, matrix_changes: 0, top: [
+          { rank: 1, task: 'a crash under load', type: 'issue', priority: 'P1', source: 'issues',
+            task_def: { mode, task: 'sgl-project/sglang#41301', framework_dir: '/sgl-workspace/sglang', goal: 'no crash', stress } }] }) });
+        const offer = (loaded.result.next.start || [])[0];
+        check(offer && offer.args.mode === mode && offer.args.goal === 'no crash' && !('stress' in offer.args),
+          `a ${mode} task a scan offers does not turn G3 on (stress ${JSON.stringify(stress)}): ${JSON.stringify(offer && offer.args)}`);
+      }
+    }
+    const scanDoc = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
+    check(scanDoc.includes("Never set `stress`: G3's load of more than two days starts on the user's word"), 'the dispatcher is told not to set stress');
     const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
     check(failed.result.status === 'blocked' && failed.result.stopped_at === 'Dispatch'
       && failed.calls.find((c) => c.key === 'director:report').ins.share_daily_report === false,
@@ -6018,6 +6052,18 @@ const scenarios = [
     }
     const scan = await run({ mode: 'scan', stability: true, long_context: true });
     check(scan.result.status !== 'needs_input', `a scan runs no gate, and is not asked about one: ${scan.result.status}`);
+    // Only a boolean or a string is off or blank. A list, an object or a number is there, whatever it reads as once
+    // it is made a string ([] as blank, [false] as false): it is asked about, as a field and as an answer.
+    for (const there of [[], [false], ['false'], {}, { on: false }, 0, 1]) {
+      const asField = await run({ mode: 'issue', task: 't', ...SCRIPTS, long_context: there });
+      const asAnswer = await run({ mode: 'issue', task: 't', ...SCRIPTS, answers: { stability: there } });
+      check(asks(asField, 'stress') && eqList(fields(asField), ['stress']) && asks(asAnswer, 'stress') && eqList(fields(asAnswer), ['stress']),
+        `${JSON.stringify(there)} is a value, not a word that the field is off: ${fields(asField)} / ${fields(asAnswer)}`);
+    }
+    for (const offWord of [false, 'false', ' False ', '', '   ', null, undefined]) {
+      const r = await run({ mode: 'issue', task: 't', ...SCRIPTS, long_context: offWord, answers: { stability: offWord } });
+      check(r.result.status !== 'needs_input', `${JSON.stringify(offWord)} is off, as a field and as an answer: ${fields(r)}`);
+    }
     // An answer to a question of an earlier version is an old field as well.
     const answeredOld = await run({ mode: 'feature', task: 't', answers: { stability: true } });
     check(asks(answeredOld, 'stress') && eqList(fields(answeredOld), ['stress']), `stability given as an answer is asked about too: ${fields(answeredOld)}`);
@@ -6055,6 +6101,35 @@ const scenarios = [
     const uv = unasked.calls.find((c) => c.key === 'verify_engineer:verify');
     check(unasked.keys.includes('intake:define') && unasked.result.status !== 'needs_input' && uv && uv.ins.stress === false && !('stress' in unasked.result.task_def),
       `without a request, the Intake's stress: true turns nothing on: ${unasked.result.status}, stress ${uv && uv.ins.stress}`);
+    // A request that asks for a long-context test has the Intake ask about the gate, and every rerun reads the
+    // request again. Asked once more against the caller's word, true or false, the question would keep the run at
+    // its questions for good: it is not put, as a field or as an answer. A word that is neither is still asked about.
+    const asksAgain = { 'intake:define': (ins) => ({ status: 'needs_input',
+      questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'the request asks for a long-context test', options: ['true', 'false'] }],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) };
+    const wants = { request: 'port this PR and run its long-context test', mode: 'feature', task: 't' };
+    const first = await run(wants, asksAgain);
+    check(asks(first, 'stress') && eqList(fields(first), ['stress']), `the Intake's question on the gate is put while the caller has said nothing: ${fields(first)}`);
+    for (const [word, want] of [[true, true], ['true', true], [' TRUE ', true], [false, false], ['false', false]]) {
+      for (const said of [{ stress: word }, { answers: { stress: word } }, { long_context: true, answers: { stress: word } }]) {
+        const r = await run({ ...wants, ...said }, asksAgain);
+        const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+        check(r.result.status !== 'needs_input' && v && v.ins.stress === want,
+          `the Intake's question is not put against the caller's word ${JSON.stringify(said)}: ${r.result.status} ${fields(r)}, stress ${v && v.ins.stress}`);
+      }
+    }
+    for (const said of [{ stress: 'yes' }, { answers: { stress: ['true'] } }]) {
+      const r = await run({ ...wants, ...said }, asksAgain);
+      check(asks(r, 'stress') && eqList(fields(r), ['stress']), `a word that is neither true nor false is still asked about, once: ${JSON.stringify(said)} ${fields(r)}`);
+    }
+    // Nor does the caller's word on the gate hide another question of the Intake's.
+    const twoGaps = await run({ ...wants, stress: true }, { 'intake:define': (ins) => ({ status: 'needs_input',
+      questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'w' }, { field: 'model_path', question: 'Which model?', why: 'w' }],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '' } }) });
+    check(asks(twoGaps, 'model_path') && !asks(twoGaps, 'stress'), `its other questions stand: ${fields(twoGaps)}`);
+    const intakeDoc = readFileSync(path.join(INFERPILOT, 'roles', 'intake.md'), 'utf8').replace(/\s+/g, ' ');
+    check(intakeDoc.includes('Not where `given` or `answers` has `stress`: the caller has said, and the question is not put against that word'),
+      'the Intake is told not to ask against the caller\'s word on the gate');
     // The caller's own word still decides over all of it, either way.
     for (const [stress, want] of [[true, true], [false, false]]) {
       const r = await run({ request: 'port this PR', mode: 'feature', task: 't', stability: true, stress }, reads(!want));

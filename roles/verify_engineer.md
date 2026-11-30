@@ -302,7 +302,7 @@ clock can start before your session does.
      reading of the change or of `goal`.
      - G3 is one long-context stress run, not repeated and not taken to other concurrencies: the run's
        `client_script` (the task's, or InferPilot's `perf.sh`) run back to back for more than 48 hours
-       against one server that is not restarted, on a workload sized so the feature engages. Run
+       against one server that is not restarted, on the task's workload as it is. Run
        `bash <inferpilot_dir>/scripts/stability.sh <client_script>` with `PORT`,
        `OUT_DIR=RUN_DIR/logs/g3_<arm>`, `HOURS=48` and `CONCURRENCY`, the highest of the task's workload
        (a client of the task's own that does not read it runs as it is), started detached like any long

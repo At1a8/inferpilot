@@ -48,7 +48,8 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not
    on this machine, the workload of a performance task, the client a fix is measured on), and the run
-   asks for it.
+   asks for it. Never set `stress`: G3's load of more than two days starts on the user's word, and
+   what a scan sets of it is not offered with the task.
 6. Write `RUN_DIR/daily_report.md` from `templates/daily_report.md`: the day's report on the framework,
    which the director shares as an issue in InferPilot's repository. Keep its order: the summary, (1) the
    AMD CI on main, every failing job with since when it fails, when it last passed, its failed tests or

@@ -51,11 +51,11 @@ Notes per gate:
   item that misses is reported, never investigated, and stops nothing.
 - **G2 does not prove a long-context feature works.** Short prompts may never engage it (HiSparse V2
   only admits requests longer than its 5120-token reservation; GSM8K prompts are ~1k tokens). G2 is a
-  regression check for the non-feature path. G3 engages the feature path, on long prompts, and shows
-  that the server holds the load: it judges no outputs. What judges the outputs of that path is an
-  accuracy set whose prompts reach it, which the user's request or `goal` names (`longbench_v2`;
-  `acceptance.md` §1.1), or G1's oracle test. Where a task has neither, nothing has checked those
-  outputs, whatever G2 and G3 show.
+  regression check for the non-feature path. G3 keeps the feature path under load, where the task's
+  prompts are long enough to engage it, and shows that the server holds: it judges no outputs. What
+  judges the outputs of that path is an accuracy set whose prompts reach it, which the user's request
+  or `goal` names (`longbench_v2`; `acceptance.md` §1.1), or G1's oracle test. Where a task has
+  neither, nothing has checked those outputs, whatever G2 and G3 show.
 - **G2 compares scores, not tokens.** Outputs need not match the baseline token for token: batch
   composition, kernel choice and speculative verification all flip near-ties, and chasing those flips
   costs runs without finding a defect. A token comparison is a diagnosis aid (the failure taxonomy
@@ -229,7 +229,10 @@ Notes per gate:
   failure was the change's is run again, on the fix.
 - **G3 must be sized so the feature engages.** For a memory-tier feature that means total context
   well above the device pool (force eviction/demotion), and concurrency high enough that several engaged
-  requests decode in the same batch. Log the engagement (e.g. demotion counters) and attach it.
+  requests decode in the same batch. Log the engagement (e.g. demotion counters) and attach it. The
+  sizing is the task's, in the workload its client runs: the spec says whether the feature engages on
+  it, no role changes the client's prompts to make it so, and a run on which it did not engage is
+  reported as the server's stability alone.
 - **G0 needs a switch.** It runs where the change can be turned off: a feature, and a fix or a
   performance change behind a feature's switch. Such a fix has a baseline that runs, the base commit
   with the switch off, since its failure needs the switch on. A change without a switch, which nothing
