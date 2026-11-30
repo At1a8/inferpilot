@@ -3682,10 +3682,19 @@ class DetachedRunTest(unittest.TestCase):
                 self.assertTrue(alive(gone), "the stop reaches such a process: what the documents say of it is out of date")
             finally:
                 # The test failed before its stop, be it on the numbers it reads first, or the stop left the launch: its
-                # shells are still there, one of them held.
-                if wrapper is None or alive(wrapper):
-                    self.stop(log)
-                self.kill([pid for pid in (wrapper, gone) if pid is not None])
+                # shells are still there, one of them held. A stop by the launch's mark needs none of the numbers and
+                # reaches what the test has no number of. Whatever becomes of that stop, what the test knows is killed:
+                # the wrapper with its group, where those shells are, and the process, which left that group.
+                try:
+                    if wrapper is None or alive(wrapper):
+                        self.stop(log)
+                finally:
+                    if wrapper is not None:
+                        try:
+                            os.killpg(wrapper, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    self.kill([gone] if gone is not None else [])
         self.assertIn("Its exit 0 says the processes it could find are gone, not that the GPUs are free", self.doc)
         self.assertIn("`python3 <inferpilot_dir>/scripts/gpu_status.py --check <gpu_ids>`, where the servers run, before the "
                       "call's first launch and again once the stop exits 0", self.doc)
