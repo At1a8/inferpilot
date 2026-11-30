@@ -12,6 +12,9 @@ import argparse
 import json
 import os
 import sys
+import time
+
+import requests
 
 
 def positive_int(text: str) -> int:
@@ -54,8 +57,28 @@ def load_prompts(data: str, count: int, tokenizer_path: str) -> tuple[list[dict]
     return rows, [tools.encode_prompt(tokenizer, row) for row in rows]
 
 
+def flush_cache(port: int, wait: float = 30.0) -> None:
+    """Empty the server's prefix cache, so that a pass or a trial starts as the first one did.
+
+    With the radix cache on, prompts sent again would otherwise start from what the pass before them left
+    (knowledge/perf_evaluation.md: flush between runs); with it off, the call changes nothing they see.
+    The server refuses while a request is still running or queued: asked again for up to `wait` seconds.
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        reply = requests.post(f"http://127.0.0.1:{port}/flush_cache", timeout=120)
+        if reply.ok:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"/flush_cache {reply.status_code}: {reply.text[:300]}")
+        time.sleep(0.5)
+
+
 def raise_if_aborted(meta: dict) -> None:
-    """A request the server aborted can still answer 200, with what it had generated: that is no result."""
+    """A request the server aborted can still answer 200, with what it had generated: that is no result.
+
+    `meta` is a reply's meta_info, or anything else that holds its finish_reason.
+    """
     reason = meta.get("finish_reason")
     if isinstance(reason, dict) and reason.get("type") == "abort":
         raise RuntimeError(f"the server aborted the request: {reason.get('message')}")
@@ -64,7 +87,8 @@ def raise_if_aborted(meta: dict) -> None:
 def load_reference(path: str, rows: list[dict], top_logprobs: bool = False) -> dict[str, dict]:
     """The rows of a run recorded by the plugin's greedy_parity.py, by question_id.
 
-    Exits where the run lacks one of `rows`, or (with `top_logprobs`) was recorded without --top-logprobs.
+    Exits where the run lacks one of `rows`, holds one the server aborted, or (with `top_logprobs`) was
+    recorded without --top-logprobs.
     """
     try:
         with open(path, encoding="utf-8") as f:
@@ -78,4 +102,9 @@ def load_reference(path: str, rows: list[dict], top_logprobs: bool = False) -> d
         sys.exit(f"{path} has no row for {', '.join(map(str, missing))}: record it with the same --data and --prompts")
     if top_logprobs and not all("top" in reference[row["question_id"]] for row in rows):
         sys.exit(f"{path} holds no top logprobs: record it with --top-logprobs")
+    for row in rows:  # greedy_parity.py records an aborted reply as it records any other
+        try:
+            raise_if_aborted(reference[row["question_id"]])
+        except RuntimeError as error:
+            sys.exit(f"{path}, row {row['question_id']}: {error}; record the run again")
     return reference

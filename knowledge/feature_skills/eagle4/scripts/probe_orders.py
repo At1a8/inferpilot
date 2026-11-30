@@ -89,7 +89,8 @@ def main() -> None:
     ap.add_argument("--tags", nargs="+", required=True, help="a part of each row's question_id, unique in the set")
     ap.add_argument("--watch", required=True, help="the tag of the row to read")
     ap.add_argument("--index", type=int, required=True, help="the output position to read, from 0")
-    ap.add_argument("--tokens", type=int, nargs=2, required=True, metavar="ID", help="the two token ids whose gap is printed")
+    ap.add_argument("--tokens", type=int, nargs=2, required=True, metavar="ID",
+                    help="the two token ids whose gap is printed")
     ap.add_argument("--orders", type=positive_int, default=24, help="how many arrival orders to try")
     ap.add_argument("--seed", type=int, default=7, help="of the draw of the orders")
     ap.add_argument("--max-new-tokens", type=positive_int, default=64)

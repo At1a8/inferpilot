@@ -10,8 +10,9 @@
 SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (knowledge/known_issues.md KI-008): at the default the server without
 speculation gave other tokens at concurrency 8 than at concurrency 1 on each of 20 prompts.
 
-Each trial sends the whole set at once; where a request fails, the tally of the trials before it is still
-printed and written. A row whose tokens are the reference's is "identical"; one that agrees
+Each trial sends the whole set at once, after emptying the server's prefix cache; where a request fails,
+the tally of the trials before it is still printed and written. A row whose tokens are the reference's is
+"identical"; one that agrees
 with it until one of the two ends is "length". For every other row the first divergence is classified by the
 reference's own bf16 logprob gap between its token and the candidate's at that position: at most --tie-gap is
 a "near_tie", more is "other" (what the plugin's fp32 arbiter would have to decide), and "out" means the
@@ -29,7 +30,7 @@ import time
 
 import requests
 
-from common import add_prompt_arguments, load_prompts, load_reference, positive_int, raise_if_aborted
+from common import add_prompt_arguments, flush_cache, load_prompts, load_reference, positive_int, raise_if_aborted
 
 
 def classify(base: dict, out: list[int], tie_gap: float) -> tuple[str, int | None, float | None]:
@@ -55,6 +56,7 @@ def main() -> None:
     ap.add_argument("--trials", type=positive_int, default=20)
     ap.add_argument("--max-new-tokens", type=positive_int, default=256)
     ap.add_argument("--tie-gap", type=float, default=0.13, help="the largest gap counted as a near tie")
+    ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each trial")
     ap.add_argument("--out", default=None, help="a JSON file for the counts and every row that is not identical")
     args = ap.parse_args()
 
@@ -88,6 +90,8 @@ def main() -> None:
     try:
         with cf.ThreadPoolExecutor(args.concurrency) as pool:
             for trial in range(args.trials):
+                if not args.no_flush:
+                    flush_cache(args.port)  # every trial prefills the whole set, as the first one did
                 started = time.strftime("%H:%M:%S", time.gmtime())
                 outs = list(pool.map(gen, inputs))
                 line = []

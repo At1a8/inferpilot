@@ -11,9 +11,10 @@ report one row's token and top logprobs at a position.
 leaves out is not sent. --ref: a run of the plugin's tools/greedy_parity.py with the same --data and --prompts.
 Start the servers with SGLANG_ROCM_GDN_ONLINE_MXFP4=0 (knowledge/known_issues.md KI-008).
 
-The first request is sent alone; the others follow --stagger seconds apart while its prompt is being prefilled, so
-they queue in that order. One line per repeat: the watched row's token at --index, where its output first leaves
-the reference, and with --logprobs its top logprobs there; with --json the same as one JSON object.
+The server's prefix cache is emptied before each repeat. The first request is sent alone; the others follow
+--stagger seconds apart while its prompt is being prefilled, so they queue in that order. One line per repeat:
+the watched row's token at --index, where its output first leaves the reference, and with --logprobs its top
+logprobs there; with --json the same as one JSON object.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import time
 
 import requests
 
-from common import add_prompt_arguments, load_prompts, load_reference, positive_int, raise_if_aborted
+from common import add_prompt_arguments, flush_cache, load_prompts, load_reference, positive_int, raise_if_aborted
 
 
 def rows_by_tag(rows: list[dict], order: list[str]) -> dict[str, int]:
@@ -56,6 +57,7 @@ def main() -> None:
     ap.add_argument("--max-new-tokens", type=positive_int, default=64)
     ap.add_argument("--logprobs", action="store_true", help="read the watched row's top 5 logprobs at --index")
     ap.add_argument("--json", action="store_true", help="print one JSON object per repeat")
+    ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each repeat")
     args = ap.parse_args()
     if args.watch not in args.order:
         ap.error("--watch must be one of --order")
@@ -86,6 +88,8 @@ def main() -> None:
             out[tag] = error
 
     for _ in range(args.repeat):
+        if not args.no_flush:
+            flush_cache(args.port)  # the order packs the prefill only of prompts the server has not cached
         out, threads = {}, []
         started = time.strftime("%H:%M:%S", time.gmtime())
         for k, tag in enumerate(args.order):
@@ -105,7 +109,8 @@ def main() -> None:
         first = next((i for i, (a, b) in enumerate(zip(ids, expected)) if a != b), None)
         top = None
         if args.logprobs:
-            top = [[logprob, token] for logprob, token, *_ in out[args.watch]["meta_info"]["output_top_logprobs"][args.index]]
+            rows_top = out[args.watch]["meta_info"]["output_top_logprobs"]
+            top = [[logprob, token] for logprob, token, *_ in rows_top[args.index]]
         if args.json:
             record = {"watch": args.watch, "index": args.index, "token": ids[args.index], "first_divergence": first,
                       "top": top, "started_utc": started}

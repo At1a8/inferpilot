@@ -9,7 +9,8 @@ chunk to the first request's last one), as the tokens all of them produced in it
   bench_context.py --port 30000 [--contexts 1000 4000 8000 16000 23000 30000] [--concurrency 8]
 
 The prompts are generated text (no data set): a context is "about N tokens", and each line prints the
-prompt tokens the server counted.
+prompt tokens the server counted. A context that fails (too long for the server, an aborted request, no
+window in which all requests decode) is told and skipped, and the exit status is then 1.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import argparse
 import bisect
 import concurrent.futures as cf
 import json
+import sys
 import time
 
 import requests
@@ -96,15 +98,19 @@ def main() -> None:
     ap.add_argument("--concurrency", type=positive_int, default=1, help="requests decoding together")
     args = ap.parse_args()
     run_streams(args.port, 1000, 64, 1)  # warm
+    failed = 0
     for context in args.contexts:
         try:
             run_streams(args.port, context, 64, args.concurrency)  # compile / warm this shape
             prompt_tokens, tokens, speed = decode_speed(args.port, context, args.new_tokens, args.concurrency)
         except (RuntimeError, requests.RequestException) as error:  # this context failed: go on with the next
+            failed += 1
             print(f"context ~{context} tokens: {error}", flush=True)
             continue
         at = f" x {args.concurrency} requests" if args.concurrency > 1 else ""
         print(f"context {prompt_tokens:6d} tokens{at}: {speed:7.1f} tok/s decode ({tokens} tokens counted)", flush=True)
+    if failed:
+        sys.exit(f"{failed} of {len(args.contexts)} contexts were not measured")
 
 
 if __name__ == "__main__":

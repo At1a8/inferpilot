@@ -4,8 +4,10 @@ own qualification workload.
 
 Sends the first user turn of N conversations, spread over the set's categories, through /generate (chat
 template applied client side, temperature 0) at a fixed client concurrency, after a warm pass over the same
-prompts. Throughput is generated tokens divided by the elapsed time of a timed pass; the accept length is
-generated tokens divided by verify rounds, from the replies' meta_info (none without speculation).
+prompts. The prefix cache is emptied before each timed pass (knowledge/perf_evaluation.md), so that with
+the radix cache on a pass does not start from the prefixes of the pass before it. Throughput is generated
+tokens divided by the elapsed time of a timed pass; the accept length is generated tokens divided by
+verify rounds, from the replies' meta_info (none without speculation).
 
   EAGLE_HARNESS_TOOLS=<plugin>/tools bench_first_turns.py --port 30000 --data <conversations.jsonl> \\
       --tokenizer <model dir> --concurrency 1 --prompts 22 --max-new-tokens 1024 --passes 2 [--out result.json]
@@ -25,7 +27,7 @@ import time
 
 import requests
 
-from common import add_prompt_arguments, load_prompts, positive_int, raise_if_aborted
+from common import add_prompt_arguments, flush_cache, load_prompts, positive_int, raise_if_aborted
 
 
 def one(port: int, ids: list[int], max_new_tokens: int) -> dict:
@@ -62,6 +64,7 @@ def main() -> None:
     ap.add_argument("--max-new-tokens", type=positive_int, default=1024)
     ap.add_argument("--concurrency", type=positive_int, default=1)
     ap.add_argument("--no-warm", action="store_true", help="no warm pass before the timed ones")
+    ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each timed pass")
     ap.add_argument("--passes", type=positive_int, default=1, help="timed passes (each reported)")
     ap.add_argument("--out", default=None, help="a JSON file for the results and the last timed pass's rows")
     args = ap.parse_args()
@@ -72,6 +75,8 @@ def main() -> None:
         print(f"warm pass {warm:.1f}s", flush=True)
     results, rows = [], []
     for _ in range(args.passes):
+        if not args.no_flush:
+            flush_cache(args.port)  # the pass before sent the same prompts
         rows, wall = run_pass(args.port, prompts, args.max_new_tokens, args.concurrency)
         tokens = sum(r["tokens"] for r in rows)
         verify = sum(r["verify_ct"] or 0 for r in rows)

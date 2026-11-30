@@ -8,7 +8,8 @@
 #         serve   - EAGLE-4, a cost model sizes the draft tree of every round
 #         static  - EAGLE-4, the fixed tree of the flags
 #         chain   - EAGLE-4, a fixed top-k 1 chain of 8 verify tokens
-#   gpu:  HIP device number (default 0); rocm-smi may number the cards differently
+#   gpu:  HIP device number; rocm-smi may number the cards differently. Default: the device the caller's
+#         HIP_VISIBLE_DEVICES pins (knowledge/env_hygiene.md, Servers), and 0 where it pins none
 #   port: default 30000
 #
 # The server runs in the foreground and writes to stdout, after three lines that record the launch (the time,
@@ -37,11 +38,11 @@ case $MODE in
   nospec | serve | static | chain) ;;
   *) echo "unknown mode $MODE; $USAGE" >&2; exit 2 ;;
 esac
-GPU=${2:-0}
+GPU=${2:-${HIP_VISIBLE_DEVICES:-0}}  # the caller's pin where no gpu is given: Setup reserved that device
 PORT=${3:-30000}
 shift $(( $# < 3 ? $# : 3 ))
 if ! [[ $GPU =~ ^[0-9]+$ && $PORT =~ ^[0-9]+$ ]]; then
-  echo "the gpu and the port are numbers, not '$GPU' and '$PORT'; $USAGE" >&2
+  echo "the gpu is one device number and the port a number, not '$GPU' and '$PORT'; $USAGE" >&2
   exit 2
 fi
 

@@ -148,7 +148,7 @@ Checked at main `3cf39c1822` (2026-11-28) while bringing EAGLE-4's plugin to ROC
   `(u, k, g)` tuples in place of the snapshots and the engine replays the accepted state from them
   (`_linear_lossless_verify_enabled` in `mem_cache/kv_cache_configurator.py`); a tree, ragged verify
   and unified memory keep the snapshots.
-- **Row headroom.** `get_req_to_token_row_width` is the context plus `get_decode_ahead()` plus a page;
-  for a speculative server that is twice one step's write, `max(num_steps * topk, num_draft_tokens)`
-  at page size 1 (`mem_cache/allocation_sizing.py`).
+- **Row headroom.** `get_req_to_token_row_width` is the context plus `get_decode_ahead()` plus the page
+  rounding (`page_size - 1`); for a speculative server `get_decode_ahead()` is twice one step's write,
+  `max(num_steps * topk, num_draft_tokens)` at page size 1 (`mem_cache/allocation_sizing.py`).
 - **Refusing a request.** `Scheduler._reject_bad_request(req, message)` answers 400 and keeps serving.

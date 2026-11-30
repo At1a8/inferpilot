@@ -34,6 +34,8 @@ import traceback
 
 import requests
 
+from common import flush_cache, raise_if_aborted
+
 LONG_WORDS = (
     "The quarterly report covers revenue, logistics, staffing and research. "
     "Section {i} lists the figures for region {i}: sales rose {i} percent while costs fell. "
@@ -42,16 +44,24 @@ LONG_WORDS = (
 
 class Client:
     def __init__(self, port: int):
+        self.port = port
         self.base = f"http://127.0.0.1:{port}"
 
     def chat(self, messages, timeout=900, **kw) -> dict:
         body = {"model": "default", "messages": messages, **kw}
         reply = requests.post(f"{self.base}/v1/chat/completions", json=body, timeout=timeout)
-        return {"status": reply.status_code, "json": _json(reply)}
+        data = _json(reply)
+        if reply.status_code == 200:
+            _raise_if_chat_aborted(data)
+        return {"status": reply.status_code, "json": data}
 
     def generate(self, timeout=900, **body) -> dict:
         reply = requests.post(f"{self.base}/generate", json=body, timeout=timeout)
-        return {"status": reply.status_code, "json": _json(reply)}
+        data = _json(reply)
+        if reply.status_code == 200:  # the server can answer 200 for a request it aborted: that is no result
+            for item in data if isinstance(data, list) else [data]:
+                raise_if_aborted(item.get("meta_info") or {})
+        return {"status": reply.status_code, "json": data}
 
     def stream_chat(self, messages, stop_after: int | None = None, **kw):
         body = {"model": "default", "messages": messages, "stream": True, **kw}
@@ -65,6 +75,7 @@ class Client:
                 if data == b"[DONE]":
                     break
                 chunks.append(json.loads(data))
+                _raise_if_chat_aborted(chunks[-1])
                 if stop_after is not None and len(chunks) >= stop_after:
                     break  # closes the connection: the server must abort the request
         return chunks
@@ -75,6 +86,13 @@ def _json(reply):
         return reply.json()
     except ValueError:
         return {"raw": reply.text[:1000]}
+
+
+def _raise_if_chat_aborted(reply: dict) -> None:
+    """The chat API's form of a request the server aborted under 200: a choice that finished for "abort"."""
+    for choice in reply.get("choices") or []:
+        if choice.get("finish_reason") == "abort":
+            raise RuntimeError("the server aborted the request")
 
 
 def user(text: str):
@@ -255,7 +273,7 @@ def case_penalties(c: Client):
             "repetition_penalty": 1.1,
         },
     )
-    assert r["status"] == 200, r
+    assert r["status"] == 200 and r["json"]["output_ids"], r
     return repr(r["json"]["text"][:60])
 
 
@@ -267,7 +285,7 @@ def case_logit_bias(c: Client):
         text="The opposite of hot is",
         sampling_params={"temperature": 0, "max_new_tokens": 8, "logit_bias": {str(token): -100}},
     )
-    assert r["status"] == 200, r
+    assert r["status"] == 200 and r["json"]["output_ids"], r
     assert token not in r["json"]["output_ids"], (token, r["json"]["output_ids"])
     return f"token {token} suppressed"
 
@@ -300,6 +318,7 @@ def case_context_limit(c: Client):
     assert r["status"] == 200, r
     meta = r["json"]["meta_info"]
     assert meta["prompt_tokens"] > 28000, meta["prompt_tokens"]
+    assert meta["completion_tokens"] > 0, meta
     return f"{meta['prompt_tokens']} prompt tokens, {meta['completion_tokens']} generated ({meta['finish_reason']})"
 
 
@@ -317,7 +336,9 @@ def case_batch_generate(c: Client):
 def case_n_choices(c: Client):
     r = c.chat(user("Give me a random color."), temperature=1.0, max_tokens=80, n=3)
     assert r["status"] == 200, r
-    assert len(r["json"]["choices"]) == 3
+    choices = r["json"]["choices"]
+    assert len(choices) == 3, choices
+    assert all(ch["message"].get("content") or ch["message"].get("reasoning_content") for ch in choices), choices
     return "n=3"
 
 
@@ -356,7 +377,7 @@ def case_mixed_batch(c: Client):
     jobs = [(f, i) for i in range(4) for f in (greedy, sampled, grammar, logprob)]
     with cf.ThreadPoolExecutor(8) as pool:
         replies = list(pool.map(lambda job: job[0](job[1]), jobs))
-    bad = [r for r in replies if r["status"] != 200]
+    bad = [r for r in replies if r["status"] != 200 or not r["json"]["output_ids"]]
     assert not bad, bad[:1]
     for (f, i), r in zip(jobs, replies):
         if f is grammar:
@@ -428,8 +449,7 @@ def case_prefix_cache(c: Client):
         if REF is not None:
             ref = REF.generate(**probe)
         else:
-            flushed = requests.post(f"{c.base}/flush_cache", timeout=60)
-            assert flushed.ok, (flushed.status_code, flushed.text[:300])
+            flush_cache(c.port)
             time.sleep(0.5)
             ref = c.generate(**probe)
         assert ref["status"] == 200, ref
@@ -530,7 +550,9 @@ def main() -> int:
             print(f"PASS {name:<22} {time.time() - start:6.1f}s  {note}", flush=True)
         except Exception as exc:  # noqa: BLE001 - report every case
             failed += 1
-            here = [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__]  # this file's frames
+            # the line of the case that failed, not of the helper or the library it was in
+            frames = traceback.extract_tb(exc.__traceback__)
+            here = [f.lineno for f in frames if f.filename == __file__ and f.name == case.__name__]
             where = f" at line {here[-1]}" if here else ""
             print(f"FAIL {name:<22} {time.time() - start:6.1f}s  {type(exc).__name__}{where}: {str(exc)[:600]}", flush=True)
     print(f"\n{ran - failed} passed, {failed} failed")

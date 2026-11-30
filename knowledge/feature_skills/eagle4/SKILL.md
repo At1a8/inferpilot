@@ -354,15 +354,18 @@ A launcher and clients of the server it starts, with nothing of the plugin's cod
 marked * load their prompts with the plugin's `tools/greedy_parity.py`, so that they send what its own
 tools send: set `EAGLE_HARNESS_TOOLS` to that directory, and `MODEL` to the target's directory for the
 tokenizer. Each client prints its options with `--help`. They are the clients of the validation above
-as tightened in review: argument and reply checks, a request's tokens counted from the window's start
-where several decode together, `ignore_eos` on the probes that read a fixed number of tokens. The
-tightened versions ran against a stand-in server, not on the model again.
+as tightened in review: argument and reply checks (a request the server aborted is no result), a
+request's tokens counted from the window's start where several decode together, `ignore_eos` on the
+probes that read a fixed number of tokens, the prefix cache emptied before each timed pass, trial and
+repeat (the validation ran with the radix cache off, where there is no prefix to reuse). The tightened
+versions ran against a stand-in server, not on the model again.
 
 - `scripts/serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port]`: the launch above (`MODEL`,
   `DRAFT`, `EAGLE_HARNESS`, optional `SGLANG_TREE` and `PYTHON`; `EAGLE4_ATTN`, `EAGLE4_MAX_BS`,
   `EAGLE4_PADDING`, `EAGLE4_RADIX`, `EAGLE4_OVERLAP`, `EAGLE4_COST_CACHE`; `DRY_RUN=1` prints the
   command). The server's output goes to stdout: give each launch a log of its own
-  (`../../env_hygiene.md`, Servers).
+  (`../../env_hygiene.md`, Servers). Without `[gpu]` it takes the device the caller's
+  `HIP_VISIBLE_DEVICES` pins.
 - `scripts/request_smoke.py`: 23 request features against a speculative server (streaming, sampling,
   logprobs, JSON schema and regex, stops and limits, penalties, logit bias, batches, `n`, a mixed
   batch, 13k and 28k prompts, an image, two turns, the prefix cache, an abort); `--ref-port` for the
