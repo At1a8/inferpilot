@@ -58,6 +58,10 @@ after which InferPilot stops waiting and never reads the answer; 0: no limit) an
 `deadline_utc`, that moment: count from the deadline, not from when you started, since the call's
 clock can start before your session does.
 
+0. Before anything starts, write the round's first Run log row in `RUN_DIR/experiment_ledger.md`: the
+   round and the commit it runs on (`git -C <worktree> rev-parse HEAD`, the worktree clean). The row is
+   there also where this call ends without a result, and a run resumed from Verify runs again on that
+   commit.
 1. Launch the feature build and the baseline with the run's `server_script` as Setup did (the task's,
    InferPilot's template the user took, or the run's own launch script when the task has none; the
    feature arm's flags in `EXTRA_ARGS`, each arm's tree on `PYTHONPATH`; for accuracy on the template
@@ -396,10 +400,8 @@ clock can start before your session does.
    (feature counters, log lines).
 4. A failure that matches an entry in `known_issues` at the baseline's rate does not fail the gate; a
    rate or a class beyond the baseline's does.
-5. Record everything in the Run log and Controls sections of `RUN_DIR/experiment_ledger.md`. Each
-   round's first Run log row, written before anything starts, is the round and the commit it runs on
-   (`git -C <worktree> rev-parse HEAD`, the worktree clean): a run resumed from Verify runs again on
-   that commit.
+5. Record everything in the Run log and Controls sections of `RUN_DIR/experiment_ledger.md`, below the
+   round's first row (step 0).
 
 Return:
 

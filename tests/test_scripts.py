@@ -1555,6 +1555,47 @@ class StabilityTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([json.loads(line)["pass"] for line in (fresh / "stability.jsonl").read_text().splitlines()], [1])
 
+    def test_of_two_runs_started_together_on_one_directory_one_goes_on(self):
+        """Both find the directory empty. The log is made new in one step, and the run that does not make it is
+        refused: two would add their passes to the same files, each counting from 1, and be read as one run."""
+        gate, fake = self.tmp / "gate", self.tmp / "bin"
+        gate.mkdir()
+        fake.mkdir()
+        # mkdir, which the script runs once it has looked for an earlier run's files, waits here until both runs
+        # have looked
+        (fake / "mkdir").write_text(textwrap.dedent("""\
+            #!/bin/bash
+            : > "$GATE/$$"
+            for _ in $(seq 300); do
+              [ "$(ls "$GATE" | wc -l)" -ge 2 ] && break
+              sleep 0.1
+            done
+            exec "$REAL_MKDIR" "$@"
+        """))
+        (fake / "mkdir").chmod(0o755)
+        env = {**self.env, "PATH": "%s:%s" % (fake, self.env["PATH"]), "GATE": str(gate),
+               "REAL_MKDIR": shutil.which("mkdir"), "HOURS": "0"}
+        runs = [subprocess.Popen(["bash", str(self.SCRIPT), str(self.client)], env=env, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        ends = [(run.communicate(timeout=120)[1], run.returncode) for run in runs]
+        self.assertEqual(len(list(gate.iterdir())), 2, "the two runs did not both look before either made its files")
+        self.assertEqual(sorted(rc for _, rc in ends), [0, 2], "two runs went on in one directory, or none: %r" % (ends,))
+        refused = next(err for err, rc in ends if rc == 2)
+        self.assertIn("is another run's, which made its stability.log first: this run needs a directory of its own", refused)
+        self.assertEqual((self.out / "stability.log").read_text().count("=== pass 1, "), 1, "two first passes in one log")
+        self.assertEqual([s["pass"] for s in self.samples()], [1], "the passes of two runs in one record")
+        self.assertEqual((self.out / "passes").read_text().strip(), "1", "the client ran twice in one directory")
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes to a read-only directory")
+    def test_a_log_that_cannot_be_made_is_a_usage_error(self):
+        self.out.mkdir(parents=True)
+        self.out.chmod(0o555)
+        self.addCleanup(self.out.chmod, 0o755)
+        r = self.run_script(str(self.client), HOURS="0")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("cannot write %s/stability.log" % self.out, r.stderr)
+        self.assertEqual(list(self.out.iterdir()), [], "the client ran")
+
     def test_what_it_cannot_run_is_a_usage_error_and_starts_nothing(self):
         for args, env in (((), {}), ((str(self.tmp / "missing.sh"),), {}), ((str(self.client), "more"), {}),
                           ((str(self.client),), {"PORT": None}), ((str(self.client),), {"OUT_DIR": None}),

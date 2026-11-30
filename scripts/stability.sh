@@ -21,7 +21,9 @@
 #
 # OUT_DIR is one run's: the lines are added to the files that are there and the passes counted from 1, so
 # a second run in it would be read with the first, as one run against two servers. One that holds a
-# run's stability.jsonl or stability.log is refused, and nothing in it is changed.
+# run's stability.jsonl or stability.log is refused, and nothing in it is changed. The run makes its log
+# new, in one step, before its first pass: of two started together on one directory, which both find
+# empty, the one that does not make the log is refused as well.
 #
 # The first pass whose client does not exit 0 ends the run: a request failed or the server is gone, and
 # G4 has failed there. Exit status: 0 after HOURS of passes that all exited 0, 1 when one did not, 2 on a
@@ -52,6 +54,16 @@ for f in stability.jsonl stability.log; do
   fi
 done
 mkdir -p "$OUT_DIR" || exit 2
+# The directory is this run's once it has made the log: with noclobber the file is opened only where there
+# is none, in one step, so a run started at the same moment, which saw no log above either, does not go on.
+if ! (set -o noclobber; : > "$OUT_DIR/stability.log") 2> /dev/null; then
+  if [ -e "$OUT_DIR/stability.log" ]; then
+    echo "stability.sh: $OUT_DIR is another run's, which made its stability.log first: this run needs a directory of its own" >&2
+  else
+    echo "stability.sh: cannot write $OUT_DIR/stability.log" >&2
+  fi
+  exit 2
+fi
 pass=0
 while :; do
   pass=$((pass + 1))

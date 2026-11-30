@@ -43,8 +43,12 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    re-run one baseline smoke to confirm the environment still matches the ledger. With `resume_from:
    verify`, first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5), and
    before all else what the run left (its `run_state.json`, and the two lists below of what still
-   runs): until those checks pass, restore no branch, check none out and start nothing, since a call
-   of that run may be at work in the checkout. The checks: the
+   runs): until those three pass, restore no branch, check none out and start nothing, since a call
+   of that run may be at work in the checkout. The branch is then read where it is, still changing
+   nothing: in `framework_dir`, or, where it is only in the run's bundle (a replaced container), in
+   the bundle, whose head `git bundle list-heads RUN_DIR/branch.bundle` gives. Restore it (step 2) and
+   check it out only once every check has passed, and confirm before the smoke that the worktree's
+   HEAD is the commit the checks were made of. The checks: the
    run's Verify ended without a result, as its `run_state.json` says (`verify_unfinished`, step 5
    there: a run whose Verify had a result, or that never reached Verify, is not resumed), the
    branch head is the commit the run's last Verify round ran on, the checkout is clean, the task you are
@@ -387,7 +391,7 @@ turns down must leave the run as it found it.
    Implement verified, each with its commit and evidence, and the commit the run's last Verify round ran
    on (each round's first row in the ledger's Run log; without one, the last commit Implement
    verified). A Run log without such a row is left by a round that ended before it wrote one, which
-   it does before anything starts (`verify_engineer.md`, step 5), or by a run that never reached
+   it does before anything starts (`verify_engineer.md`, step 0), or by a run that never reached
    Verify. Only the first is resumed, on the last commit Implement verified, and `run_state` says
    which of the two it is (`verify_unfinished`, step 5).
    `verified_work_packages` is `[]` only when the report says none was left (a plan of

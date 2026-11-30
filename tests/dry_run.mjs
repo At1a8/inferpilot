@@ -1225,8 +1225,16 @@ const scenarios = [
     check(doc.includes('and the gates the task asked for with the test G3 runs: `long_context`, `stability`, `long_context_script`'),
       'the director, who checks the task before its smoke, is told that the gates are held against run.json too');
     const verifyDoc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'verify_engineer.md'), 'utf8'), 'verify').replace(/\s+/g, ' ');
-    check(verifyDoc.includes('Each round\'s first Run log row, written before anything starts, is the round and the commit it runs on (`git -C <worktree> rev-parse HEAD`, the worktree clean)')
+    const firstRow = '0. Before anything starts, write the round\'s first Run log row in `RUN_DIR/experiment_ledger.md`: the round and the commit it '
+      + 'runs on (`git -C <worktree> rev-parse HEAD`, the worktree clean).';
+    check(verifyDoc.includes(firstRow)
       && doc.includes('each round\'s first row in the ledger\'s Run log'), 'each Verify round records the commit it starts on, where a resume reads it');
+    // The round is told so before the step that launches its servers: told in the step that records the round's
+    // results, a round cut off before that step would have left no row for the resume to read.
+    check(verifyDoc.includes(firstRow) && verifyDoc.indexOf(firstRow) < verifyDoc.indexOf('1. Launch the feature build and the baseline')
+      && verifyDoc.includes('The row is there also where this call ends without a result')
+      && !verifyDoc.slice(verifyDoc.indexOf('1. Launch the feature build and the baseline')).includes('written before anything starts'),
+      'the round is told to write that row before the step that launches anything, not in the step that records its results');
     // Verify again on the same commit would give G3 the directories of the round that had no result: what that
     // round wrote there is no part of this one's count.
     check(verifyDoc.includes('No run writes where an earlier one wrote: where a directory of that name is there already (a later round on the same '
@@ -1405,7 +1413,7 @@ const scenarios = [
       && said('setup').includes('a run whose Verify had a result, or that never reached Verify, is not resumed)'),
       'Setup looks, before its smoke, for the word that the run\'s Verify ended without a result');
     check(said('resume').includes('A Run log without such a row is left by a round that ended before it wrote one, which it does before anything '
-      + 'starts (`verify_engineer.md`, step 5), or by a run that never reached Verify.')
+      + 'starts (`verify_engineer.md`, step 0), or by a run that never reached Verify.')
       && said('resume').includes('Only the first is resumed, on the last commit Implement verified, and `run_state` says which of the two it is (`verify_unfinished`'),
       'the last commit Implement verified stands for a round that wrote no first row, and for no run that never reached Verify');
     check(said('resume').includes('It says that the run\'s Verify ended without a result (`verify_unfinished: true`), which the report of such a run was '
@@ -1557,9 +1565,15 @@ const scenarios = [
     // What the run left is looked for before anything is restored, checked out or started, and whatever either
     // list shows stops the resume: the file names no tag to tell the earlier run's processes from another's.
     check(said('setup').includes('first check, reading only, everything the resume needs (PHASE=resume, steps 1 to 5), and before all else what the run '
-      + 'left (its `run_state.json`, and the two lists below of what still runs): until those checks pass, restore no branch, check none out and start '
+      + 'left (its `run_state.json`, and the two lists below of what still runs): until those three pass, restore no branch, check none out and start '
       + 'nothing, since a call of that run may be at work in the checkout.'),
       'Setup looks for what the run left before it restores or checks out the branch, or starts anything');
+    // The branch is read after those three, still changing nothing. One that is only in the run's bundle is read
+    // there: a check of the worktree's HEAD that had to pass before any checkout would never let it be restored.
+    check(said('setup').includes('The branch is then read where it is, still changing nothing: in `framework_dir`, or, where it is only in the run\'s '
+      + 'bundle (a replaced container), in the bundle, whose head `git bundle list-heads RUN_DIR/branch.bundle` gives. Restore it (step 2) and check it '
+      + 'out only once every check has passed, and confirm before the smoke that the worktree\'s HEAD is the commit the checks were made of.'),
+      'a branch that is only in the run\'s bundle is checked there, and restored and checked out once every check has passed');
     check(said('setup').includes('Any process it lists fails this check: `run_state.json` does not name the earlier run\'s tag, and need not, since one '
       + 'task runs on a machine at a time. What another runner tagged is an agent, a server or a suite of a run that has not ended, the earlier run\'s or '
       + 'not, and nothing is measured next to it.')
