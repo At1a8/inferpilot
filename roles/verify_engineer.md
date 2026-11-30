@@ -292,7 +292,8 @@ clock can start before your session does.
      fix.
    - G0 feature off, where the change has a switch (`validation_doctrine.md`; a change without one has
      no G0, and `gates` says so); every gate in `extra_gates`: `issue_repro` (the reproduction no longer
-     fails), `failing_test` (the failing CI test passes on every lane it failed on that this machine can
+     fails), `regrade_repro` (the same for the experiment Diagnose raised the priority on: the
+     configuration that raised it is fixed too), `failing_test` (the failing CI test passes on every lane it failed on that this machine can
      run: with `unchecked`, name beside the gate's result what it does not cover); composability gates
      for every dimension the task touches (acceptance length for speculative decoding, accuracy bounds
      per KV dtype, PD transfer checks).
@@ -455,7 +456,8 @@ baseline's is in `failures` with `"blocking": false`, and in `gates` as
 ## PHASE=recheck (issue, ci: before the pull request)
 
 Inputs: `env_record` (the file this call records the image's packages in: step 1),
-`extra_gates` (the fix's gate, `issue_repro` or `failing_test`, with its command), `claim` (the
+`extra_gates` (the fix's gate, `issue_repro` or `failing_test`, with its command, and `regrade_repro`
+where Diagnose raised the priority), `claim` (the
 number the fix of a performance problem must restore; empty for any other fix), `accuracy_claim` (the
 score, for a CI failure on one), `time_limit_min` (minutes from this call's start, 0 when there is
 none) and `deadline_utc`, that moment.

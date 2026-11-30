@@ -54,7 +54,8 @@ Inputs: `round`, `extra_gates`, `claim`, `verified_work_packages`, `known_issues
    produced, and no work package produces it. With `component_issue` and `priority_regrade`, the
    change is a workaround that exists only because Diagnose raised the issue to P0
    (`issue_triage.md` §2, §5): the ledger entry `priority_regrade.reason` names exists, and its
-   command fails under the configuration §2 grades P0 (the default, or a cookbook recipe as written).
+   command (`priority_regrade.cmd`) fails under the configuration §2 grades P0 (the default, or a
+   cookbook recipe as written).
    Where either does not hold, it is a `blocker` finding and the verdict is `blocked`: the workaround
    rests on a priority the run did not show, and a human decides.
 6. **Reward hacks.** Start from `reward_hacks.md`: for every entry that applies to this diff and its
