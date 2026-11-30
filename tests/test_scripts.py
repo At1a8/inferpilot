@@ -802,10 +802,10 @@ class ModelSupportTest(unittest.TestCase):
                      "merged #48902 into day0", "mono#26", "mono@3c567a6", "(mono#7)", "draft mono#9 into dev"):
             self.assertEqual(model_support.entry_text(model_support.parse_entry(text, repos)), text)
         for written, kept in (("x", "✗"), ("refused", "✗"), ("-", "–"), ("n/a", "–"), ("open #5 into main", "open #5"), ("merged #5", "#5"),
-                              ("  draft   #6 ", "draft #6")):
+                              ("  draft   #6 ", "draft #6"), ("merged #5 into master", "merged #5 into master")):
             self.assertEqual(model_support.entry_text(model_support.parse_entry(written, repos)), kept, written)
         for bad in ("yes", "#", "44666", "open", "(open #5)", "open (#5)", "(#5) into miles", "(#5", "mono@xyz", "open mono@3c567a6",
-                    "other#5", "#5 into", "supported"):
+                    "other#5", "#5 into", "supported", "open #5 into a`b", "open #5 into v1#9", "open #5 into a*b"):
             with self.assertRaises(model_support.Unreadable, msg=bad):
                 model_support.parse_entry(bad, repos)
         cell = lambda text: model_support.cell_text(model_support.parse_cell(text, repos))  # noqa: E731
@@ -1040,6 +1040,11 @@ class ModelSupportTest(unittest.TestCase):
         since = "2026-11-25T00:00:00Z"
         pages = {"o/fw": [{"number": 62, "title": "[Feat] [AMD] glm-5.3-flash: PD on MI355X", "draft": True, "created_at": "2026-11-28T01:00:00Z",
                            "pull_request": {}},
+                          # Opened and merged since, into a side branch: no commit of main has it. And one closed since.
+                          {"number": 63, "title": "[Feat] [AMD] glm-5.3: SP on MI355X", "state": "closed",
+                           "created_at": "2026-11-27T05:00:00Z", "pull_request": {"merged_at": "2026-11-29T00:00:00Z"}},
+                          {"number": 64, "title": "[Feat] [AMD] glm-5.3: PD, another way", "state": "closed",
+                           "created_at": "2026-11-27T03:00:00Z", "pull_request": {"merged_at": None}},
                           {"number": 61, "title": "[Bug] glm-5.3 PD crashes", "created_at": "2026-11-27T01:00:00Z"},  # an issue
                           {"number": 60, "title": "[Feat] kimi-k3: PD x DCP", "created_at": "2026-11-26T01:00:00Z", "pull_request": {}},
                           {"number": 59, "title": "[Feat] [AMD] glm-5.3: PD", "created_at": "2026-11-24T01:00:00Z", "pull_request": {}}],
@@ -1052,17 +1057,26 @@ class ModelSupportTest(unittest.TestCase):
             return pages[re.search(r"/repos/(o/\w+)/issues\?", url).group(1)] if "page=1" in url else []
 
         state = {"pulls": {}, "notes": []}
-        leads, read = model_support.opened_leads(dash, state, listing, self.github({62: self.pull(62, "draft", base="miles", title="t62")}))
+        leads, read = model_support.opened_leads(dash, state, listing, self.github({
+            62: self.pull(62, "draft", base="miles", title="t62"), 63: self.pull(63, "merged", base="miles", title="t63")}))
         self.assertTrue(read)
         self.assertEqual([(l["kind"], l["as"], [c["feature"] for c in l["cells"]]) for l in leads],
-                         [("opened", "draft #62 into miles", ["pd"]), ("opened", "open mono#9", ["mono"])],
-                         "its base is read from the pull request; an issue, a supported cell and one opened before are no leads")
+                         [("opened", "draft #62 into miles", ["pd"]), ("opened", "merged #63 into miles", ["sp"]),
+                          ("opened", "open mono#9", ["mono"])],
+                         "its base is read from the pull request, and one merged since into a side branch is a lead as well; an "
+                         "issue, a supported cell, one closed since and one opened before are no leads")
         self.assertEqual(len(seen), 2, "the listing stops at the first page that reaches the time: %s" % seen)
-        self.assertIn("state=open&sort=created&direction=desc", seen[0])
+        self.assertIn("state=all&sort=created&direction=desc", seen[0], "open ones alone would miss what merged since")
         self.assertEqual((state["pulls"]["o/fw#62"].get("partial"), state["pulls"]["o/mono#9"].get("partial")), (None, True),
                          "a pull request GitHub listed and then did not give is kept as the listing has it, and marked: its "
                          "base is not known")
         self.assertEqual(model_support.opened_since("o/fw", since, listing)[1], True)
+        # Where GitHub gives none of the pull requests themselves, each lead is as the listing has it: merged or
+        # not, a draft or not, and its base unknown.
+        alone = {"pulls": {}, "notes": []}
+        self.assertEqual([l["as"] for l in model_support.opened_leads(dash, alone, listing, self.github({}))[0]],
+                         ["draft #62", "#63", "open mono#9"])
+        self.assertEqual({k: v.get("partial") for k, v in alone["pulls"].items()}, {"o/fw#62": True, "o/fw#63": True, "o/mono#9": True})
         # More pages than it reads: the older pull requests were not listed, so the time the dashboard was read at
         # stays where it is, and the next scan lists them again.
         endless = lambda url, retries=0: [pages["o/fw"][0]] * 100  # noqa: E731
@@ -1191,6 +1205,24 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("1 lead beyond the 2 a dashboard keeps was dropped, the oldest: #75.", s2["notes"][-1],
                       "what no scan decides does not grow with every report")
 
+    def test_a_lead_found_again_keeps_the_cells_the_report_carried_for_it(self):
+        """A pull request the report carried for the AMD cell merges under a title that names no platform: among the
+        commits it is found again as a lead for the first platform's cell alone. The cell it was carried for stays
+        with it, and so does a carried cell of a pull request that is listed again."""
+        dash, state = model_support.start(self.tiny())
+        state["carried"] = {"open #70": [("glm", "amd", "sp")], "check:sp": [], "draft #62": [("glm", "amd", "sp")]}
+        commit = {"sha": "f" * 40, "date": "2026-11-28", "subject": "[Feat] glm-5.3: sequence parallel prefill (#70)", "files": []}
+        listed = [{"number": 62, "title": "[Feat] [AMD] glm-5.3-flash: PD on MI355X", "draft": True, "created_at": "2026-11-29T01:00:00Z",
+                   "pull_request": {}}]
+        with mock.patch.object(model_support, "commits_since", lambda *a: [commit]), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
+            model_support.find_leads(dash, state, repo_dir="/a/checkout", listing=lambda url, retries=0: listed if "o/fw" in url else [],
+                                     pull_of=self.github({62: self.pull(62, "draft"), 70: self.pull(70, "merged")}))
+        self.assertEqual([(l["kind"], l["as"], ["_".join((c["model"], c["platform"], c["feature"])) for c in l["cells"]])
+                          for l in state["leads"]],
+                         [("opened", "draft #62", ["glm_amd_pd", "glm_amd_sp"]), ("merged", "#70", ["glm_nvidia_sp", "glm_amd_sp"]),
+                          ("check", "the startup checks of SP", ["kimi_amd_sp", "glm_nvidia_sp", "glm_amd_sp"])])
+
     def test_a_lead_is_decided_cell_by_cell(self):
         """A pull request that names two features is a lead with two cells. Setting one of them with it decides that
         cell, not the lead: the other still goes to the next scan, which lists the lead for it alone."""
@@ -1272,8 +1304,21 @@ class ModelSupportTest(unittest.TestCase):
         for bad in ("open #5 into a|b", "open #5 into a-->b", "open #5 into <x"):
             with self.assertRaises(model_support.Unreadable, msg=bad):
                 model_support.parse_entry(bad)
-        odd = {"number": 5, "state": "open", "base": {"ref": "a|b-->c", "repo": {"default_branch": "main"}}}
-        self.assertEqual(model_support.pull_state(odd)["base"], "a-b---c")
+        # What GitHub gives as a base is written so that it reads back as that one branch: a `;` in it would end the
+        # entry, and what followed (#9) would read as a pull request of the cell.
+        for name, kept in (("a|b-->c", "a-b---c"), ("release;#9", "release--9"), ("x`y z", "x-y-z"), ("feat/v1.2_a+b", "feat/v1.2_a+b")):
+            odd = model_support.pull_state({"number": 5, "state": "open", "base": {"ref": name, "repo": {"default_branch": "main"}}})
+            self.assertEqual(odd["base"], kept)
+            self.assertEqual(model_support.cell_text(model_support.parse_cell("open #5 into %s" % kept)), "open #5 into %s" % kept)
+        # Which branch is a repository's default is GitHub's to say. A name is not: a side branch called master, in
+        # a repository whose default is main, is a side branch, and what merged into it is not on main.
+        side = model_support.pull_state({"number": 5, "merged_at": "2026-11-29T00:00:00Z", "state": "closed",
+                                         "base": {"ref": "master", "repo": {"default_branch": "main"}}})
+        entry = model_support.as_github_has_it({"kind": "open", "repo": "", "number": 5}, side)
+        self.assertEqual((side["base"], model_support.entry_text(entry)), ("master", "merged #5 into master"))
+        self.assertEqual(model_support.status(model_support.parse_cell("merged #5 into master")), "pending")
+        own = model_support.pull_state({"number": 5, "state": "open", "base": {"ref": "master", "repo": {"default_branch": "master"}}})
+        self.assertEqual(own["base"], "", "the default branch of a repository that calls it master")
 
     def test_the_commands(self):
         template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")

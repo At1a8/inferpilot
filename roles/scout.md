@@ -12,10 +12,14 @@ Inputs: `sources` (any of `ci`, `issues`, `upstream`, which the daily report cov
 `framework_dir`, `upstream_repos` (more repositories to follow upstream, e.g.
 `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`), `rescan`.
 
-The previous report is the newest scan under `exp_root` (its `daily_report.md`, or `task_queue.md` for
-a scan from before daily reports), else the newest report shared in InferPilot's repository, by a scan's
-director or by a human, which every container sees: `python3 <inferpilot_dir>/scripts/daily_report.py latest`
-prints its date, URL, `age_hours` and body (`{}` when there is none).
+The previous report is the newer of two: the newest scan under `exp_root` (its `daily_report.md`, or
+`task_queue.md` for a scan from before daily reports; its directory name is its UTC start), and the
+newest report shared in InferPilot's repository, by a scan's director or by a human, which every
+container sees: `python3 <inferpilot_dir>/scripts/daily_report.py latest` prints its date, URL,
+`age_hours` and body (`{}` when there is none). Take the one of the later day, and of two of the same
+day the scan under `exp_root`. Another container may have scanned since this one last did: the model
+support dashboard goes on from the previous report, and from an older one it would lose the cells and
+the leads the newer one decided.
 
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
    than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger

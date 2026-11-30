@@ -72,7 +72,9 @@ LINKS = "https://redirect.github.com"
 REFUSED, NA, NEW = "✗", "–", "*new*"
 REFUSED_WORDS = {REFUSED, "x", "X", "refused"}
 NA_WORDS = {NA, "-", "—", "n/a", "na"}
-DEFAULT_BRANCHES = {"main", "master"}
+# The branch the dashboard writes no `into` for, by its name. GitHub says which branch is a repository's default
+# (pull_state); a name alone does not, and one called master may be a side branch of a repository whose default is main.
+TRUNK = "main"
 STATUSES = ("supported", "reachable", "pending", "refused", "none")  # and "na", which is no cell to count
 STATUS_NAMES = {"supported": "Supported", "reachable": "Reachable", "pending": "In a pull request", "refused": "Refused",
                 "none": "Nothing found"}
@@ -82,7 +84,7 @@ KEPT_LEADS = 120  # leads a dashboard keeps, those of this scan and those carrie
 WHY_MAX = 400    # characters of the reason a cell is set with: the report gives it whole, and an issue holds 65,536
 GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, RuntimeError)
 _ENTRY = re.compile(r"^(?:(open|draft|closed|merged)\s+)?(\()?([a-z][a-z0-9-]*)?(?:#(\d+)|@([0-9a-f]{7,40}))(\))?"
-                    r"(?:\s+into\s+([^\s|<>]+))?$")  # a branch's name is written into a table's cell and a comment
+                    r"(?:\s+into\s+([\w./+-]+))?$")  # a branch's name, with nothing in it that the notation reads
 _LINK = re.compile(r"\[([^\]]+)\]\([^)\s]*\)")
 _ATTR = re.compile(r"([\w./-]+)=([\w:.+-]+)")
 _PR = re.compile(r"\(#(\d+)\)\s*$")
@@ -139,7 +141,7 @@ def parse_entry(text: str, repos=("",)) -> dict:
             t, repo, ", ".join("%s#n" % r for r in repos)))
     if bool(left) != bool(right):
         raise Unreadable("%r: a parenthesis is missing" % t)
-    base = "" if base in DEFAULT_BRANCHES else (base or "")
+    base = "" if base == TRUNK else (base or "")
     if left and (state or base or sha):
         raise Unreadable("%r: (#n) is a pull request merged on main; it takes no state and no branch" % t)
     if sha and (state or base):
@@ -616,12 +618,13 @@ def summary(state: dict, dash: Dashboard) -> dict:
 def pull_state(d: dict) -> dict:
     """A pull request as GitHub's API gives it, in the dashboard's words."""
     base = d.get("base") or {}
-    branch = re.sub(r"[\s|<>]", "-", base.get("ref", ""))  # as a cell can hold it (_ENTRY)
+    # As a cell can hold it (_ENTRY): a name with `;`, a backtick, `|` or `#` in it would read back as something else.
+    branch = re.sub(r"[^\w./+-]", "-", base.get("ref", ""))
     default = (base.get("repo") or {}).get("default_branch") or ""
     merged = d.get("merged_at") or ""
     return {"number": d.get("number"), "title": d.get("title", ""),
             "state": "merged" if merged else "closed" if d.get("state") == "closed" else "draft" if d.get("draft") else "open",
-            "base": "" if branch == default or (not default and branch in DEFAULT_BRANCHES) else branch,
+            "base": "" if branch == default or (not default and branch == TRUNK) else branch,
             "at": (merged or d.get("closed_at") or d.get("created_at") or "")[:10]}
 
 
@@ -731,13 +734,15 @@ def commits_since(repo_dir: str, commit: str, since: str) -> list | None:
 
 
 def opened_since(repo: str, since: str, fetch=None) -> tuple:
-    """The pull requests of a repository that are open and were opened since a time, newest first, each with its
-    number, title and whether it is a draft, and whether the listing reached that time within MAX_PAGES pages. Read
-    from the repository's issues, which list its pull requests at a quarter of the size the pull requests' own
-    listing has; what that leaves out, the base branch, is read for the few that become leads."""
+    """The pull requests of a repository opened since a time, in whatever state they are now, newest first, each as
+    the repository's issues list it (its number, title, state, whether it is a draft, and under `pull_request` when
+    it merged), and whether the listing reached that time within MAX_PAGES pages. One opened and merged since is
+    among them: merged into another branch than main, no commit of main has it. Read from the repository's issues,
+    which list its pull requests at a quarter of the size the pull requests' own listing has; what that leaves out,
+    the base branch, is read for the few that become leads."""
     out, fetch = [], fetch or gh.request
     for page in range(1, MAX_PAGES + 1):
-        batch = fetch("%s/repos/%s/issues?state=open&sort=created&direction=desc&per_page=100&page=%d" % (gh.API, repo, page), retries=2)
+        batch = fetch("%s/repos/%s/issues?state=all&sort=created&direction=desc&per_page=100&page=%d" % (gh.API, repo, page), retries=2)
         if not isinstance(batch, list) or not all(isinstance(p, dict) and isinstance(p.get("number"), int) for p in batch):
             raise ValueError("GitHub listed no pull requests for %s" % repo)
         out += [p for p in batch if "pull_request" in p and (p.get("created_at") or "") >= since]
@@ -848,8 +853,8 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
 
 
 def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tuple:
-    """The leads among the pull requests opened since the dashboard was read, in each of its repositories, and
-    whether GitHub listed them all."""
+    """The leads among the pull requests opened since the dashboard was read, in each of its repositories: those
+    still open, and those merged since, into main or into another branch. Whether GitHub listed them all."""
     leads, read, pull_of = [], True, pull_of or get_pull
     for repo_key, full in dash.repos.items():
         try:
@@ -865,7 +870,10 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
                                   "lists them again." % (full, MAX_PAGES * 100, spoken(dash.as_of["pulls"])))
             read = False
         for p in pulls:
-            entry = {"kind": "draft" if p.get("draft") else "open", "repo": repo_key, "number": p["number"]}
+            merged = bool((p.get("pull_request") or {}).get("merged_at"))
+            if p.get("state") == "closed" and not merged:
+                continue  # opened and closed without merging since: it brings nothing
+            entry = {"kind": "merged" if merged else "draft" if p.get("draft") else "open", "repo": repo_key, "number": p["number"]}
             cells = open_cells(dash, names(dash, p.get("title", ""), (), repo_key), entry)
             if not cells:
                 continue
@@ -884,14 +892,14 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
     return leads, read
 
 
-def carried_leads(dash: Dashboard, state: dict, carried: dict, taken: set, github: bool = True, pull_of=None) -> list:
+def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = True, pull_of=None) -> list:
     """The leads an earlier scan listed and did not decide, which its report carried here, for the cells of theirs
     that are still open. A pull request among them takes the state GitHub has now; one that closed is no lead."""
     out, pull_of = [], pull_of or get_pull
     for name, keys in carried.items():
         if name.startswith("check:"):
             feature = [f for f in dash.features if f["id"] == name[len("check:"):]]
-            if feature and name not in taken and refused_cells(dash, feature[0]["id"]):
+            if feature and refused_cells(dash, feature[0]["id"]):
                 out.append(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since"))
             continue
         try:
@@ -907,7 +915,7 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, taken: set, githu
             except GITHUB_ERRORS:
                 github = False  # the others keep the state the report gave them: each would wait in turn
         cells = still_open(dash, [k for k in keys if k in set(dash.keys())], entry)
-        if cells and entry["kind"] != "closed" and ref(entry) not in taken:
+        if cells and entry["kind"] != "closed":
             out.append(lead(dash, "carried", entry, title or "listed by an earlier scan, which did not decide it", date, cells))
     return out
 
@@ -918,7 +926,20 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     cell whose startup checks changed, and the leads an earlier scan left undecided. A scan is given MAX_LEADS of
     them, the rest stay for the next (`later`), and a dashboard keeps KEPT_LEADS. False when GitHub could not be read
     for the pull requests opened since, or did not list them all."""
-    leads, read = [], True
+    leads, by_ref, read = [], {}, True
+
+    def add(found: list) -> None:
+        """A lead once for a pull request, a commit or a check. Found again, it lists the cells of both: a lead the
+        report carried for one platform's cell is not lost because its pull request, merged since under a title
+        that names another platform's, is found again for that one alone."""
+        for l in found:
+            known = by_ref.setdefault(l["ref"], l)
+            if known is l:
+                leads.append(l)
+                continue
+            have = {(c["model"], c["platform"], c["feature"]) for c in known["cells"]}
+            known["cells"] += [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) not in have]
+
     main = dash.repos[""]
     commits = None
     if repo_dir:
@@ -928,11 +949,11 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             state["notes"].append("The framework's checkout could not be read: no commit merged since %s was looked at for the "
                                   "dashboard." % spoken(dash.as_of["pulls"]))
             commits = None
-    leads += commit_leads(dash, commits or [])
+    add(commit_leads(dash, commits or []))
     if github:
         opened, read = opened_leads(dash, state, listing, pull_of)
-        leads += opened
-    leads += carried_leads(dash, state, state.pop("carried", {}), {l["ref"] for l in leads}, github, pull_of)
+        add(opened)
+    add(carried_leads(dash, state, state.pop("carried", {}), github, pull_of))
     # The rows after the first are what the dashboard is kept for: their leads first, then the newest.
     first = dash.platforms[0]["id"]
     leads.sort(key=lambda l: l["date"], reverse=True)

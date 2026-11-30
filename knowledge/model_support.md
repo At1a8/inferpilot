@@ -110,25 +110,29 @@ to this file is its definition (the rows, the columns and the words that name th
 started: no scan writes it, and no pull request is opened for it. `scripts/model_support.py` does what
 needs no judgement:
 
-1. **Start** (`refresh`). From the dashboard of the previous report; from the repository's table for the
-   first scan, and for one that finds no report with a dashboard as new as that table. What the scan
-   reports as changed is changed against that.
+1. **Start** (`refresh`). From the dashboard of the previous report, the newer of this container's last
+   scan and the last report shared; from the repository's table for the first scan, and for one that
+   finds no report with a dashboard as new as that table. What the scan reports as changed is changed
+   against that.
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
    combination. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
    report whose scan did not says *not confirmed on main*, once: the next scan goes on from the cell as
-   it is, and keeps no list of merges to confirm.
-3. **Leads** (`refresh`). What only a reader can decide: pull requests opened, and commits merged on
-   main, since the dashboard was last read, whose title names a model and a feature of a cell that is
-   not supported yet (a commit's files count too, when its title names one of the two); a commit to a
-   file that holds a feature's startup checks (`checks` in the store) whose title names the feature and
-   no model, for the cells main refuses there; and the leads the scan before did not decide. A title
-   tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the
-   first come first, then the newest; a scan is given 40. A dashboard keeps 120 from scan to scan, as
-   many as a report has room for: those beyond are dropped, the last in that order, and the report
-   names them. When GitHub does not list every pull request opened since the dashboard was read, the
-   dashboard keeps the time it was read at, and the next scan lists them again.
+   it is, and keeps no list of merges to confirm. A pull request that closes beside one that still
+   covers its cell leaves the cell (§3): that day's report says that it closed, and it is followed no
+   further.
+3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the dashboard was
+   last read, still open or merged since into any branch, and commits merged on main since, whose title
+   names a model and a feature of a cell that is not supported yet (a commit's files count too, when
+   its title names one of the two); a commit to a file that holds a feature's startup checks (`checks`
+   in the store) whose title names the feature and no model, for the cells main refuses there; and the
+   leads the scan before did not decide, each with the cells it was carried for, also when it is found
+   again for other cells. A title tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead.
+   The leads of the rows after the first come first, then the newest; a scan is given 40. A dashboard
+   keeps 120 from scan to scan, as many as a report has room for: those beyond are dropped, the last in
+   that order, and the report names them. When GitHub does not list every pull request opened since the
+   dashboard was read, the dashboard keeps the time it was read at, and the next scan lists them again.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`). A
