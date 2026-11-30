@@ -11,15 +11,16 @@ chunk to the first request's last one), as the tokens all of them produced in it
 The prompts are generated text (no data set): a context is "about N tokens", and each line prints the
 prompt tokens the server counted. A context runs once warm, at the measured concurrency and length; then, after
 the prefix cache is emptied (knowledge/perf_evaluation.md), the measured run, and on a speculative server a probe
-run: the same requests for 64 tokens more.
+run: the same requests for 64 tokens more, which the server's context must have room for.
 
 The probe tells whether the measured run was the steady state of its batch size. A serve-mode server measures
 a batch size before it serves it: speculative rounds, then plain decode, and a request decoded plainly does not
 speculate again (SKILL.md, Pitfalls). Each reply ends with the verify rounds the server counted for it, and a
-token decoded plainly is a round of its own: where the probe's 64 tokens took 64 rounds more, or the probe took
-fewer rounds than the measured run, plain decode had taken over, and both runs are sent again (--tries). The
-counts are the server's, so the way it cuts a stream into chunks does not matter. They do not show a cost model
-that is comparing two tree sizes.
+token decoded plainly is a round of its own (but for a request's first token, which its prefill gives): where
+the probe's 64 tokens took 64 rounds more, or the probe took fewer rounds than the measured run, plain decode
+had taken over, and both runs are sent again (--tries), each after the prefix cache is emptied, so that both
+start alike. The counts are the server's, so the way it cuts a stream into chunks does not matter. They do not
+show a cost model that is comparing two tree sizes.
 
 A context that fails (too long for the server, an aborted or cut stream, no window in which all requests
 decode, no steady state) is told and skipped, and the exit status is then 1; where /server_info shows that the
@@ -108,7 +109,8 @@ def unsteady(measured: list[Stream], probe: list[Stream], extra: int) -> str | N
             continue  # this request ran without speculation in both
         if rounds is None or probe_rounds is None:
             return "one of the two runs counted verify rounds and the other none"
-        plain, probe_plain = rounds >= counts[-1], probe_rounds >= probe_counts[-1]  # a round for every token
+        # Plain decode: a verify round for every token but the first, which the prefill gives.
+        plain, probe_plain = rounds >= counts[-1] - 1, probe_rounds >= probe_counts[-1] - 1
         if plain != probe_plain:
             return "one of the two runs decoded plainly and the other speculated"
         if plain:
@@ -146,8 +148,9 @@ def main() -> None:
                     help="prompt lengths in tokens, about")
     ap.add_argument("--new-tokens", type=positive_int, default=400, help="tokens generated after each prompt")
     ap.add_argument("--concurrency", type=positive_int, default=1, help="requests decoding together")
-    ap.add_argument("--no-flush", action="store_true", help="do not empty the prefix cache before each measured run")
-    ap.add_argument("--tries", type=positive_int, default=4,
+    ap.add_argument("--no-flush", action="store_true",
+                    help="do not empty the prefix cache before each measured run and each probe run")
+    ap.add_argument("--tries", type=positive_int, default=6,
                     help="measured runs a context may take until a probe run shows a steady state")
     args = ap.parse_args()
     limits = server_limits(args.port)
@@ -172,6 +175,8 @@ def main() -> None:
                 if all(rounds is None for _, _, _, rounds in streams):
                     why = None  # no speculation: no cost model to settle
                     break
+                if not args.no_flush:
+                    flush_cache(args.port)  # the probe starts as the measured run did, or their rounds would differ
                 probe = run_streams(args.port, context, args.new_tokens + PROBE_EXTRA, args.concurrency)
                 why = unsteady(streams, probe, PROBE_EXTRA)
                 if why is None:
