@@ -172,7 +172,9 @@ Notes per gate:
   (`templates/task_definition.md`). The user sets it, or the intake does when the user's request asks
   for the gate, in whatever words: a stress test, a long-context test, a stability or soak run are
   this one test. No role infers it from the kind of change, and `goal` does not turn a gate on. A
-  gate the task did not ask for is reported `not run: not asked`.
+  gate the task did not ask for is reported `not run: not asked`. A task that asked is not accepted
+  without it: a round that passes gives G3's result, a pass or a failure the baseline shares, and
+  the run takes no round that left the gate out.
 - **G3 is one test, where there were two gates.** Long context and stability were G3 and G4, each
   with a field of its own: the task's own long-context test, repeated at several concurrencies, and
   its performance test kept up for more than 48 hours. Both ran only on request, and both put the
@@ -186,12 +188,12 @@ Notes per gate:
   its spec or its test plan stops at Design, before it implements against criteria it would not
   verify, for a human to bring them to the gates as they are and approve them again.
 - **A resumed run verifies what was approved, G3 too.** A run that resumes an approved design
-  (`resume_from`) takes `stress` from its own arguments, and the approved spec has its row for G3
-  from the run that wrote it. Where the spec has G3 as a criterion and `stress` is off, Verify would
-  leave out a test a human approved, and report it as not asked: the run stops at Design, for a human
-  to run it again with `stress` on, or to approve the spec without the test. With `stress` on and no
-  criterion in the spec, G3 runs on the run's word, judged as these notes have it, and the Design
-  phase says so.
+  (`resume_from`) takes `stress` from its own arguments, and the approved spec and test plan have
+  their rows for G3 from the run that wrote them. Where either has G3 as a criterion and `stress` is
+  off, Verify would leave out a test a human approved, and report it as not asked: the run stops at
+  Design, for a human to run it again with `stress` on, or to approve the two without the test. With
+  `stress` on and no criterion in either, G3 runs on the run's word, judged as these notes have it,
+  and the Design phase says so.
 - **G3 is the task's performance test, run back to back for more than 48 hours.** One server, not
   restarted, under the run's performance client (the task's `client_script`, or InferPilot's `perf.sh` on
   the task's workload), one pass after another, at the highest concurrency of the task's workload:
@@ -205,9 +207,9 @@ Notes per gate:
   it runs, never on lengths and a concurrency of its own. The load is long prompts at high
   concurrency, on which the feature engages: concurrency 1 often passes where concurrency 8–32
   fails, since the batch-level interactions are where bugs live. The long context is the workload's
-  own, and no test beside it: the result gives the prompt and answer lengths the client ran. Where
-  the feature does not engage on them, the report says that G3 showed the server's stability, not
-  the feature's long-context path.
+  own, and no test beside it: the result gives the prompt and answer lengths the client ran, or says
+  that the client's logs do not show them. Where the feature does not engage on them, the report
+  says that G3 showed the server's stability, not the feature's long-context path.
 - **G3 passes on what its run shows.** The server neither crashes, hangs nor runs out of memory, no
   request fails, and nothing drifts: not the client's throughput, nor the memory in use on the run's
   GPUs or on the host. Each hour of the run has one value of throughput and one of memory: the median of

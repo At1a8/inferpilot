@@ -299,7 +299,9 @@ clock can start before your session does.
      per KV dtype, PD transfer checks).
    - **G3, the workload stress test, only with `stress` on;** a task that did not ask for it has
      `"G3": "not run: not asked"` in `gates` (`validation_doctrine.md`). Never run it on your own
-     reading of the change or of `goal`.
+     reading of the change or of `goal`. With `stress` on, run it whatever the row for G3 in the
+     spec or in the test plan says: the field decides, and InferPilot accepts no round of such a
+     task without G3's result in `gates`.
      - G3 is one long-context stress run, not repeated and not taken to other concurrencies: the run's
        `client_script` (the task's, or InferPilot's `perf.sh`) run back to back for more than 48 hours
        against one server that is not restarted, on the task's workload as it is. Run
@@ -316,9 +318,12 @@ clock can start before your session does.
        is. Never lengthen them, never run another client in its place, and never add a long-context
        test of your own beside it: long context and stability were two gates, G3 and G4, and are
        this one test. `gates` gives the load with G3's result, the prompt and answer lengths the
-       client ran and its concurrency, as its logs show them. Where the feature did not engage on
-       that load (its counters, the server log), `gates` says so: G3 then showed the server's
-       stability, not the feature's long-context path.
+       client ran and its concurrency, as its logs show them. A client of the task's own need not
+       log them: where its logs do not show a length or the concurrency, say which they do not
+       show, and give what the task's `workload` names as what was asked for, never as what ran and
+       never a number of your own. Where the feature did not engage on that load (its counters, the
+       server log), `gates` says so: G3 then showed the server's stability, not the feature's
+       long-context path.
      - G3 passes when the server neither crashes, hangs nor runs out of memory, no request fails, and
        nothing drifts: not the client's throughput, nor the memory in use on the run's GPUs or on the
        host. Each hour of the run has one value of throughput and one of memory: the median of the passes

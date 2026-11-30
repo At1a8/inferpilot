@@ -1379,10 +1379,12 @@ class StressGateTest(unittest.TestCase):
         # no document names one: not the roles, the knowledge, the templates, the READMEs or the scripts. A feature
         # skill's record has keys of its own by those names (expects: long_context, stability), which are no fields
         named = re.compile(r"long_context_script|`long_context`|`stability`|\b(?:long_context|stability)\s*[:=]\s*(?:true|false)\b")
+        skill = re.compile(r"long_context_script|\b(?:long_context|stability)\s*[:=]\s*(?:true|false)\b")
         checked = documents()
         self.assertGreater(len(checked), 60, "the documents were not found")
         for path in checked:
-            self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"), named, "%s still names a field of the gates before G3" % path)
+            self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"), skill if path.startswith("knowledge/feature_skills/") else named,
+                                "%s still names a field of the gates before G3" % path)
         for path, said in (
                 ("knowledge/validation_doctrine.md", "The fields of the two gates are gone with them, and so is the script of the long-context "
                                                      "test: a definition that still sets one is read without it, and `stress` alone turns "
@@ -1400,6 +1402,11 @@ class StressGateTest(unittest.TestCase):
                 # fields win over answers, answers over what the Intake read; and the Intake reads the gate from a request
                 ("  if (!request) delete read.stress;\n  const merged = { ...read, ...answers, ...given };\n",
                  "without a request to read, the Intake's word turns the gate on, or the caller's word no longer wins over the Intake's"),
+                # nor is the gate a scan's to turn on: a field offered with a task reaches the run it starts as the caller's own
+                ("    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));\n",
+                 "a task a scan offers carries a stress its dispatcher set, which the run it starts takes for the user's word"),
+                ("        args: { inferpilot_dir: INFERPILOT, ...unasked(offered(t.task_def)) } }));\n",
+                 "the tasks a scan offers are not passed through it"),
                 # a load of more than two days is in the log, with the words it was read from, before it starts
                 ("  const assumptions = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim())"
                  ".filter(Boolean))];\n  assumptions.forEach((a) => log(`[inferpilot] the Intake assumes: ${a}`));\n",
@@ -1428,6 +1435,8 @@ class StressGateTest(unittest.TestCase):
                                                  "before anything starts"),
                 ("roles/director.md", "List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from the "
                                       "request, the words it was read from) so a human can check them"),
+                ("roles/dispatcher.md", "Never set `stress`: G3's load of more than two days starts on the user's word, and what a scan sets "
+                                        "of it is not offered with the task"),
                 ("README.md", "The field is the user's to set, or the Intake's to read from a request: a stress test, a long-context test, "
                               "a stability or soak run all ask for it"),
                 ("README.zh-CN.md", "这个字段可以由用户直接给出，也可以由 Intake 从 request 里理解出来：压测、长上下文测试、稳定性或 soak 测试，"
@@ -1574,34 +1583,74 @@ class StressGateTest(unittest.TestCase):
                 ("    const criterion = approved.g3_criterion === true;\n    if (criterion && !STRESS) {\n",
                  "an approved G3 that stress off would leave out is implemented without it, or stress on without a criterion stops "
                  "the run against the user's word"),
-                ("note('Design', 'fail', 'the approved spec has G3, the workload stress test, as a criterion, and stress is off in this "
-                 "run: Verify '\n        + 'would not run the test, and would report it as not asked. Run again with stress: true, or "
-                 "bring the row of G3 to \"not run: '\n        + `not asked\" and approve the spec again: ${C.spec_path}`);\n"
-                 "      return finish('blocked', 'Design');\n", "the stop does not say what was approved, what the run would do, and "
-                                                                 "the two ways on"),
-                ("      + (STRESS && !criterion ? '; stress is on, and the approved spec has no criterion for G3: the test runs on the "
-                 "word of this run, '\n", "stress on without an approved criterion runs G3 without a word")):
+                ("note('Design', 'fail', 'the approved design has G3, the workload stress test, as a criterion, in its spec or in its "
+                 "test plan, and '\n        + 'stress is off in this run: Verify would not run the test, and would report it as not asked. "
+                 "Run again with stress: true, or '\n        + `bring the rows of G3 to \"not run: not asked\" and approve them again: "
+                 "${C.spec_path}, ${C.design_path}`);\n      return finish('blocked', 'Design');\n",
+                 "the stop does not say what was approved, what the run would do, and the two ways on"),
+                ("      + (STRESS && !criterion ? '; stress is on, and neither the approved spec nor the test plan has a criterion for G3: "
+                 "the test runs '\n", "stress on without an approved criterion runs G3 without a word")):
             self.assertIn(line, resumed, broken)
         # after the criteria of the gates before G3 and the design's own gate, before anything is delivered
         self.assertLess(resumed.index("if (legacy.length) {"), resumed.index("if (criterion && !STRESS) {"))
         self.assertLess(resumed.index("approved.gate_ok !== true"), resumed.index("if (criterion && !STRESS) {"))
         self.assertLess(resumed.index("if (criterion && !STRESS) {"), resumed.index("return deliver("))
         for path, said in (
-                ("roles/architect.md", "Return `g3_criterion` as well, what the approved spec has of G3: true when its row makes the workload "
-                                       "stress test a criterion, false when the row says `not run: not asked` or the spec has none"),
+                # the test plan of the approved design has a row for G3 of its own, which a human approved as well
+                ("roles/architect.md", "Return `g3_criterion` as well, what the approved design has of G3, in its spec and in the test plan of "
+                                       "`design.md`: true when either makes the workload stress test a criterion or a test to run, false "
+                                       "when each says `not run: not asked` or has no row for it"),
                 ("roles/architect.md", "A criterion with `stress` off stops the run at Design, since Verify would leave the approved test out "
-                                       "and report it as not asked"),
+                                       "and report it as not asked: a human runs it again with `stress` on, or approves the two without the "
+                                       "test"),
                 ("roles/architect.md", "With `stress` on and no criterion, the test runs on the run's word, and the phase says so"),
                 ("roles/architect.md", 'With `approved_design`, the answer has `"g3_criterion": true` or `false` as well'),
                 ("knowledge/validation_doctrine.md", "A resumed run verifies what was approved, G3 too"),
-                ("knowledge/validation_doctrine.md", "Where the spec has G3 as a criterion and `stress` is off, Verify would leave out a test a "
+                ("knowledge/validation_doctrine.md", "Where either has G3 as a criterion and `stress` is off, Verify would leave out a test a "
                                                      "human approved, and report it as not asked: the run stops at Design"),
-                ("knowledge/validation_doctrine.md", "With `stress` on and no criterion in the spec, G3 runs on the run's word"),
-                ("templates/task_definition.md", "So does a resumed run whose approved spec has G3 as a criterion while `stress` is off: the "
-                                                 "approved test would be left out"),
-                ("README.md", "So does a run whose approved spec has G3 as a criterion while `stress` is off: the approved test would be "
-                              "left out"),
-                ("README.zh-CN.md", "审阅通过的 spec 把 G3 列为验收标准、而继续运行时 `stress` 没有开启的，同样会停在 Design")):
+                ("knowledge/validation_doctrine.md", "With `stress` on and no criterion in either, G3 runs on the run's word"),
+                ("templates/task_definition.md", "So does a resumed run whose approved spec or test plan has G3 as a criterion while `stress` "
+                                                 "is off: the approved test would be left out"),
+                ("README.md", "So does a run whose approved spec or test plan has G3 as a criterion while `stress` is off: the approved test "
+                              "would be left out"),
+                ("README.zh-CN.md", "审阅通过的 spec 或测试计划把 G3 列为验收标准、而继续运行时 `stress` 没有开启的，同样会停在 Design")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_task_that_asked_for_g3_is_not_accepted_without_its_result(self):
+        """With stress on, a round that passes gives G3's result in gates: a pass, with the commit it ran on, or a
+        failure known_issues holds as the baseline's, listed without blocking. A round that left the gate out, did
+        not run it or reports it at odds with its failures is not taken: two days that never ran show nothing.
+        What the result says of the load is what the client's logs show, and says so where they show nothing."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        for line, broken in (
+                ("    const stressGate = String((v.gates || {}).G3 || '').trim();\n"
+                 "    const stressListed = failures.some((f) => String(f.gate || '').trim() === 'G3');\n",
+                 "the round's word on G3 is not read, or not held against its failures"),
+                ("    if (STRESS && (v.all_pass === true || (failures.length && !blocking.length))\n"
+                 "      && !(stressListed ? /^fail\\b/i.test(stressGate) : /^pass\\b/i.test(stressGate))) {\n      await refused();\n",
+                 "a round of a task that asked for G3 is accepted without its result, a task that did not ask is held to one, or a "
+                 "round at odds with itself is taken"),
+                ("      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `\"${stressGate}\"` "
+                 ": 'not reported'}`\n", "the stop does not say what the round reported of G3")):
+            self.assertIn(line, src, broken)
+        loop = src[src.index("\nasync function verifyLoop("):]
+        self.assertLess(loop.index("if (STRESS && (v.all_pass === true"), loop.index("note('Verify', 'pass',"),
+                        "the round is accepted before its G3 is looked at")
+        for path, said in (
+                ("roles/verify_engineer.md", "With `stress` on, run it whatever the row for G3 in the spec or in the test plan says: the field "
+                                             "decides, and InferPilot accepts no round of such a task without G3's result in `gates`"),
+                ("knowledge/validation_doctrine.md", "A task that asked is not accepted without it: a round that passes gives G3's result, a "
+                                                     "pass or a failure the baseline shares, and the run takes no round that left the gate "
+                                                     "out"),
+                # the lengths and the concurrency of the load are what the client's logs show, and a client need not log them
+                ("roles/verify_engineer.md", "A client of the task's own need not log them: where its logs do not show a length or the "
+                                             "concurrency, say which they do not show, and give what the task's `workload` names as what "
+                                             "was asked for, never as what ran and never a number of your own"),
+                ("knowledge/validation_doctrine.md", "the result gives the prompt and answer lengths the client ran, or says that the client's "
+                                                     "logs do not show them"),
+                ("templates/task_definition.md", "A client that logs the prompt and answer lengths and the concurrency it ran lets the result "
+                                                 "give them as run; of one that does not, the result says that its logs do not show them, "
+                                                 "and gives what the `workload` asks for")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
     def test_a_feature_skill_gives_g3_only_the_load_of_more_than_48_hours(self):

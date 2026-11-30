@@ -897,13 +897,14 @@ const DESIGN = S({
   // approved_design: the rows of the approved spec or test plan for a gate the run no longer has (G3 as the
   // task's long-context test, or the earlier G4), each as it is written there
   legacy_gates: strs,
-  // approved_design: the approved spec has G3, the workload stress test, as a criterion; false when its row
-  // says that the gate is not run, or when it has none
+  // approved_design: the approved spec or the test plan of the approved design has G3, the workload stress test,
+  // as a criterion; false when neither has (a row that says the gate is not run, or none)
   g3_criterion: bool,
   summary: str,
 }, ['work_packages', 'gate_ok', 'perf_claim']);
-// A run that resumes an approved design holds the approved spec to its own stress (runFeature), so the architect
-// says what the spec has of G3: an answer without that word is asked for again, not taken for a no.
+// A run that resumes an approved design holds what was approved to its own stress (runFeature), so the architect
+// says what the spec and the test plan have of G3: an answer without that word is asked for again, not taken for
+// a no.
 const APPROVED_DESIGN = S(DESIGN.properties, [...DESIGN.required, 'g3_criterion']);
 const TRIAGE = S({
   priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
@@ -2429,6 +2430,23 @@ async function verifyLoop(extraGates, existing) {
       // pull request or in what the run added to it.
       return { ok: false, reason: 'the round was accepted without the score the fix must restore' };
     }
+    // G3 runs only when the task asks, and a task that asked is not accepted without it. With stress on, a round
+    // that is accepted, whichever way, gives G3's result in gates: a pass, with the commit it ran on (G3 runs once
+    // in a run, and a later round reports the earlier one's), or a failure that known_issues holds as the
+    // baseline's, which the round lists without blocking. Not a G3 the round left out, did not run (an approved
+    // spec without a row for it, say) or reports at odds with its failures: two days that never ran show nothing
+    // of the server.
+    const stressGate = String((v.gates || {}).G3 || '').trim();
+    const stressListed = failures.some((f) => String(f.gate || '').trim() === 'G3');
+    if (STRESS && (v.all_pass === true || (failures.length && !blocking.length))
+      && !(stressListed ? /^fail\b/i.test(stressGate) : /^pass\b/i.test(stressGate))) {
+      await refused();
+      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `"${stressGate}"` : 'not reported'}`
+        + `${stressListed ? ', and the round lists it among its failures' : ''}. The workload stress test runs once in a run, and every `
+        + 'round after it gives its result with the commit it ran on';
+      note('Verify', 'fail', why);
+      return { ok: false, reason: why };
+    }
     if (v.all_pass === true || (failures.length && !blocking.length)) {
       const missed = failures.filter((f) => f.blocking === false).map((f) => f.gate).join(', ');
       note('Verify', 'pass', `${v.summary || 'all blocking gates pass'}${missed ? `; missed without blocking: ${missed}` : ''}`);
@@ -3068,22 +3086,23 @@ async function runFeature() {
       note('Design', 'fail', approved ? (approved.summary || 'approved design has no usable work packages') : 'no design');
       return finish('blocked', 'Design');
     }
-    // What a human approved is what the run verifies, G3 too. With G3 a criterion of the approved spec and stress
-    // off in this run (the field dropped from the resumed call, an Intake that read the request another way,
-    // criteria brought over from the two gates beside an answer that the gate is off), Verify would leave the
-    // approved test out and report it as not asked. That is not the run's to choose: it stops, for a human to
-    // turn stress on, or to approve the spec without the test. The other way round the user's word decides, as
-    // it does everywhere: stress is on, so G3 runs, and the phase says that the spec has no criterion for it.
+    // What a human approved is what the run verifies, G3 too. With G3 a criterion of what was approved, in the
+    // spec or in the test plan of the design, and stress off in this run (the field dropped from the resumed
+    // call, an Intake that read the request another way, criteria brought over from the two gates beside an
+    // answer that the gate is off), Verify would leave the approved test out and report it as not asked. That is
+    // not the run's to choose: it stops, for a human to turn stress on, or to approve the two without the test.
+    // The other way round the user's word decides, as it does everywhere: stress is on, so G3 runs (Verify takes
+    // no round without its result), and the phase says that neither has a criterion for it.
     const criterion = approved.g3_criterion === true;
     if (criterion && !STRESS) {
-      note('Design', 'fail', 'the approved spec has G3, the workload stress test, as a criterion, and stress is off in this run: Verify '
-        + 'would not run the test, and would report it as not asked. Run again with stress: true, or bring the row of G3 to "not run: '
-        + `not asked" and approve the spec again: ${C.spec_path}`);
+      note('Design', 'fail', 'the approved design has G3, the workload stress test, as a criterion, in its spec or in its test plan, and '
+        + 'stress is off in this run: Verify would not run the test, and would report it as not asked. Run again with stress: true, or '
+        + `bring the rows of G3 to "not run: not asked" and approve them again: ${C.spec_path}, ${C.design_path}`);
       return finish('blocked', 'Design');
     }
     note('Design', 'approved', `${approved.work_packages.length} work package(s) from the approved design`
-      + (STRESS && !criterion ? '; stress is on, and the approved spec has no criterion for G3: the test runs on the word of this run, '
-        + 'and is judged as validation_doctrine.md has it' : ''));
+      + (STRESS && !criterion ? '; stress is on, and neither the approved spec nor the test plan has a criterion for G3: the test runs '
+        + 'on the word of this run, and is judged as validation_doctrine.md has it' : ''));
     return deliver(approved.work_packages, [], claimOf(approved.perf_claim, approved.perf_cost), true);
   }
 

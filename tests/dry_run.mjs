@@ -30,6 +30,9 @@ function phaseSection(doc, ph) {
   return doc.slice(m.index, end < 0 ? undefined : end);
 }
 
+// What a round reports of a G3 that ran and passed (verify_engineer.md).
+const G3_PASS = 'pass on c0ffee1: 49.3 h of 100k in / 1k out at c64, nothing drifts';
+
 function makeBackend(overrides) {
   const calls = [];
   const counts = {};
@@ -50,7 +53,11 @@ function makeBackend(overrides) {
     head = headAfter(key, ans, head);
     // A Verify answer that says nothing of G2's numbers measured it soundly, on the commit the branch is at:
     // a scenario about anything else need not spell them out. One about them gives its own g2, or g2: null for none.
-    const full = key === 'verify_engineer:verify' && ans && typeof ans === 'object' && !('g2' in ans) ? { ...ans, g2: soundG2(ins, head) } : ans;
+    const sound = key === 'verify_engineer:verify' && ans && typeof ans === 'object' && !('g2' in ans) ? { ...ans, g2: soundG2(ins, head) } : ans;
+    // So with G3 in a run with stress on, where an accepted round is held to its result: an answer that says
+    // nothing of the gate ran it and passed. A scenario about it gives its own gates.G3, or gates: null for none.
+    const full = key === 'verify_engineer:verify' && sound && typeof sound === 'object' && ins.stress === true && sound.gates !== null
+      && !('G3' in (sound.gates || {})) ? { ...sound, gates: { ...(sound.gates || {}), G3: G3_PASS } } : sound;
     return { text: JSON.stringify(full) };
   };
   return { backend: b, calls };
@@ -687,6 +694,52 @@ const scenarios = [
     check(big.keys.filter((k) => k === 'verify_engineer:verify').length === 1 && big.result.phases.some((p) => p.phase === 'Verify'
       && /needs 800 min; its limit is 360 min \(more than 2 times its limit\)/.test(p.summary)), 'a round gets at most twice its limit');
   }],
+  ['feature: with stress on, a round is accepted only with G3\'s result: a pass, or a failure the baseline shares, never a G3 that was left out', async () => {
+    // G3 runs only when the task asks, and a task that asked is not accepted without it. A round that passes,
+    // whichever way, gives G3's result in gates. One that left the gate out, did not run it (an approved spec
+    // without a row for it, say) or reports it at odds with its failures has shown nothing of the server: the run
+    // stops at Verify, and goes on to no measurement, no review and no pull request.
+    const G3 = { mode: 'feature', task: 't', stress: true, client_script: '/s/client.sh' };
+    const round = (gates, failures) => ({ 'verify_engineer:verify': () => ({ all_pass: !(failures || []).length, gates, failures: failures || [] }) });
+    const atVerify = (r) => r.result.phases.filter((p) => p.phase === 'Verify').map((p) => p.summary);
+    const refused = (r) => r.result.status === 'blocked' && r.result.stopped_at === 'Verify' && !r.keys.includes('perf_engineer:perf_eval')
+      && !r.keys.includes('reviewer:review') && r.keys.filter((k) => k === 'verify_engineer:verify').length === 1;
+    for (const [g3, said] of [[null, 'G3 is not reported'], ['', 'G3 is not reported'], ['not run: not asked', 'G3 is "not run: not asked"'],
+      ['not run: the spec has no row for it', 'G3 is "not run: the spec has no row for it"'], ['skipped', 'G3 is "skipped"'],
+      // a G3 that failed is a failure of the round, listed as one: a pass of the round over it is at odds with itself
+      ['fail on 1a2b3c4: crash at hour 31', 'G3 is "fail on 1a2b3c4: crash at hour 31"'], ['passes, probably', 'G3 is "passes, probably"']]) {
+      const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }));
+      check(refused(r) && atVerify(r).some((w) => w.startsWith(`stress is on, and the round was accepted without G3's result: ${said}. `)
+        && w.endsWith('The workload stress test runs once in a run, and every round after it gives its result with the commit it ran on')),
+        `a round accepted with G3 ${JSON.stringify(g3)} is not taken: ${r.result.status} at ${r.result.stopped_at}, ${atVerify(r).slice(-1)}`);
+    }
+    const none = await run(G3, { 'verify_engineer:verify': () => ({ all_pass: true, gates: null, failures: [] }) });
+    check(refused(none), `nor one without gates at all: ${none.result.status} at ${none.result.stopped_at}`);
+    // What is taken: a pass with its commit, in the round that ran it or in a later one that reports it; and a
+    // failure known_issues holds as the baseline's, which the round lists without blocking and reports as failed.
+    for (const g3 of [G3_PASS, 'pass on 1a2b3c4: 49.3 h of 100k in / 1k out at c64; not run on this commit, 5d6e7f8', 'PASS on 1a2b3c4']) {
+      const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }));
+      check(r.result.status === 'ready_for_review', `a round with G3 "${g3}" is accepted: ${r.result.status} at ${r.result.stopped_at}`);
+    }
+    const known = [{ gate: 'G3', failure_class: 'crash', blocking: false }];
+    const shared = await run(G3, round({ G0: 'pass', G2: 'pass', G3: 'fail on 1a2b3c4: crash at hour 31, the baseline\'s control at hour 27 (KI-007)' }, known));
+    check(shared.result.status === 'ready_for_review' && atVerify(shared).some((w) => w.includes('missed without blocking: G3')),
+      `a G3 that failed as the baseline does is reported as failed, and does not block: ${shared.result.status}, ${atVerify(shared).slice(-1)}`);
+    // Listed as failed and reported as passed, or as nothing, is an answer at odds with itself.
+    for (const g3 of [G3_PASS, 'not run: not asked', null]) {
+      const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }, known));
+      check(refused(r) && atVerify(r).some((w) => w.includes(', and the round lists it among its failures. ')),
+        `a round that lists G3 among its failures and reports it as ${JSON.stringify(g3)} is not taken: ${r.result.status}`);
+    }
+    // A task that did not ask for G3 is held to none, whatever its round says of it.
+    for (const g3 of ['not run: not asked', null, 'fail']) {
+      const r = await run({ mode: 'feature', task: 't' }, round({ G0: 'pass', G2: 'pass', G3: g3 }));
+      check(r.result.status === 'ready_for_review', `without stress a round with G3 ${JSON.stringify(g3)} is accepted: ${r.result.status}`);
+    }
+    const verifyDoc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'verify_engineer.md'), 'utf8'), 'verify').replace(/\s+/g, ' ');
+    check(verifyDoc.includes('With `stress` on, run it whatever the row for G3 in the spec or in the test plan says: the field decides, and InferPilot '
+      + "accepts no round of such a task without G3's result in `gates`"), 'the verify engineer is told that the field decides, and what a round must give');
+  }],
   ['feature: with stress on, a Verify round with G3 gets the limit it asks for, with no timeout from the user, and the lock\'s idle window follows', async () => {
     // G3 is one test of more than 48 hours, and a round's estimate counts it twice, the run and the control a
     // failure would need: about 6 days, which no multiple of a 6-hour limit reaches. The task asked for G3, so
@@ -1143,9 +1196,10 @@ const scenarios = [
       check(skipped.result.status === 'blocked' && skipped.result.stopped_at === 'Design' && !skipped.keys.includes('implementer:implement')
         && !skipped.keys.includes('verify_engineer:verify'),
         `an approved G3 that stress ${JSON.stringify(off)} would leave out stops the run at Design: ${skipped.result.status} at ${skipped.result.stopped_at}`);
-      check(at.verdict === 'fail' && at.summary === 'the approved spec has G3, the workload stress test, as a criterion, and stress is off in this run: Verify '
-        + 'would not run the test, and would report it as not asked. Run again with stress: true, or bring the row of G3 to "not run: not asked" and approve '
-        + `the spec again: ${RUN}/feature_spec.md` && skipped.result.next.say.startsWith('Blocked at Design: the approved spec has G3, the workload stress test, as a criterion'),
+      check(at.verdict === 'fail' && at.summary === 'the approved design has G3, the workload stress test, as a criterion, in its spec or in its test plan, '
+        + 'and stress is off in this run: Verify would not run the test, and would report it as not asked. Run again with stress: true, or bring the rows of '
+        + `G3 to "not run: not asked" and approve them again: ${RUN}/feature_spec.md, ${RUN}/design.md`
+        && skipped.result.next.say.startsWith('Blocked at Design: the approved design has G3, the workload stress test, as a criterion'),
         `the stop says what was approved, what the run would do, and the two ways on: ${at.summary}`);
     }
     // With stress on and the criterion approved, the run goes on and Verify runs the gate.
@@ -1161,8 +1215,8 @@ const scenarios = [
     const unapprovedAt = unapproved.result.phases.find((p) => p.phase === 'Design') || {};
     const unapprovedVerify = unapproved.calls.find((c) => c.key === 'verify_engineer:verify');
     check(unapproved.result.status === 'ready_for_review' && unapprovedVerify && unapprovedVerify.ins.stress === true
-      && unapprovedAt.verdict === 'approved' && unapprovedAt.summary === '1 work package(s) from the approved design; stress is on, and the approved spec '
-        + 'has no criterion for G3: the test runs on the word of this run, and is judged as validation_doctrine.md has it',
+      && unapprovedAt.verdict === 'approved' && unapprovedAt.summary === '1 work package(s) from the approved design; stress is on, and neither the '
+        + 'approved spec nor the test plan has a criterion for G3: the test runs on the word of this run, and is judged as validation_doctrine.md has it',
       `stress on without an approved criterion runs G3 on the run's word, and says so: ${unapproved.result.status}, ${unapprovedAt.summary}`);
     const neither = await run(resumeArgs, approvedWith(false));
     const neitherAt = neither.result.phases.find((p) => p.phase === 'Design') || {};
@@ -1176,7 +1230,7 @@ const scenarios = [
       return approvedWith(asked === 1 ? undefined : true)['architect:design']();
     } }, { schemaRetries: 1 });
     check(asked === 2 && again.result.status === 'blocked' && again.result.stopped_at === 'Design'
-      && (again.result.phases.find((p) => p.phase === 'Design') || {}).summary.startsWith('the approved spec has G3'),
+      && (again.result.phases.find((p) => p.phase === 'Design') || {}).summary.startsWith('the approved design has G3'),
       `an answer without the word is asked for again, and the word then decides: asked ${asked} time(s), ${again.result.status}`);
     const silent = await run({ ...resumeArgs, stress: true }, approvedWith(undefined));
     check(silent.result.status === 'blocked' && silent.result.stopped_at === 'Design' && !silent.keys.includes('implementer:implement'),
@@ -1187,7 +1241,7 @@ const scenarios = [
     const doc = readFileSync(path.join(INFERPILOT, 'roles', 'architect.md'), 'utf8').replace(/\s+/g, ' ');
     check(doc.includes('has criteria the run no longer verifies: G3 as the task\'s long-context test, a row for G4')
       && doc.includes('return each such row in `legacy_gates`, as it is written there, with `gate_ok` false')
-      && doc.includes('Return `g3_criterion` as well, what the approved spec has of G3'),
+      && doc.includes('Return `g3_criterion` as well, what the approved design has of G3, in its spec and in the test plan of `design.md`'),
       'the architect is told what to return for a design approved under the gates before G3');
   }],
   ['agents: a timed-out call is not retried and goes on the attention list', async () => {
@@ -1444,6 +1498,13 @@ const scenarios = [
     const g3Check = g3.calls.find((c) => c.key === 'verify_engineer:recheck');
     check(eqList(roundLimits(g3), [360, 9210]) && g3.result.status === 'ready_for_review' && g3Check.ins.time_limit_min === 720,
       `the days of a round with G3 are the round's alone, and the check has twice a round's limit: ${g3Check.ins.time_limit_min} min`);
+    // A fix that asked for G3 is held to its result as a feature is: a round accepted without it is not taken,
+    // and nothing is checked on the latest main for a pull request that will not be made.
+    const noG3 = await run({ mode: 'issue', task: 'i', stress: true, server_script: '/s/server.sh', client_script: '/s/client.sh' },
+      { 'verify_engineer:verify': () => ({ all_pass: true, gates: { G2: 'pass', G3: 'not run: not asked' }, failures: [] }) });
+    check(noG3.result.status === 'blocked' && noG3.result.stopped_at === 'Verify' && !noG3.keys.includes('verify_engineer:recheck')
+      && noG3.result.phases.some((p) => p.phase === 'Verify' && p.summary.startsWith('stress is on, and the round was accepted without G3\'s result')),
+      `a fix with stress on is not accepted without G3's result either: ${noG3.result.status} at ${noG3.result.stopped_at}`);
     // A check that timed out is not cancelled and may launch again: the run stops, and starts nothing next to it.
     const slow = await run({ mode: 'issue', task: 'i', agent_timeout_ms: 100 }, { 'verify_engineer:recheck': async () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
