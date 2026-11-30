@@ -3650,15 +3650,17 @@ class DetachedRunTest(unittest.TestCase):
                 self.kill(pids)
 
     def test_a_stop_that_exits_0_has_not_reached_a_process_with_no_mark_and_no_parent_and_the_gpus_are_checked(self):
-        # Started with an empty environment by a shell that exits once the test lets it go (or after a minute, should no
-        # test be left to): until then its parent ties it to the launch, and a stop would reach it; after that nothing does.
+        # Started with an empty environment by a shell that exits once the test lets it go (or after 1200 looks of its
+        # own, a minute, should no test be left to): until then its parent ties it to the launch, and a stop would reach
+        # it; after that nothing does.
         body = ('(echo $BASHPID > "$1/shell"; env -i setsid sh -c \'echo $$ > "$1"; exec sleep 60\' _ "$1/gone" &\n'
-                ' until [ -e "$1/go" ] || [ $SECONDS -ge 60 ]; do sleep 0.05; done)\n'
+                ' looks=0; until [ -e "$1/go" ] || [ $((looks += 1)) -gt 1200 ]; do sleep 0.05; done)\n'
                 'sleep 60\n')
         with tempfile.TemporaryDirectory() as d:
             log = self.start(d, body, [str(Path(d) / "a run")])
-            wrapper, shell, gone = self.pids("%s.pid" % log, "%s/a run/shell" % d, "%s/a run/gone" % d)
+            wrapper = gone = None
             try:
+                wrapper, shell, gone = self.pids("%s.pid" % log, "%s/a run/shell" % d, "%s/a run/gone" % d)
                 # The shell is let go once it was seen to be the parent, so there is a parent to wait for however slow the
                 # machine. Then the wait is until the parent is another: told by its number, not by its environment, since
                 # of init, which adopts the process on a host, a user may read none, and a parent that is starting another
@@ -3679,9 +3681,11 @@ class DetachedRunTest(unittest.TestCase):
                 self.assertFalse(alive(wrapper), "the launch outlived its stop")
                 self.assertTrue(alive(gone), "the stop reaches such a process: what the documents say of it is out of date")
             finally:
-                if alive(wrapper):  # the test failed before its stop, or the stop left the launch: its shells are still there
+                # The test failed before its stop, be it on the numbers it reads first, or the stop left the launch: its
+                # shells are still there, one of them held.
+                if wrapper is None or alive(wrapper):
                     self.stop(log)
-                self.kill([wrapper, gone])
+                self.kill([pid for pid in (wrapper, gone) if pid is not None])
         self.assertIn("Its exit 0 says the processes it could find are gone, not that the GPUs are free", self.doc)
         self.assertIn("`python3 <inferpilot_dir>/scripts/gpu_status.py --check <gpu_ids>`, where the servers run, before the "
                       "call's first launch and again once the stop exits 0", self.doc)
