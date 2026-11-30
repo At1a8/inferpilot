@@ -321,6 +321,7 @@ class RunAllTest(unittest.TestCase):
     def test_step_leaves_only_the_steps_it_names_whichever_groups_run(self):
         code, steps, calls, out = self.run_all("--step", "unit,runner")
         self.assertEqual((code, [name for _, name in steps]), (0, ["runner (tests/runtime_selftest.mjs)", "unit tests: all"]), out)
+        self.assertEqual(self.run_all("--step", "unit runner")[:2], (0, steps), "names a space keeps apart pass as steps and run none")
         code, steps, calls, out = self.run_all("--group", "perf,kernel", "--step", "dry-run")
         self.assertEqual((code, steps), (0, [("ok", "dry run: basic and those groups")]), out)
         self.assertEqual(calls, ["node tests/dry_run.mjs --only setup,scan"])

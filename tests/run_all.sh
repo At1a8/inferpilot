@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
     --group) { [ -z "$pick" ] && [ -n "${2:-}" ]; } || usage
              pick=$1 of=$2; shift ;;
     --step) { [ -z "$steps" ] && [ -n "${2:-}" ]; } || usage
-            steps=$2; shift ;;
+            steps=${2// /,}; shift ;;  # "runner unit" as runner,unit: the names are checked and looked up alike
     --shard) { [ -z "$shard" ] && [ -n "${2:-}" ]; } || usage
              shard=$2; shift ;;
     *) usage ;;
