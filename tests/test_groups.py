@@ -1,17 +1,25 @@
 """The tests split in step with the code (tests/groups.py): every dry-run scenario and every unit test is in
 basic or a task group, everything tests/groups.json names exists, inferpilot.js splits into whole
-statements, and a change reaches the groups it should. Offline.
+statements, and a change reaches the groups it should. What CI runs side by side adds up: the shards of
+the unit tests are all of them, each test in one, and the parts of tests/run_all.sh are all of it. Offline.
 
     python3 -m unittest discover -s tests
 """
+import contextlib
+import io
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import groups as G
 from test_readme import ROOT
 
 ALL = set(G.TASKS)
+WORKFLOW = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
 
 
 def scenario_names():
@@ -27,12 +35,17 @@ def scenario_prefixes():
     return {name.split(":")[0] for name in scenario_names()}
 
 
-def test_classes():
+def discovered():
+    """The name of every unit test there is: module.Class.test."""
     def flat(suite):
         for t in suite:
             yield from flat(t) if isinstance(t, unittest.TestSuite) else [t]
     loader = unittest.TestLoader()
-    return {".".join(t.id().split(".")[:2]) for t in flat(loader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT / "tests")))}
+    return [t.id() for t in flat(loader.discover(str(ROOT / "tests"), top_level_dir=str(ROOT / "tests")))]
+
+
+def test_classes():
+    return {".".join(name.split(".")[:2]) for name in discovered()}
 
 
 class PlacementTest(unittest.TestCase):
@@ -93,14 +106,18 @@ class PlacementTest(unittest.TestCase):
                          [n for s in js.stmts for n in range(s["first"], s["last"] + 1)], "a line in no statement or two")
 
 
+def workflow_jobs():
+    """.github/workflows/tests.yml as {job: its text}."""
+    parts = re.split(r"^  ([a-z-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
 class WorkflowTest(unittest.TestCase):
-    """.github/workflows/tests.yml: a check per task group, run when the change reaches it, and tests-finish
-    waits for every job."""
+    """.github/workflows/tests.yml: a check per task group, run when the change reaches it, a job that splits
+    its unit tests runs every shard of them, and tests-finish waits for every job."""
 
     def setUp(self):
-        wf = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
-        parts = re.split(r"^  ([a-z-]+):\n", wf.split("\njobs:\n", 1)[1], flags=re.M)
-        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+        self.jobs = workflow_jobs()
 
     def test_a_job_per_task_group_that_runs_it_when_the_change_reaches_it(self):
         for g in G.TASKS:
@@ -108,7 +125,31 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("name: 'group: %s'" % g, job, "no job for the task group %s" % g)
             self.assertIn("if: contains(fromJSON(needs.changes.outputs.groups), '%s')" % g, job, g)
             self.assertIn("dry-run --only %s)" % g, job, g)
-            self.assertIn("unittest --only %s\n" % g, job, g)
+            self.assertRegex(job, r"unittest --only %s( --shard \$\{\{ matrix\.shard \}\})?\n" % g, g)
+
+    def test_a_job_that_splits_its_unit_tests_runs_every_shard_of_them(self):
+        split = []
+        for name, job in self.jobs.items():
+            listed = re.search(r"^ {8}shard: \[(.*?)\]", job, re.M)
+            shards = re.findall(r"'([^']*)'", listed.group(1)) if listed else []
+            taken = re.findall(r"unittest.*? --shard (.*)", job)
+            if not shards and not taken:
+                continue
+            split.append(name)
+            # A shard the matrix leaves out is a part of the tests no check runs, and nothing else says so.
+            self.assertEqual(shards, ["%d/%d" % (k, len(shards)) for k in range(1, len(shards) + 1)],
+                             "%s: its shards are not 1/n to n/n, each once" % name)
+            self.assertGreater(len(shards), 1, name)
+            self.assertEqual(taken, ["${{ matrix.shard }}"] * len(re.findall(r"groups\.py unittest", job)),
+                             "%s: a unit-test command of a split job that does not take the job's shard" % name)
+            # The group's dry run is not split: one shard runs it, and that shard is one of the matrix's.
+            dry_runs = re.findall(r"^ {6}- (?:if: (.*)\n {8})?run: node tests/dry_run\.mjs", job, re.M)
+            self.assertEqual(dry_runs, ["matrix.shard == '%s'" % shards[0]] * len(dry_runs), name)
+        self.assertIn("unit", split, "basic's unit tests are no longer split")
+        self.assertIn("      - run: python3 -B tests/groups.py unittest --shard ${{ matrix.shard }}\n", self.jobs["unit"])
+        # With fail-fast a failed shard cancels the others, and what they would have shown is lost.
+        for name in split + ["oldest"]:
+            self.assertIn("      fail-fast: false\n", self.jobs[name], name)
 
     def test_tests_finish_waits_for_every_job(self):
         needs = re.search(r"needs: \[([^\]]*)\]", self.jobs["finish"]).group(1).split(", ")
@@ -178,6 +219,177 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(G.dry_run_prefixes(["scan"]), G.GROUPS["basic"]["dry_run"] + ["scan"])
         self.assertEqual(G.dry_run_prefixes(["scan"], only=True), ["scan"])
         self.assertEqual({".".join(t.id().split(".")[:2]) for t in G.unit_tests(["scan"], only=True)}, set(G.GROUPS["scan"]["unittest"]))
+
+
+class ShardTest(unittest.TestCase):
+    """groups.py unittest --shard: the parts of the unit tests CI runs side by side."""
+
+    def test_the_shards_are_all_of_the_tests_each_in_one_and_spread_a_class_over_them(self):
+        ids = lambda tests: [t.id() for t in tests]
+        every = list(G.unit_tests(G.TASKS))
+        self.assertEqual(sorted(ids(every)), sorted(discovered()), "basic's and every group's unit tests are not all of the tests")
+        for n in (1, 2, 3, 4, 7):
+            parts = [ids(G.shard(every, k, n)) for k in range(1, n + 1)]
+            self.assertEqual(sorted(t for part in parts for t in part), sorted(ids(every)), "%d parts: a test in none or in two" % n)
+            # The tests that take long are few and in few classes: no part gets two more of a class than another.
+            for cls in sorted({".".join(t.split(".")[:2]) for t in ids(every)}):
+                sizes = [sum(t.startswith(cls + ".") for t in part) for part in parts]
+                self.assertLessEqual(max(sizes) - min(sizes), 1, "%d parts: %s is spread %s" % (n, cls, sizes))
+        self.assertEqual(ids(G.shard(every[::-1], 2, 3)), ids(G.shard(every, 2, 3)), "the parts depend on the order the tests come in")
+
+    def test_a_shard_is_taken_of_the_tests_that_were_asked_for(self):
+        ids = lambda tests: [t.id() for t in tests]
+        for groups, only in (([], False), (["scan"], False), (["feature"], True)):
+            whole = list(G.unit_tests(groups, only))
+            parts = [ids(G.unit_tests(groups, only, (k, 2))) for k in (1, 2)]
+            self.assertEqual(parts, [ids(G.shard(whole, k, 2)) for k in (1, 2)], (groups, only))
+            self.assertEqual(sorted(parts[0] + parts[1]), sorted(ids(whole)), (groups, only))
+
+    def main(self, *argv):
+        """groups.py's exit status, the unit tests it would have run, and what it said."""
+        err = io.StringIO()
+        with mock.patch.object(G, "unit_tests", return_value=unittest.TestSuite()) as asked, contextlib.redirect_stderr(err):
+            code = G.main(list(argv))
+        return code, [tuple(c.args) for c in asked.call_args_list], err.getvalue()
+
+    def test_the_command_takes_the_shard_with_the_groups(self):
+        self.assertEqual(self.main("unittest", "--shard", "2/3")[:2], (0, [([], False, (2, 3))]))
+        self.assertEqual(self.main("unittest", "scan", "ci", "--shard", "1/2")[:2], (0, [(["scan", "ci"], False, (1, 2))]))
+        self.assertEqual(self.main("unittest", "--shard", "3/3", "--only", "feature")[:2], (0, [(["feature"], True, (3, 3))]))
+        self.assertEqual(self.main("unittest", "--only", "scan")[:2], (0, [(["scan"], True, None)]))
+
+    def test_a_shard_that_is_no_part_stops_it_before_any_test_runs(self):
+        for argv in (["unittest", "--shard"], ["unittest", "--shard", "0/3"], ["unittest", "--shard", "4/3"],
+                     ["unittest", "--shard", "1/0"], ["unittest", "--shard", "2"], ["unittest", "--shard", "1/3/5"],
+                     ["unittest", "--shard", "-1/3"], ["unittest", "--only", "scan", "--shard", "scan"],
+                     ["unittest", "--shard", "1/2", "--shard", "2/2"], ["dry-run", "--shard", "1/2"]):
+            code, asked, said = self.main(*argv)
+            self.assertEqual((code, asked), (2, []), argv)
+            self.assertIn("groups.py: ", said, argv)
+
+
+FAKE_TOOL = """#!/bin/sh
+printf '%%s\\n' "%(name)s $*" >> "$CALLS"
+case "$*" in
+  *"groups.py select --all") echo "%(groups)s" ;;
+  *"groups.py select --changed "*) echo "scan" ;;
+  *"groups.py select --group "*) echo "perf kernel" ;;
+  *"groups.py dry-run "*) echo "setup,scan" ;;
+esac
+[ -z "$FAKE_FAIL" ] || case "$*" in *"$FAKE_FAIL"*) echo "it failed here"; exit 1 ;; esac
+"""
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class RunAllTest(unittest.TestCase):
+    """tests/run_all.sh with a python3, a node and a shellcheck that only record how they were called: the
+    steps --step leaves, the part of the unit tests --shard takes, and the parts CI runs on the oldest
+    versions, which are together all of it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bin, self.calls = Path(tmp.name) / "bin", Path(tmp.name) / "calls"
+        self.bin.mkdir()
+        for tool in ("bash", "date", "dirname", "grep", "sed", "tail"):  # what the scripts themselves call
+            (self.bin / tool).symlink_to(shutil.which(tool))
+        for name in ("python3", "node", "shellcheck"):
+            (self.bin / name).write_text(FAKE_TOOL % {"name": name, "groups": " ".join(G.TASKS)})
+            (self.bin / name).chmod(0o755)
+
+    def run_all(self, *args, fail=""):
+        """Its exit status, the steps it ran as (ok or FAIL, name), the commands of those steps, and its output."""
+        self.calls.write_text("")
+        r = subprocess.run(["bash", str(ROOT / "tests" / "run_all.sh"), *args], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env={"PATH": str(self.bin), "CALLS": str(self.calls), "FAKE_FAIL": fail})
+        steps = re.findall(r"^(ok|FAIL) +(.*?) +(?:\d+\.\d s|exit \d+)", r.stdout, re.M)
+        calls = [c for c in self.calls.read_text().splitlines() if re.match(r"(node tests/|python3 -B .*unittest|shellcheck )", c)]
+        return r.returncode, steps, calls, r.stdout + r.stderr
+
+    def test_without_step_it_runs_every_step(self):
+        code, steps, calls, out = self.run_all()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(steps, [("ok", name) for name in (
+            "syntax: inferpilot.js, runtime, tests", "syntax: shell scripts", "syntax: Python", "shellcheck: shell scripts",
+            "runner (tests/runtime_selftest.mjs)", "both backends (tests/backend_parity.mjs)", "dry run: all (tests/dry_run.mjs)",
+            "unit tests: all")])
+        self.assertEqual([c for c in calls if not c.startswith("shellcheck ")],
+                         ["node tests/runtime_selftest.mjs", "node tests/backend_parity.mjs", "node tests/dry_run.mjs",
+                          "python3 -B -m unittest discover -s tests"])
+        self.assertIn("all 8 steps passed", out)
+
+    def test_step_leaves_only_the_steps_it_names_whichever_groups_run(self):
+        code, steps, calls, out = self.run_all("--step", "unit,runner")
+        self.assertEqual((code, [name for _, name in steps]), (0, ["runner (tests/runtime_selftest.mjs)", "unit tests: all"]), out)
+        code, steps, calls, out = self.run_all("--group", "perf,kernel", "--step", "dry-run")
+        self.assertEqual((code, steps), (0, [("ok", "dry run: basic and those groups")]), out)
+        self.assertEqual(calls, ["node tests/dry_run.mjs --only setup,scan"])
+        self.assertIn("the step passed", out)
+        code, steps, calls, out = self.run_all("--step", "syntax,shellcheck", "--changed")
+        self.assertEqual((code, len(steps), calls[1:]), (0, 4, []), out)
+        self.assertIn("what changed since origin/main:", out)
+
+    def test_shard_takes_a_part_of_the_unit_tests_of_the_groups_that_run(self):
+        every = " ".join(G.TASKS)
+        some = "unit tests: basic and those groups"
+        for args, name, command in (
+                (["--step", "unit", "--shard", "2/3"], "unit tests: all, part 2/3", "unittest %s --shard 2/3" % every),
+                (["--changed", "base", "--step", "unit", "--shard", "1/3"], some + ", part 1/3", "unittest scan --shard 1/3"),
+                (["--shard", "2/2", "--step", "unit", "--group", "perf,kernel"], some + ", part 2/2", "unittest perf kernel --shard 2/2"),
+                (["--changed", "--step", "unit"], some, "unittest scan")):
+            code, steps, calls, out = self.run_all(*args)
+            self.assertEqual((code, steps, calls), (0, [("ok", name)], ["python3 -B tests/groups.py " + command]), out)
+
+    def test_a_step_that_fails_fails_it_and_the_others_still_run(self):
+        code, steps, _, out = self.run_all("--step", "runner,backends,dry-run", fail="runtime_selftest")
+        self.assertEqual(code, 1, out)
+        self.assertEqual([status for status, _ in steps], ["FAIL", "ok", "ok"], out)
+        self.assertIn("      it failed here", out)
+        self.assertIn("1 of 3 steps failed: runner (tests/runtime_selftest.mjs)", out)
+
+    def test_what_it_cannot_do_as_asked_stops_it_before_any_step(self):
+        usage, unit = "the steps: syntax shellcheck runner backends dry-run unit", "give it with --step unit"
+        for args, said in ((["--step", "nope"], "no step nope; " + usage), (["--step", "runner,units"], "no step units; " + usage),
+                           (["--step", ","], usage), (["--step"], usage), (["--step", "unit", "--step", "runner"], usage),
+                           (["--shard", "1/3"], unit), (["--step", "runner", "--shard", "1/3"], unit),
+                           (["--step", "unit", "--shard", "1/3", "--shard", "2/3"], usage), (["--step", "unit", "--shard"], usage),
+                           (["--group"], usage), (["--group", "perf", "--changed"], usage), (["--changed", "base", "--group", "perf"], usage),
+                           (["--all"], usage), (["perf"], usage)):
+            code, steps, calls, out = self.run_all(*args)
+            self.assertEqual((code, steps, calls), (2, [], []), args)
+            self.assertIn(said, out, args)
+
+    def test_a_run_of_no_step_fails(self):
+        (self.bin / "shellcheck").unlink()
+        code, steps, _, out = self.run_all("--step", "shellcheck")
+        self.assertEqual((code, steps), (1, []), out)
+        self.assertIn("no step ran", out)
+        code, steps, _, out = self.run_all("--step", "shellcheck,runner")
+        self.assertEqual((code, steps), (0, [("ok", "runner (tests/runtime_selftest.mjs)")]), out)
+
+    def test_the_parts_ci_runs_on_the_oldest_versions_are_together_all_of_it(self):
+        job = workflow_jobs()["oldest"]
+        parts = re.findall(r"^ {10}- '(.*)'$", job.split("        part:", 1)[1].split("\n    steps:\n")[0], re.M)
+        self.assertGreater(len(parts), 1, "run_all.sh on the oldest versions is no longer split")
+        self.assertIn('          tests/run_all.sh "$@" ${{ matrix.part }}\n', job)
+        self.assertIn('then set -- --changed "origin/$BASE"; else set --; fi\n', job)
+        for select in ([], ["--changed", "base"]):  # a push to main, and a pull request
+            _, whole, _, out = self.run_all(*select)
+            ran, shards = [], []
+            for part in parts:
+                code, steps, _, out = self.run_all(*select, *part.split())
+                self.assertEqual(code, 0, "%s: %s" % (part, out))
+                for _, name in steps:
+                    name, _, shard = name.partition(", part ")
+                    ran.append(name)
+                    shards += [shard] if shard else []
+            unit = whole[-1][1]
+            self.assertEqual(sorted(name for name in ran if name != unit), sorted(name for _, name in whole[:-1]),
+                             "a step no part runs, or one that two run")
+            self.assertEqual((sorted(shards), ran.count(unit)),
+                             (sorted("%d/%d" % (k, len(shards)) for k in range(1, len(shards) + 1)), len(shards)),
+                             "the unit tests' parts are not 1/n to n/n, each once")
+            self.assertGreater(len(shards), 1)
 
 
 if __name__ == "__main__":
