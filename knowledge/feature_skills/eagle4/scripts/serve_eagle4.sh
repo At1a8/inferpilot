@@ -32,6 +32,9 @@
 #                       this launch, so that it starts from no earlier launch's decisions: it explores first
 #                       (warm each concurrency before measuring). Name one to keep its decisions
 #   DRY_RUN=1           print the command and exit
+#
+# The command is printed, in a dry run and at the head of the log, without the value of an argument whose
+# name ends in key, token, secret or password (--api-key and the like): <redacted> stands for it.
 set -euo pipefail
 
 USAGE='usage: serve_eagle4.sh <nospec|serve|static|chain> [gpu] [port] [extra sglang args...]'
@@ -128,9 +131,23 @@ case $MODE in
                  --speculative-algorithm-config '{"mode":"static"}') ;;
 esac
 
-command_line() {  # the launch, quoted so that a shell reads it back
+command_line() {  # the launch, quoted so that a shell reads it back; a secret's value is not written
+  local arg secret=0
   printf '%q -m sglang.launch_server' "$PYTHON"
-  printf ' %q' "${ARGS[@]}" "$@"
+  for arg in "${ARGS[@]}" "$@"; do
+    if (( secret )); then  # the value of the argument before it
+      printf ' %s' '<redacted>'
+      secret=0
+      continue
+    fi
+    shopt -s nocasematch
+    case $arg in
+      --*key=* | --*token=* | --*secret=* | --*password=*) printf ' %q=%s' "${arg%%=*}" '<redacted>' ;;
+      --*key | --*token | --*secret | --*password) printf ' %q' "$arg"; secret=1 ;;
+      *) printf ' %q' "$arg" ;;
+    esac
+    shopt -u nocasematch
+  done
   printf '\n'
 }
 

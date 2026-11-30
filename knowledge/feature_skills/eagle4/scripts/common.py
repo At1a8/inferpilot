@@ -52,8 +52,8 @@ def load_prompts(data: str, count: int, tokenizer_path: str) -> tuple[list[dict]
     tools = plugin_tools()
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
     rows = tools.load_prompts(data, count)
-    if not rows:
-        sys.exit(f"{data} holds no conversation")
+    if len(rows) != count:  # fewer would be another workload, and a set its reference run does not match
+        sys.exit(f"{data} gave {len(rows)} conversations, not the {count} asked for (--prompts)")
     return rows, [tools.encode_prompt(tokenizer, row) for row in rows]
 
 

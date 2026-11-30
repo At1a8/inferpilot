@@ -374,7 +374,8 @@ The tightened versions ran against a stand-in server, not on the model again.
   `EAGLE4_PADDING`, `EAGLE4_RADIX`, `EAGLE4_OVERLAP`, `EAGLE4_COST_CACHE`; `DRY_RUN=1` prints the
   command). The server's output goes to stdout: give each launch a log of its own
   (`../../env_hygiene.md`, Servers). Without `[gpu]` it takes the device the caller's
-  `HIP_VISIBLE_DEVICES` pins.
+  `HIP_VISIBLE_DEVICES` pins. The command it prints holds no value of a key, token, secret or
+  password argument.
 - `scripts/request_smoke.py`: 23 request features against a speculative server (streaming, sampling,
   logprobs, JSON schema and regex, stops and limits, penalties, logit bias, batches, `n`, a mixed
   batch, 13k and 28k prompts, an image, two turns, the prefix cache, an abort); `--ref-port` for the
