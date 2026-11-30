@@ -9,7 +9,7 @@ Read: `knowledge/dispatch.md` (all of it), `knowledge/issue_triage.md` §2, `kno
 
 ## PHASE=dispatch (scan)
 
-Inputs: `candidates_path`, `model_support_path`.
+Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outdated`.
 
 1. Drop duplicates and candidates that are not tasks (already fixed, not AMD, roadmap or tracker
    issues), each with the reason. An issue found by its body (`found_in: body`) is not AMD only when its
@@ -34,11 +34,13 @@ Inputs: `candidates_path`, `model_support_path`.
    one as the scout's step 4 has them (`RUN_DIR/shared_report.md` when the scout saved it, and the
    `daily_report.md` of the scans before under `exp_root`, the one whose scan started latest first):
    its first line says which report it started from, and one that starts from the repository's table
-   though an earlier report has the dashboard loses what was decided since. When it stops with `Update
-   the InferPilot checkout` (exit 1), or the scout's `notes` say that its own did, make no dashboard,
-   in no other way either: the report says in its Notes that this checkout's table is older than the
-   one the last report was written with. Skip step 7, return `dashboard_outdated: true`, and leave the
-   exit 7 of step 8 as it is: that report is not to be shared, by the director or by hand.
+   though an earlier report has the dashboard loses what was decided since. `scout_notes` is what the
+   scout said of its collection, why it left no dashboard among it. When your `dashboard_outdated` is
+   true (the scout's own `refresh` stopped with `Update the InferPilot checkout`), or yours stops so
+   (exit 1), make no dashboard, in no other way either: the report says in its Notes that this
+   checkout's table is older than the one the last report was written with. Skip step 7, return
+   `dashboard_outdated: true`, and leave the exit 7 of step 8 as it is: that report is not to be
+   shared, by the director or by hand.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not

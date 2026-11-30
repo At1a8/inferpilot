@@ -1156,7 +1156,7 @@ const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_repor
 const LEARN = S({ updates: arr(S({ file: str, change: str }, ['file'])), skill_status: str, pr_url: str, patch_path: str,
   notes: str }, ['updates']);
 const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy', 'skipped'] }, run_dir: str, candidates_path: str,
-  counts: obj, recent: obj, notes: str }, ['lock', 'run_dir', 'candidates_path']);
+  counts: obj, recent: obj, notes: str, dashboard_outdated: bool }, ['lock', 'run_dir', 'candidates_path']);
 // dispatch.md §6: a task of this many GPU hours or more is long, to start apart from the queue. The estimate
 // decides it even where the dispatcher's own mark disagrees with its numbers.
 const LONG_GPU_H = 6;
@@ -3655,7 +3655,13 @@ async function runScan() {
   // there, and the dispatcher has it written into the daily report, where it is kept: the next scan goes on from
   // that report, and no scan writes the repository's table.
   C.model_support_path = `${col.run_dir}/model_support.json`;
-  note('Collect', 'pass', JSON.stringify(col.counts || {}));
+  // What the scout said of its collection goes on with it: where it left no dashboard, the dispatcher makes one
+  // without the code, and is to know why there is none. Where the scout's own stopped because this checkout's
+  // table is older than the last report's, nobody makes one, whatever the dispatcher returns.
+  C.scout_notes = String(col.notes || '').trim();
+  C.dashboard_outdated = col.dashboard_outdated === true;
+  note('Collect', 'pass', `${JSON.stringify(col.counts || {})}${C.dashboard_outdated
+    ? '; model support dashboard: not made, this checkout\'s table is older than the last report\'s' : ''}`);
   if (stopHere('Collect')) return finish('stopped', 'Collect');
 
   enter('Dispatch');
@@ -3675,7 +3681,7 @@ async function runScan() {
   R.matrix_changes = Number.isFinite(Number(dp.matrix_changes)) ? Math.max(0, Math.round(Number(dp.matrix_changes))) : 0;
   // No dashboard was made: the last report was written with a newer table than this checkout has, and a scan that
   // went on without what it has more would share a smaller one in its place. The queue stands; the report is kept.
-  R.dashboard_outdated = dp.dashboard_outdated === true;
+  R.dashboard_outdated = dp.dashboard_outdated === true || C.dashboard_outdated === true;
   note('Dispatch', 'pass', `${(dp.top || []).length} ranked; model support dashboard: ${R.dashboard_outdated
     ? 'not made, this checkout\'s table is older than the last report\'s' : `${R.matrix_changes} cell(s) changed`}`);
   return finish('queued', 'Dispatch');

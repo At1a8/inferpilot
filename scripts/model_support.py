@@ -16,8 +16,8 @@ refresh: starts from the newest dashboard there is, the one in the previous repo
 or closed the state GitHub has now, and lists leads, which only a reader can decide: pull requests opened since then,
 and with --repo-dir (a checkout of the framework at its current main) commits merged since then, whose title names a
 model of the dashboard and a feature of it for a cell that is not supported yet; the features with a refused cell
-whose startup checks changed; and the leads the previous report carries, which its scan did not decide. Without
---repo-dir it reads GitHub only. Where GitHub cannot be read, the cells keep the states they had, and the dashboard
+whose startup checks changed; the pull requests a cell cites as merged that a commit of main reverts; and the leads
+the previous report carries, which its scan did not decide. Without --repo-dir it reads GitHub only. Where GitHub cannot be read, the cells keep the states they had, and the dashboard
 says so.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
@@ -82,7 +82,7 @@ MAX_PAGES = 100  # pages of 100 issues and pull requests read for those opened s
 MAX_LEADS = 40   # leads a scan is given to decide
 KEPT_LEADS = 120  # leads a dashboard keeps, those of this scan and those carried from scan to scan
 WHY_MAX = 400    # characters of the reason a cell is set with: the report gives it whole, and an issue holds 65,536
-BLOCK_MAX = 25000  # characters of a report the dashboard takes at most: the rest of a report takes about 40,000 of them
+BLOCK_MAX = 25000  # characters of a report the dashboard takes at most, while its tables leave room for that (render)
 LEADS_MAX = 6000   # characters of them the leads it carries to the next scan take at most
 GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, RuntimeError)
 _ENTRY = re.compile(r"^(?:(open|draft|closed|merged)\s+)?(\()?([a-z][a-z0-9-]*)?(?:#(\d+)|@([0-9a-f]{7,40}))(\))?"
@@ -91,6 +91,8 @@ _LINK = re.compile(r"\[([^\]]+)\]\([^)\s]*\)")
 _ATTR = re.compile(r"([\w./-]+)=([\w:.+-]+)")
 _STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _PR = re.compile(r"\(#(\d+)\)\s*$")
+_REVERT = re.compile(r"^\s*(?:\[[^\]]+\]\s*)*revert\b", re.I)  # a commit's subject: Revert "<the subject it reverts> (#n)" (#m)
+_SHA = re.compile(r"[0-9a-f]{7,40}")
 _TAGS = re.compile(r"^((?:\[[^\]]+\]\s*)+)")
 _LEADS = re.compile(r"<!-- leads: (.*?) -->", re.S)
 
@@ -100,9 +102,18 @@ class Unreadable(ValueError):
 
 
 class Outdated(Unreadable):
-    """A report's dashboard that this checkout's table is too old to go on from: it has a row or a column the table
-    neither defines nor has retired. A scan that went on without them would share a smaller dashboard, and the next
-    scan would start those cells from the repository's table again."""
+    """A report's dashboard that this checkout's table is too old to go on from: it has a row, a column or a pull
+    request of a repository that the table neither defines nor has retired. A scan that went on without them would
+    share a smaller dashboard, and the next scan would start those cells from the repository's table again."""
+
+
+class UnknownRepo(Unreadable):
+    """An entry of a repository the dashboard does not have (`repo`): in a command a slip of the hand, in a report
+    the mark of a newer table."""
+
+    def __init__(self, message: str, repo: str):
+        super().__init__(message)
+        self.repo = repo
 
 
 def now() -> str:
@@ -148,8 +159,8 @@ def parse_entry(text: str, repos=("",)) -> dict:
     state, left, repo, number, sha, right, base = m.groups()
     repo = repo or ""
     if repo not in repos:
-        raise Unreadable("%r: the dashboard has no repository %r (it has %s)" % (
-            t, repo, ", ".join("%s#n" % r for r in repos)))
+        raise UnknownRepo("%r: the dashboard has no repository %r (it has %s)" % (
+            t, repo, ", ".join("%s#n" % r for r in repos)), repo)
     if bool(left) != bool(right):
         raise Unreadable("%r: a parenthesis is missing" % t)
     base = "" if base == TRUNK else (base or "")
@@ -211,11 +222,20 @@ def normalize(entries: list) -> list:
     return [e for e in out if e["kind"] == "refused"] + [e for e in out if e["kind"] != "refused"]
 
 
-def parse_cell(text: str, repos=("",)) -> list:
+def parse_cell(text: str, repos=("",), foreign: list | None = None) -> list:
     """A cell from its text, in a store, a command or a report's table: entries apart by <br>, `;` or a new line,
-    their links, bold and *new* mark dropped."""
+    their links, bold and *new* mark dropped. `foreign`: where to name the repositories the dashboard does not
+    have, in place of refusing the cell; their entries are left out, and the caller says what that means."""
     t = _LINK.sub(r"\1", text or "").replace(NEW, " ").replace("**", "").replace("`", "")
-    return normalize([parse_entry(p, repos) for p in re.split(r"<br\s*/?>|;|\n", t) if p.strip()])
+    entries = []
+    for part in re.split(r"<br\s*/?>|;|\n", t):
+        try:
+            entries += [parse_entry(part, repos)] if part.strip() else []
+        except UnknownRepo as e:
+            if foreign is None:
+                raise
+            foreign.append(e.repo)
+    return normalize(entries)
 
 
 def cell_text(entries: list, sep="; ", shown=ref) -> str:
@@ -400,11 +420,12 @@ def row_label(dash: Dashboard, model: dict, platform: dict) -> str:
 
 def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
     """The dashboard a report carries: its cells, when it was read, and what of it this definition does not have: a
-    row or a column that was retired (`skipped`), and one it never had (`unknown`), which a newer table wrote.
-    strict: it must be whole and nothing more, every cell of the definition in it, as a report to share has it. Not
-    strict: a row or a column the report lacks is left out, as for a report written before the definition grew.
-    Either way it is no dashboard to read when it has a row twice in a table (a model's own row is gone, and the
-    row under it would pass for the model's before), or fewer cells than it says it was written with."""
+    row, a column or a repository that was retired (`skipped`), and one it never had (`unknown`), which a newer
+    table wrote. strict: it must be whole and nothing more, every cell of the definition in it, as a report to share
+    has it. Not strict: a row or a column the report lacks is left out, as for a report written before the
+    definition grew. Either way it is no dashboard to read when it has a row twice in a table (a model's own row is
+    gone, and the row under it would pass for the model's before), or fewer cells than it says it was written with,
+    or does not say with how many: whether it is whole could not be told."""
     block = BLOCK.search(text or "")
     if not block:
         raise Unreadable("it has no %s: the block from `%s -->` to `%s`" % (NAME, OPEN, CLOSE))
@@ -422,7 +443,9 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
     def left_out(what: str, name: str) -> None:
         if strict:
             raise Unreadable("its %s has a %s the dashboard does not: %s" % (NAME, what, name))
-        (skipped if name.lower() in retired else unknown).append("%s %s" % (what, name))
+        into, item = skipped if name.lower() in retired else unknown, "%s %s" % (what, name)
+        if item not in into:
+            into.append(item)
 
     for line in block.group("body").splitlines():
         if not line.startswith("|"):
@@ -460,10 +483,13 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
             if not f:
                 continue
             key = (model["id"], platform["id"], f)
+            foreign = None if strict else []
             try:
-                cell = parse_cell(text_, dash.repos)
+                cell = parse_cell(text_, dash.repos, foreign)
             except Unreadable as e:
                 raise Unreadable("its %s, %s / %s / %s: %s" % (NAME, model["name"], platform["name"], dash.name("feature", f), e))
+            for repo in foreign or []:  # a pull request of a repository this table does not have: a newer table's
+                left_out("repository", repo)
             if key in seen:
                 raise Unreadable("its %s has the cell of %s / %s / %s twice: a column is under another's name" % (
                     NAME, model["name"], platform["name"], dash.name("feature", f)))
@@ -475,7 +501,10 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
         m, p, f = (missing or dash.keys())[0]
         raise Unreadable("its %s lacks %d of the dashboard's %d cells, %s / %s / %s among them" % (
             NAME, len(missing), len(dash.keys()), dash.name("model", m), dash.name("platform", p), dash.name("feature", f)))
-    if written.isdigit() and total < int(written):
+    if not written.isdigit():
+        raise Unreadable("its %s does not say how many cells it was written with (cells=<n> in the opening marker): whether "
+                         "rows or columns of it are gone cannot be told" % NAME)
+    if total < int(written):
         raise Unreadable("its %s holds %d of the %d cells it was written with: rows or columns of it are gone" % (
             NAME, total, int(written)))
     leads = {}
@@ -483,7 +512,9 @@ def read_report(text: str, dash: Dashboard, strict: bool = True) -> dict:
     for item in carried.group(1).split(";") if carried else []:
         name, _, keys = item.strip().rpartition("=")
         leads[name or item.strip()] = [tuple(k.split("/")) for k in keys.split(",") if name and k.count("/") == 2]
-    as_of = {"pulls": pulls, "commits": attrs, **({"commits_at": commits_at} if _STAMP.fullmatch(commits_at) else {})}
+    # A commit is given to git as it is read here: only what is a commit's hash, of a repository of the dashboard's.
+    commits = {r: sha for r, sha in attrs.items() if r in dash.repos.values() and _SHA.fullmatch(sha)}
+    as_of = {"pulls": pulls, "commits": commits, **({"commits_at": commits_at} if _STAMP.fullmatch(commits_at) else {})}
     return {"cells": cells, "seen": seen, "as_of": as_of, "skipped": skipped, "unknown": unknown,
             "leads": {k: v for k, v in leads.items() if k}}
 
@@ -519,17 +550,27 @@ def one_line(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "/")
 
 
-_BARE_REF = re.compile(r"(?<![\w`/\[#])((?:[\w.-]+/[\w.-]+)?#\d+)\b(?![\]`])")
+_BARE_REF = re.compile(r"(?<![\w`/\[#&])((?:[\w.-]+/[\w.-]+)?#\d+|GH-\d+)\b(?![\]`])", re.I)  # not the #8203 of &#8203;
+_MENTION = re.compile(r"(?<![\w`])@(?=[A-Za-z0-9])")
+_GITHUB = re.compile(r"\bhttps?://(?:www\.)?github\.com/", re.I)
 
 
 def public(text: str) -> str:
     """Words from outside the dashboard (a pull request's title, a reader's reason, an error) as a line of the report
     gives them: on one line, and with nothing that GitHub or the next scan would take for markup of the report's own.
     A title that held the dashboard's closing marker would end the block there, and no report with it would read
-    back; one that opened a comment or a <details> would hide the table from whoever reads the issue. A bare #n is
-    written as code: in an issue of InferPilot's repository GitHub reads it as that repository's own #n, links
-    it there and adds a mention to it, and owner/repo#n adds one upstream, with every report."""
-    return _BARE_REF.sub(r"`\1`", one_line(text).replace("<", "&lt;").replace("-->", "--&gt;"))
+    back; one that opened a comment or a <details> would hide the table from whoever reads the issue. A bare #n or
+    GH-n is written as code: in an issue of InferPilot's repository GitHub reads it as that repository's own #n,
+    links it there and adds a mention to it, and owner/repo#n adds one upstream, with every report. For the same
+    reason a link to github.com goes through its redirect, as the dashboard's own links do, and an @name is written
+    so that it notifies nobody (a zero-width space after the @). What the words give as code stays as it is, where
+    its backticks pair; where they do not, they are written as ', or the code written here would not close."""
+    t = _GITHUB.sub(LINKS + "/", one_line(text).replace("<", "&lt;").replace("-->", "--&gt;"))
+    if t.count("`") % 2 or "``" in t:
+        t = t.replace("`", "'")
+    parts = t.split("`")  # outside code, in code, outside code, ...
+    parts[::2] = [_MENTION.sub("@&#8203;", _BARE_REF.sub(r"`\1`", part)) for part in parts[::2]]
+    return "`".join(parts)
 
 
 def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> str:
@@ -555,7 +596,7 @@ def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> 
 def named(dash: Dashboard, l: dict) -> str:
     """A lead as a line of the report names it: its pull request or commit as a link, like every one in the section.
     (The long lists, of the leads a report drops, name each by its number, which `public` writes as code.)"""
-    return l["as"] if l["kind"] == "check" else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
+    return l["as"] if l["kind"] in ("check", "revert") else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
 
 
 def signed(n: int) -> str:
@@ -606,10 +647,11 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
     # long, and the count of leads alone does not bound what the report carries. The rest are named and dropped.
     open_leads, crowded, kept = [], [], []
     for l in undecided(state):
-        # A changed check goes with the commits that changed it: the next scan's commits begin after them, and
-        # another change to the same check would else be all a reader is shown of it.
-        if l["kind"] == "check":
-            shas = ",".join(c["sha"] for c in l.get("commits", [])[:5])
+        # A changed check goes with the commits that changed it, and a revert with the commits that revert: the
+        # next scan's commits begin after them, and another change to the same check would else be all a reader
+        # is shown of it.
+        if l["kind"] in ("check", "revert"):  # every one of them: LEADS_MAX says what there is no room for, and it is named
+            shas = ",".join(c["sha"] for c in l.get("commits", []))
             text = l["ref"] + ("@" + shas if shas else "")
         else:
             text = "%s=%s" % (l["as"], ",".join(
@@ -927,6 +969,16 @@ def check_lead(dash: Dashboard, feature: dict, title: str, date: str = "", commi
             "cells": [c for c in refused_cells(dash, feature["id"]) if models is None or c["model"] in models]}
 
 
+def revert_lead(dash: Dashboard, number: int, title: str, date: str = "", commits=()) -> dict:
+    """A lead for the cells that cite a pull request of the framework as merged on main, which a commit of main
+    reverts: the one lead a supported cell gets, since nothing else reads such a cell again. `commits`: what
+    reverts it, each with its hash and its subject."""
+    cells = [cell_of(dash, k) for k in dash.keys()
+             if any(e.get("number") == number and not e.get("repo") and on_main(e) for e in dash.cell(k))]
+    return {"kind": "revert", "ref": "revert:#%d" % number, "as": "the revert of #%d" % number, "title": title, "date": date,
+            "url": "", "files": [], "commits": list(commits), "cells": cells}
+
+
 def commit_leads(dash: Dashboard, commits: list) -> list:
     """The leads among merged commits. `merged`: a commit whose subject and files name a model and a feature of a
     cell that is not supported yet. `check`: the commits to a file that holds a feature's startup checks whose
@@ -934,8 +986,10 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
     models the subject names, and every model's when it names none. Such a file changes for other reasons every
     day. A check is every platform's: the `merged` lead of the same commit goes by its title and files, and lists
     the first platform's cell alone unless they name another, and none where that cell is supported already. A
-    model that only a file's name suggests does not count as named: the hook of one model holds every row's checks."""
-    leads, checks = [], {}
+    model that only a file's name suggests does not count as named: the hook of one model holds every row's checks.
+    `revert`: the commits whose subject begins with Revert and names a pull request that a cell cites as merged on
+    main, for those cells: main may not have what the cell says it has."""
+    leads, checks, reverts = [], {}, {}
     models = [m["id"] for m in dash.models]
     for c in commits:
         pr = _PR.search(c["subject"])
@@ -943,20 +997,28 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
         cells = open_cells(dash, names(dash, c["subject"], c["files"]), entry)
         if cells:
             leads.append(lead(dash, "merged", entry, c["subject"], c["date"], cells))
+        if _REVERT.match(c["subject"]):  # the pull requests its subject quotes; the one at its end is its own
+            for n in dict.fromkeys(int(n) for n in re.findall(r"#(\d+)", c["subject"][:pr.start()] if pr else c["subject"])):
+                reverts.setdefault(n, []).append(c)
         if elsewhere(dash, c["subject"]):
             continue
-        named = said(dash.model_re, models, c["subject"], (), dash.model_not)[0]
+        about = said(dash.model_re, models, c["subject"], (), dash.model_not)[0]
         for f in dash.features:
             if set(c["files"]) & set(f.get("checks", [])) and said(dash.feature_re, [f["id"]], c["subject"])[0]:
-                checks.setdefault(f["id"], []).append((c, named))
+                checks.setdefault(f["id"], []).append((c, about))
     for f in dash.features:
         touched = checks.get(f["id"], [])
         if not touched:
             continue
-        about = None if any(not named for _c, named in touched) else {m for _c, named in touched for m in named}
+        about = None if any(not ms for _c, ms in touched) else {m for _c, ms in touched for m in ms}
         found = check_lead(dash, f, "changed since the dashboard was last read", touched[0][0]["date"], [
-            {"sha": c["sha"][:10], "subject": c["subject"], "files": sorted(set(c["files"]) & set(f["checks"]))} for c, _named in touched],
+            {"sha": c["sha"][:10], "subject": c["subject"], "files": sorted(set(c["files"]) & set(f["checks"]))} for c, _ms in touched],
             about)
+        if found["cells"]:
+            leads.append(found)
+    for number, by in reverts.items():
+        found = revert_lead(dash, number, by[0]["subject"], by[0]["date"],
+                            [{"sha": c["sha"][:10], "subject": c["subject"], "files": []} for c in by])
         if found["cells"]:
             leads.append(found)
     return leads
@@ -984,8 +1046,8 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
             if p.get("state") == "closed" and not merged:
                 continue  # opened and closed without merging since: it brings nothing
             entry = {"kind": "merged" if merged else "draft" if p.get("draft") else "open", "repo": repo_key, "number": p["number"]}
-            cells = open_cells(dash, names(dash, p.get("title", ""), (), repo_key), entry)
-            if not cells:
+            hit = names(dash, p.get("title", ""), (), repo_key)
+            if not open_cells(dash, hit, entry):
                 continue
             # As the listing has it, which does not give its base branch (`partial`): good for its title, and no
             # state to give an entry.
@@ -997,6 +1059,11 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
                     entry = as_github_has_it(entry, pull)
             except GITHUB_ERRORS:
                 pull_of = None  # GitHub does not answer: the others are not asked for, each would wait in turn
+            # The cells with its base known: the listing gives a merged one as if on main, and one that merged into
+            # another branch is no news for a cell that cites it there already.
+            cells = open_cells(dash, hit, entry)
+            if not cells:
+                continue
             state["pulls"]["%s#%d" % (full, p["number"])] = pull
             leads.append(lead(dash, "opened", entry, pull["title"], (p.get("created_at") or "")[:10], cells))
     return leads, read
@@ -1005,15 +1072,24 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
 def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = True, pull_of=None) -> list:
     """The leads an earlier scan listed and did not decide, which its report carried here, for the cells of theirs
     that are still open. A pull request among them takes the state GitHub has now; one that closed is no lead."""
-    out, pull_of = [], pull_of or get_pull
+    out, pull_of, known = [], pull_of or get_pull, set(dash.keys())
+    earlier = "listed by an earlier scan, which did not decide it"
     for name, keys in carried.items():
         if name.startswith("check:"):  # check:<feature>, or check:<feature>@<commit>,<commit> with what changed it
             ident, _, shas = name[len("check:"):].partition("@")
             feature = [f for f in dash.features if f["id"] == ident]
             if feature and refused_cells(dash, feature[0]["id"]):
                 out.append(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since", "", [
-                    {"sha": s, "subject": "listed by an earlier scan, which did not decide it", "files": list(feature[0].get("checks", []))}
-                    for s in shas.split(",") if re.fullmatch(r"[0-9a-f]{7,40}", s)]))
+                    {"sha": s, "subject": earlier, "files": list(feature[0].get("checks", []))}
+                    for s in shas.split(",") if _SHA.fullmatch(s)]))
+            continue
+        if name.startswith("revert:"):  # revert:#<n>@<commit>,<commit>: the cells that still cite #n as merged on main
+            ident, _, shas = name[len("revert:"):].partition("@")
+            found = revert_lead(dash, int(ident[1:]), "reverted before this scan, and no scan has read main for it since", "", [
+                {"sha": s, "subject": earlier, "files": []} for s in shas.split(",") if _SHA.fullmatch(s)]) \
+                if re.fullmatch(r"#\d+", ident) else None
+            if found and found["cells"]:
+                out.append(found)
             continue
         try:
             entry = parse_entry(name, dash.repos)
@@ -1024,12 +1100,18 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = Tr
             try:
                 pull = pull_of(dash.repo_of(entry), entry["number"])
                 state["pulls"]["%s#%d" % (dash.repo_of(entry), entry["number"])] = pull
-                entry, title, date = as_github_has_it(entry, pull), pull["title"], pull["at"]
+                title, date = pull["title"], pull["at"]
+                # One carried as on main was found there, as a commit of main or as a pull request merged into it,
+                # and stays so: GitHub gives the branch the pull request itself merged into, which for one that
+                # reached main with its side branch is that branch for good. A cell that cites it there would
+                # else pass for one that has seen the commit, and the lead be dropped undecided.
+                if not on_main(entry):
+                    entry = as_github_has_it(entry, pull)
             except GITHUB_ERRORS:
                 github = False  # the others keep the state the report gave them: each would wait in turn
-        cells = still_open(dash, [k for k in keys if k in set(dash.keys())], entry)
+        cells = still_open(dash, [k for k in keys if k in known], entry)
         if cells and entry["kind"] != "closed":
-            out.append(lead(dash, "carried", entry, title or "listed by an earlier scan, which did not decide it", date, cells))
+            out.append(lead(dash, "carried", entry, title or earlier, date, cells))
     return out
 
 
@@ -1037,7 +1119,8 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
                at: str = "") -> bool:
     """What only a reader can decide (state["leads"]): pull requests opened and commits merged since the dashboard
     was read whose title names a model and a feature of a cell that is not supported yet, features with a refused
-    cell whose startup checks changed, and the leads an earlier scan left undecided. A scan is given MAX_LEADS of
+    cell whose startup checks changed, pull requests a cell cites as merged that a commit reverts, and the leads an
+    earlier scan left undecided. A scan is given MAX_LEADS of
     them, the rest stay for the next (`later`), and a dashboard keeps KEPT_LEADS. False when GitHub could not be read
     for the pull requests opened since, or did not list them all. `at`: the time this reading began, which the
     commits are as of once the checkout was read: a checkout that lacks the commit the dashboard was read up to is
@@ -1045,9 +1128,9 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     leads, by_ref, read = [], {}, True
 
     def add(found: list) -> None:
-        """A lead once for a pull request, a commit or a check. Found again, it lists the cells of both: a lead the
-        report carried for one platform's cell is not lost because its pull request, merged since under a title
-        that names another platform's, is found again for that one alone."""
+        """A lead once for a pull request, a commit, a check or a revert. Found again, it lists the cells of both: a
+        lead the report carried for one platform's cell is not lost because its pull request, merged since under a
+        title that names another platform's, is found again for that one alone."""
         for l in found:
             known = by_ref.setdefault(l["ref"], l)
             if known is l:
@@ -1055,20 +1138,26 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
                 continue
             have = {(c["model"], c["platform"], c["feature"]) for c in known["cells"]}
             known["cells"] += [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) not in have]
-            if l.get("commits"):  # a check that changed before and again: the commits of both, the newer first
+            if l.get("commits"):  # a check that changed, or a revert, before and again: the commits of both, the newer first
                 known.setdefault("commits", []).extend(
                     c for c in l["commits"] if c["sha"] not in {k["sha"] for k in known.get("commits", [])})
 
     main = dash.repos[""]
     commits = None
     if repo_dir:
-        since = dash.as_of.get("commits_at") or dash.as_of["pulls"]
-        commits = commits_since(repo_dir, dash.as_of["commits"].get(main, ""), since)
+        since, upto = dash.as_of.get("commits_at") or dash.as_of["pulls"], dash.as_of["commits"].get(main, "")
+        commits = commits_since(repo_dir, upto, since)
         head = git(repo_dir, "log", "-1", "--format=%H")
         if commits is None or head.returncode != 0:
             state["notes"].append("The framework's checkout could not be read: no commit merged since %s was looked at for the "
                                   "dashboard." % spoken(since))
             commits = None
+        elif upto and git(repo_dir, "merge-base", "--is-ancestor", upto, "HEAD").returncode != 0 \
+                and git(repo_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+            # Read since the time, then, and a shallow checkout does not go back to any time: what it lacks is not seen.
+            state["notes"].append("The framework's checkout is shallow and lacks the commit the dashboard was read up to (%s): of "
+                                  "the commits merged since %s, only those it has were looked at for the dashboard."
+                                  % (upto[:10], spoken(since)))
     add(commit_leads(dash, commits or []))
     if github:
         opened, read = opened_leads(dash, state, listing, pull_of)
@@ -1121,8 +1210,8 @@ def start(store: Dashboard, previous="") -> tuple:
         if got["unknown"]:
             raise Outdated("%s report's dashboard has what this checkout's table does not define (%s): a newer table wrote it, "
                            "and a scan that went on without it would share a smaller dashboard. Update the InferPilot checkout, "
-                           "then scan again. A row or a column that was taken out of the table or renamed on purpose is listed "
-                           "under `retired` in knowledge/model_support.json." % (
+                           "then scan again. A row, a column or a repository that was taken out of the table or renamed on "
+                           "purpose is listed under `retired` in knowledge/model_support.json." % (
                                "The previous" if n == 0 else "An earlier", ", ".join(got["unknown"])))
         for key in got["seen"]:
             dash.put(key, got["cells"].get(key, []))
@@ -1197,6 +1286,9 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
         raise Unreadable("a cell is set with what shows it, one line of %d characters at most, which the daily report gives as it "
                          "is: this reason %s" % (WHY_MAX, "has %d" % len(why) if why else "is empty"))
     entries, notes = parse_cell(text, dash.repos), []
+    # The pull requests a lead of this scan found on main, as a commit of main: main has them, whatever branch GitHub
+    # says the pull request itself merged into (one that reached main with its side branch keeps that base).
+    landed = {l["ref"] for l in listed.values() if l["kind"] not in ("check", "revert") and on_main(parse_entry(l["as"], dash.repos))}
     for n, e in enumerate(entries if github else []):
         if "number" not in e:
             continue
@@ -1209,6 +1301,8 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
                 notes.append("GitHub could not be read for %s (%s): it is kept as written" % (name, one_line(err) or type(err).__name__))
                 continue
         entries[n] = as_github_has_it(e, pull)
+        if on_main(e) and entries[n]["kind"] == "merged" and not on_main(entries[n]) and ref(e) in landed:
+            entries[n] = e
         if entry_text(entries[n]) != entry_text(e):
             notes.append("%s is %s on GitHub: written as `%s`" % (ref(e), pull["state"], entry_text(entries[n])))
     entries = normalize(entries)
@@ -1264,13 +1358,15 @@ def worklist(dash: Dashboard, state: dict) -> str:
             "; ".join("%s %s" % kv for kv in c["moved"].items()), "; to confirm on main" if c["unconfirmed"] else ""))
     for l in now_:
         lines.append("  %-4s %s: %s  %s" % (l["id"], l["kind"], l["as"], one_line(l["title"])))
-        if l["kind"] == "check":  # what to read: the commits that changed the checks, else the files they are in
+        if l["kind"] in ("check", "revert"):  # what to read: the commits that changed the checks, else the files they are in
             commits, more = l.get("commits", []), len(l.get("commits", [])) - 5
-            lines += ["         commit %s %s: %s" % (c["sha"], one_line(c["subject"]), ", ".join(c["files"])) for c in commits[:5]]
+            lines += ["         commit %s %s%s" % (c["sha"], one_line(c["subject"]), ": " + ", ".join(c["files"]) if c["files"] else "")
+                      for c in commits[:5]]
             if more > 0:
-                lines.append("         and %d more commit%s to %s" % (more, "" if more == 1 else "s", ", ".join(l.get("files", []))))
-            elif not commits:
-                lines.append("         in %s" % ", ".join(l.get("files", [])))
+                lines.append("         and %d more commit%s%s" % (more, "" if more == 1 else "s",
+                                                                  " to " + ", ".join(l["files"]) if l.get("files") else ""))
+            elif not commits and l.get("files"):
+                lines.append("         in %s" % ", ".join(l["files"]))
         for c in l["cells"]:
             lines.append("         %s (now: %s)" % (cell((c["model"], c["platform"], c["feature"])), c["cell"] or "empty"))
     if later:

@@ -68,7 +68,8 @@ it would lose the cells and the leads the newer one decided.
    gives each pull request a cell cites the state GitHub has now, and prints the cells that changed
    with it and the leads it leaves to you (`L1`, `L2`, ...): pull requests opened and commits merged
    since the dashboard was last read whose title names a model and a feature of a cell that is not
-   supported yet, startup checks that changed, and the leads the previous scan did not decide.
+   supported yet, startup checks that changed, a pull request a cell cites as merged that main has
+   reverted since, and the leads the previous scan did not decide.
    - `--previous` takes more reports after the previous one, and the dashboard goes on from the first
      of them that carries one which reads. A scan whose Dispatch failed leaves a partial report, and a
      report from before the dashboard has none: after `RUN_DIR/previous_report.md`, give the reports
@@ -80,16 +81,19 @@ it would lose the cells and the leads the newer one decided.
      table although an earlier report has the dashboard, run it again with that report given, before
      you decide anything.
    - When it stops with `Update the InferPilot checkout` (exit 1), the report was written with a newer
-     table than this checkout has. Make no dashboard and go around nothing: say so in `notes`. The
-     scan's report then has no dashboard and is not shared, which is right: it would put a smaller
-     table in the place of the newer one.
+     table than this checkout has. Make no dashboard and go around nothing: return
+     `dashboard_outdated: true`, and say so in `notes`. The scan's report then has no dashboard and is
+     not shared, which is right: it would put a smaller table in the place of the newer one.
    - Decide each lead by `model_support.md` §3, in the order listed, which puts the AMD rows first:
      read the pull request (`https://api.github.com/repos/<repo>/pulls/<n>` and its `/files`, with
      `GITHUB_TOKEN`) or the commit (`git -C <main> show --stat <sha>`), then in `<main>` the startup
      check, the test or the cookbook page it names. Confirm in the same way each cell that changed
      because its pull request merged (`to confirm on main`): `#n` or `(#n)`, and whether main still
      refuses the combination. The cells a lead lists are where to start: a pull request that brings a
-     model up may bring more features than its title names, and you may set any cell it shows.
+     model up may bring more features than its title names, and you may set any cell it shows. A
+     `revert` lead lists cells that count as supported: read whether main still has what their pull
+     request brought (a revert may be undone again, or take back a part), set each cell as main has
+     it with `--lead <id>`, or skip the lead when main still has it.
    - A cell you decided: `python3 <inferpilot_dir>/scripts/model_support.py set --state
      RUN_DIR/model_support.json --model "<model>" --platform <platform> --feature "<feature>" --cell
      '<its entries, apart by ;>' --why '<one line: the test, the recipe or the check that shows it>'`.
@@ -106,7 +110,8 @@ it would lose the cells and the leads the newer one decided.
      so rather than decide it unread, when there are more than a scan has time for (about 20).
    - Change no cell without evidence you can name, and none by editing the file. Run nothing on a GPU
      for it: a cell says what the code and its pull requests show.
-   - When `refresh` fails, say why in `notes`: the dispatcher then makes the dashboard without `<main>`.
+   - When `refresh` fails in any other way, say why in `notes`, which the dispatcher is given: it then
+     makes the dashboard without `<main>`.
 5. Merge into `RUN_DIR/candidates.json`: one entry per candidate with `source`, `ref` (PR, issue,
    cluster, file:line), `title`, `evidence`; an issue found by its body (`found_in: body`) has its
    `gpu_lines` in `evidence`, the only sign of AMD the dispatcher gets. Mark entries already present in
@@ -118,5 +123,6 @@ Return:
 ```json
 {"lock": "acquired | busy | skipped", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
- "recent": {"at": "<UTC time of the recent report>", "url": "<its issue, or empty>", "run_dir": "<or empty>"}}
+ "recent": {"at": "<UTC time of the recent report>", "url": "<its issue, or empty>", "run_dir": "<or empty>"},
+ "dashboard_outdated": false, "notes": "<what failed or was left out, or empty>"}
 ```

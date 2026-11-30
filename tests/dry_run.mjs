@@ -5205,10 +5205,38 @@ const scenarios = [
       `the user is told to update the checkout, not to share the report by hand: ${JSON.stringify(left)}`);
     check(r.calls.find((c) => c.key === 'director:report').ins.dashboard_outdated === false
       && r.calls.find((c) => c.key === 'director:report').ins.share_daily_report === true, 'and any other scan shares its report');
+    // It is the scout that reads the report first. What it says of its collection reaches the dispatcher, which
+    // makes the dashboard where the scout left none; and where the scout's own stopped for a checkout that is too
+    // old, no dashboard is shared, whatever the dispatcher returns.
+    const scoutOf = (more) => ({ 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`,
+      counts: { ci: 1 }, ...more }) });
+    const noted = await run({ mode: 'scan', framework_dir: '' }, scoutOf({ notes: ' refresh failed: main could not be checked out ' }));
+    const given = noted.calls.find((c) => c.key === 'dispatcher:dispatch').ins;
+    check(given.scout_notes === 'refresh failed: main could not be checked out' && given.dashboard_outdated === false,
+      `the dispatcher is told what the scout said: ${JSON.stringify([given.scout_notes, given.dashboard_outdated])}`);
+    const silent = (await run({ mode: 'scan', framework_dir: '' }, scoutOf({}))).calls.find((c) => c.key === 'dispatcher:dispatch').ins;
+    check(!silent.scout_notes && silent.dashboard_outdated === false,
+      `a scout that said nothing: no notes, and the dashboard is to be made: ${JSON.stringify([silent.scout_notes, silent.dashboard_outdated])}`);
+    const scoutSaid = await run({ mode: 'scan', framework_dir: '' }, { ...scoutOf({ dashboard_outdated: true, notes: 'Update the InferPilot checkout' }),
+      ...dispatch(0) });
+    const after = scoutSaid.calls.find((c) => c.key === 'director:report').ins;
+    check(scoutSaid.calls.find((c) => c.key === 'dispatcher:dispatch').ins.dashboard_outdated === true
+      && scoutSaid.result.dashboard_outdated === true && after.share_daily_report === false && after.dashboard_outdated === true
+      && scoutSaid.result.next.say.includes('has no model support dashboard and was not shared'),
+      `the scout's word stands, though the dispatcher did not repeat it: ${JSON.stringify([after.share_daily_report, after.dashboard_outdated])}`);
+    check(String((scoutSaid.result.phases.find((p) => p.phase === 'Collect') || {}).summary).includes('model support dashboard: not made'),
+      'the run\'s record says at Collect that no dashboard was made');
+    const scoutDoc = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
+    const answer = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]);
+    check(answer.properties.dashboard_outdated && answer.properties.dashboard_outdated.type === 'boolean' && answer.properties.notes,
+      `the scout's answer has a place for it: ${Object.keys(answer.properties)}`);
     const directorDoc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
     const dispatcherDoc = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
     check(directorDoc.includes('`scan` with `dashboard_outdated` true') && directorDoc.includes('share nothing, and do not write one into it')
-      && dispatcherDoc.includes('return `dashboard_outdated: true`') && dispatcherDoc.includes('"dashboard_outdated": false'),
+      && dispatcherDoc.includes('return `dashboard_outdated: true`') && dispatcherDoc.includes('"dashboard_outdated": false')
+      && dispatcherDoc.includes('Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outdated`.')
+      && dispatcherDoc.includes('When your `dashboard_outdated` is true') && scoutDoc.includes('return `dashboard_outdated: true`, and say so in `notes`')
+      && scoutDoc.includes('"dashboard_outdated": false, "notes":'),
       'the roles do not say what a scan does whose checkout is too old for the dashboard');
     // A scan whose Dispatch failed still has the dashboard the scout made: the report is told.
     const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });

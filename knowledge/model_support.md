@@ -98,7 +98,9 @@ Rules:
   write the one that holds.
 - Where the code and a pull request's words differ, the code on main decides.
 - A pull request's state (open, draft, closed, merged, its base) is GitHub's, on the day the dashboard
-  was read. Only `#n` against `(#n)` is a reader's judgement.
+  was read. Only `#n` against `(#n)` is a reader's judgement. One exception: a pull request that merged
+  into another branch and reached main with it keeps that branch as its base on GitHub. Where a scan
+  found its commit on main (a lead), the scout may write it as on main.
 - Change a cell only for evidence that can be named: a pull request, a test, a recipe, the check that
   refuses it. A cell nobody looked at stays as it was.
 
@@ -116,10 +118,11 @@ needs no judgement:
    after it; from the repository's table for the first scan, and for one that finds no report with a
    dashboard as new as that table. What the scan reports as changed is changed against that. A report
    is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
-   it was written with, has lost rows, and is passed over like a partial one. And only when this
-   checkout's table is no older than the report's: a report with a row or a column the table neither
-   defines nor has retired was written with a newer table, and `refresh` stops and says to update the
-   checkout, since the scan would share a smaller dashboard in its place.
+   it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
+   does not say how many. And only when this checkout's table is no older than the report's: a report
+   with a row, a column or a pull request of a repository that the table neither defines nor has
+   retired was written with a newer table, and `refresh` stops and says to update the checkout, since
+   the scan would share a smaller dashboard in its place.
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
@@ -133,14 +136,18 @@ needs no judgement:
    names a model and a feature of a cell that is not supported yet (a commit's files count too, when
    its title names one of the two); a commit to a file that holds a feature's startup checks (`checks`
    in the store) whose title names the feature, for the cells main refuses there on every platform,
-   those of the models the title names or of every model when it names none; and the leads the scan
+   those of the models the title names or of every model when it names none; a commit on main whose
+   title begins with *Revert* and names a pull request that a cell cites as merged, for those cells,
+   the one lead a supported cell gets, since nothing else reads it again; and the leads the scan
    before did not decide, each with the cells it was carried for, also when it is found again for other
-   cells, and a changed check with the commits that changed it. A cell that cites a pull request as
-   open, or as merged into another branch, has not seen its commit on main: that commit is a lead for
-   it. The commits are those since the commit the dashboard was read up to, and where a checkout lacks
-   that one, those since the time it was read (a scan without a checkout reads the pull requests and no
-   commit, and the dashboard keeps both times). A title tagged for a platform without a row (`[NPU]`,
-   `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a scan is
+   cells, and a changed check or a revert with every commit it was found by. A cell that cites a pull
+   request as open, or as merged into another branch, has not seen its commit on main: that commit is a
+   lead for it, and stays one found on main when it is carried, whatever base GitHub gives the pull
+   request. The commits are those since the commit the dashboard was read up to, and where a
+   checkout lacks that one, those since the time it was read (a scan without a checkout reads the pull
+   requests and no commit, and the dashboard keeps both times); a shallow checkout that lacks it has
+   not every commit since, and the dashboard says so. A title tagged for a platform without a row
+   (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a scan is
    given 40. A dashboard keeps 120 from scan to scan, as many as a report has room for: those beyond
    are dropped, the last in that order, and the report names them. When GitHub does not list every pull
    request opened since the dashboard was read, the dashboard keeps the time it was read at, and the
@@ -163,7 +170,8 @@ needs no judgement:
    those there is no room for are named and dropped, like those beyond the 120. Every pull request is a
    link in it, in the changes as in the tables, and what comes from outside (a title, a reason) has its
    bare `#n` written as code: the report is an issue of InferPilot's repository, where a bare `#n` is
-   that repository's own.
+   that repository's own. Its links to github.com go through the redirect like the dashboard's own, and
+   an `@name` in it is written so that it notifies nobody.
    `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
    whole.
 
@@ -175,8 +183,8 @@ or nothing, a trailing `*` takes the letters and digits that follow (`kimi k3*` 
 and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, the size a title gives a
 parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its
 cells; a report written before it had it keeps the store's cells for it. One that is taken out, or
-renamed, has its old name listed under `retired`: a report that still has it is read without it, where
-a name the table never had stops the scan. After an edit by hand, `python3 scripts/model_support.py
+renamed, has its old name listed under `retired`, and so has a repository's prefix (`mono`): a report
+that still has it is read without it, where a name the table never had stops the scan. After an edit by hand, `python3 scripts/model_support.py
 save` writes the file again as it is kept, a cell on a line.
 
 Leads are a net with holes, and the scout is not held to them. On the table as it started, the title
