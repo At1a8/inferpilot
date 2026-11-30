@@ -340,11 +340,19 @@ def main(argv):
             return 0
     if len(argv) >= 1 and argv[0] in ("dry-run", "unittest"):
         args, part = argv[1:], None
-        if "--shard" in args:
+        if "--shard" in args:  # each thing wrong with it is said as what it is: not as a group there is none of
             at = args.index("--shard")
-            m = re.fullmatch(r"(\d+)/(\d+)", args[at + 1]) if argv[0] == "unittest" and at + 1 < len(args) else None
-            if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
-                print("groups.py: unittest --shard takes <k>/<n>, the k-th of n parts: 1/3, 2/3 or 3/3", file=sys.stderr)
+            given = args[at + 1] if at + 1 < len(args) else ""
+            m = re.fullmatch(r"(\d+)/(\d+)", given)
+            wrong = ""
+            if argv[0] != "unittest":
+                wrong = "splits the unit tests: it goes with unittest, not %s" % argv[0]
+            elif args.count("--shard") > 1:
+                wrong = "is given once, for one part"
+            elif not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+                wrong = "takes <k>/<n>, the k-th of n parts, k from 1 to n: %s" % ("not %s" % given if given else "none given")
+            if wrong:
+                print("groups.py: --shard " + wrong, file=sys.stderr)
                 return 2
             part = (int(m.group(1)), int(m.group(2)))
             del args[at:at + 2]

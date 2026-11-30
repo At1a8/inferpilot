@@ -260,13 +260,22 @@ class ShardTest(unittest.TestCase):
         self.assertEqual(self.main("unittest", "--only", "scan")[:2], (0, [(["scan"], True, None)]))
 
     def test_a_shard_that_is_no_part_stops_it_before_any_test_runs(self):
-        for argv in (["unittest", "--shard"], ["unittest", "--shard", "0/3"], ["unittest", "--shard", "4/3"],
-                     ["unittest", "--shard", "1/0"], ["unittest", "--shard", "2"], ["unittest", "--shard", "1/3/5"],
-                     ["unittest", "--shard", "-1/3"], ["unittest", "--only", "scan", "--shard", "scan"],
-                     ["unittest", "--shard", "1/2", "--shard", "2/2"], ["dry-run", "--shard", "1/2"]):
-            code, asked, said = self.main(*argv)
-            self.assertEqual((code, asked), (2, []), argv)
-            self.assertIn("groups.py: ", said, argv)
+        form = "groups.py: --shard takes <k>/<n>, the k-th of n parts, k from 1 to n: "
+        once = "groups.py: --shard is given once, for one part"
+        dry = "groups.py: --shard splits the unit tests: it goes with unittest, not dry-run"
+        # Each is told what is wrong with it: a shard given twice is no group, and the dry run's has no wrong form.
+        for argv, said in ((["unittest", "--shard"], form + "none given"), (["unittest", "--shard", "0/3"], form + "not 0/3"),
+                           (["unittest", "--shard", "4/3"], form + "not 4/3"), (["unittest", "--shard", "1/0"], form + "not 1/0"),
+                           (["unittest", "--shard", "2"], form + "not 2"), (["unittest", "--shard", "1/3/5"], form + "not 1/3/5"),
+                           (["unittest", "--shard", "-1/3"], form + "not -1/3"), (["unittest", "--shard", "1/3 "], form + "not 1/3 "),
+                           (["unittest", "--only", "scan", "--shard", "scan"], form + "not scan"),
+                           (["unittest", "scan", "--shard", "--only"], form + "not --only"),
+                           (["unittest", "--shard", "1/2", "--shard", "2/2"], once), (["unittest", "--shard", "--shard", "1/2"], once),
+                           (["unittest", "scan", "--shard", "1/2", "--only", "--shard"], once),
+                           (["dry-run", "--shard", "1/2"], dry), (["dry-run", "scan", "--shard"], dry),
+                           (["dry-run", "--only", "scan", "--shard", "4/3"], dry)):
+            code, asked, out = self.main(*argv)
+            self.assertEqual((code, asked, out.rstrip("\n")), (2, [], said), argv)
 
 
 FAKE_TOOL = """#!/bin/sh
