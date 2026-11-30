@@ -723,13 +723,15 @@ and the sglang pull requests from InferPilot's work. It only reads.
 
 ## Tests
 
-Before you push, run `tests/run_all.sh`: offline, without a GPU, in about ten seconds (Python 3.10+ and
+Before you push, run `tests/run_all.sh`: offline, without a GPU, in a minute or two (Python 3.10+ and
 Node.js 20+; shellcheck when installed). CI runs the same on GitHub's runners
-([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), one check per part on a pull request's page:
-`changes` (the task groups the pull request reaches, with each file's reason in its summary), basic's five
-steps, one per task group (skipped when the change does not reach it), the whole of `tests/run_all.sh` on
-Python 3.10 and Node.js 20, and `tests-finish`, green when every job that ran passed. A push to main, every
-night and on demand run every group.
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), its parts side by side, one check per part
+on a pull request's page: `changes` (the task groups the pull request reaches, with each file's reason in
+its summary), basic's five steps, one per task group (skipped when the change does not reach it), the whole
+of `tests/run_all.sh` on Python 3.10 and Node.js 20, in parts, and `tests-finish`, green when every job that
+ran passed. Unit tests that take long, basic's and some groups', are split once more into shards, a check
+each, named for its share: `basic: unit tests (2/3)`. A push to main, every night and on demand run every
+group.
 
 Basic runs for every change: the syntax of every script, shellcheck, the runner, the two backends side by
 side, and the checks below that keep the parts in step. A task group (`feature`, `issue`, `ci`, `perf`,
@@ -742,6 +744,8 @@ its fixtures, CI, code the main flow of `inferpilot.js` runs) runs every group.
 tests/run_all.sh                                  # basic and every group; it says which step failed, and how
 tests/run_all.sh --changed                        # basic and the groups your changes since origin/main reach, and why
 tests/run_all.sh --group perf,kernel              # basic and these groups
+tests/run_all.sh --changed --step dry-run,unit    # only these steps of it: syntax, shellcheck, runner, backends, dry-run, unit
+tests/run_all.sh --step unit --shard 2/3          # of the unit tests the second of three parts, as one of CI's checks runs
 node tests/dry_run.mjs --only scan,roles          # only the dry-run scenarios named scan: and roles:
 ```
 
@@ -752,7 +756,7 @@ node tests/dry_run.mjs --only scan,roles          # only the dry-run scenarios n
 | workflow and roles: every phase entered is in `meta.phases`; each mode's route is what it walks and what the READMEs list; every field an answer must have is named in its role's PHASE section | `tests/dry_run.mjs` |
 | code and docs: every variable that setup, `run_docker.sh` and the runner read is in the READMEs, and other scripts name theirs; every flag the READMEs and `AGENTS.md` give exists | `tests/test_docs.py` |
 | the public repository: no token or key, internal host, private address, real home or storage directory, or the name of this machine or its siblings | `tests/test_hygiene.py` |
-| the split: every dry-run scenario and unit test is in basic or a group, and CI has a check per group | `tests/test_groups.py` |
+| the split: every dry-run scenario and unit test is in basic or a group, and CI has a check per group; the shards of the unit tests are all of them, each test in one, and the parts CI runs `tests/run_all.sh` in are all of it | `tests/test_groups.py` |
 
 To make merging wait for the tests, add a branch protection rule for `main` in the repository's Settings →
 Branches (or a ruleset in Settings → Rules), turn on *Require status checks to pass before merging* and add

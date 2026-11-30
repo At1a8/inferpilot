@@ -396,7 +396,7 @@ python3 scripts/run_lock.py release --force   # 那个运行已经中断时，�
 
 ## 测试
 
-提交前运行 `tests/run_all.sh`：离线、不需要 GPU，十秒左右跑完（需要 Python 3.10+ 和 Node.js 20+；装了 shellcheck 就用上）。CI 在 GitHub 的机器上运行同样的测试（[`.github/workflows/tests.yml`](.github/workflows/tests.yml)），在 pull request 页面上每个部分各一项检查：`changes`（这个 pull request 涉及哪些任务组，摘要里写明每个文件的原因）、基础测试的五个步骤、每个任务组一项（改动没涉及时显示为 skipped）、在 Python 3.10 和 Node.js 20 上完整运行一遍 `tests/run_all.sh`，以及 `tests-finish`：所有实际运行的 job 都通过时才变绿。推到 main、每天夜里和手动触发时，每个组都跑。
+提交前运行 `tests/run_all.sh`：离线、不需要 GPU，一两分钟跑完（需要 Python 3.10+ 和 Node.js 20+；装了 shellcheck 就用上）。CI 在 GitHub 的机器上运行同样的测试（[`.github/workflows/tests.yml`](.github/workflows/tests.yml)），各部分并行，在 pull request 页面上每个部分各一项检查：`changes`（这个 pull request 涉及哪些任务组，摘要里写明每个文件的原因）、基础测试的五个步骤、每个任务组一项（改动没涉及时显示为 skipped）、在 Python 3.10 和 Node.js 20 上分几个部分完整运行一遍 `tests/run_all.sh`，以及 `tests-finish`：所有实际运行的 job 都通过时才变绿。耗时长的单元测试（基础测试的，以及部分任务组的）再拆成分片，每个分片各一项检查，名字末尾是它的份额：`basic: unit tests (2/3)`。推到 main、每天夜里和手动触发时，每个组都跑。
 
 基础测试每次改动都跑：每个脚本的语法、shellcheck、runner、两个 backend 的对照，以及下表中保持各部分一致的检查。任务组（`feature`、`issue`、`ci`、`perf`、`scan`、`kernel`）加上该任务的 dry-run 场景和它所用脚本的单元测试，只在改动涉及该任务时才跑：该任务会执行的 `inferpilot.js` 代码、它调用的角色，或这些角色读的文件（[`tests/groups.json`](tests/groups.json)）。改动所有任务共用的部分（`runtime/`、dry run 和它的 fixtures、CI、`inferpilot.js` 主流程执行的代码）时，每个组都跑。
 
@@ -404,6 +404,8 @@ python3 scripts/run_lock.py release --force   # 那个运行已经中断时，�
 tests/run_all.sh                                  # 基础测试和每个组；失败时会说明是哪一步、怎么失败的
 tests/run_all.sh --changed                        # 基础测试和你自 origin/main 以来的改动涉及的组，并说明原因
 tests/run_all.sh --group perf,kernel              # 基础测试和这几个组
+tests/run_all.sh --changed --step dry-run,unit    # 只跑其中这几个步骤，可选的有 syntax、shellcheck、runner、backends、dry-run、unit
+tests/run_all.sh --step unit --shard 2/3          # 只跑单元测试三个分片里的第二片，CI 的一项检查跑的就是这样一片
 node tests/dry_run.mjs --only scan,roles          # 只跑名字以 scan: 和 roles: 开头的 dry-run 场景
 ```
 
@@ -414,7 +416,7 @@ node tests/dry_run.mjs --only scan,roles          # 只跑名字以 scan: 和 ro
 | workflow 与角色：进入的每个阶段都在 `meta.phases` 里；每种模式的路线就是它实际走的路线，也是两份 README 列出的路线；回答必须有的每个字段都写在对应角色的 PHASE 一节里 | `tests/dry_run.mjs` |
 | 代码与文档：setup、`run_docker.sh` 和 runner 读的每个变量都写在 README 里，其他脚本在自己开头写明；README 和 `AGENTS.md` 给出的每个参数都存在 | `tests/test_docs.py` |
 | 公开仓库：没有 token 或密钥、内部主机名、私有网段地址、真实的 home 或存储目录，也没有本机及同集群机器的名字 | `tests/test_hygiene.py` |
-| 测试划分：每个 dry-run 场景和单元测试都属于基础测试或某个组，CI 里每个组都有一项检查 | `tests/test_groups.py` |
+| 测试划分：每个 dry-run 场景和单元测试都属于基础测试或某个组，CI 里每个组都有一项检查；单元测试的各个分片合起来就是全部测试，每个测试只在其中一片里，CI 分几个部分运行的 `tests/run_all.sh` 合起来就是它的全部 | `tests/test_groups.py` |
 
 要让合并等测试通过：在仓库的 Settings → Branches 给 `main` 添加分支保护规则（或在 Settings → Rules 里建 ruleset），打开 *Require status checks to pass before merging*，加上 `tests-finish`；它在某个 pull request 上运行过之后才会出现在可选列表里。
 

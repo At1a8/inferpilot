@@ -13,6 +13,8 @@ group, and so does any change to inferpilot.js this cannot place.
     python3 tests/groups.py dry-run feature perf           # the dry run's --only: basic's and theirs
     python3 tests/groups.py unittest feature perf          # run basic's unit tests and theirs
     python3 tests/groups.py unittest --only scan           # run scan's unit tests alone (dry-run --only too)
+    python3 tests/groups.py unittest --shard 2/3           # run the second of three parts of them: CI runs the
+                                                           # parts side by side, each a check of its own
 """
 import ast
 import fnmatch
@@ -282,9 +284,16 @@ def dry_run_prefixes(groups, only=False):
     return [p for g in ([] if only else ["basic"]) + list(groups) for p in GROUPS[g]["dry_run"]]
 
 
-def unit_tests(groups, only=False):
+def shard(tests, k, n):
+    """The k-th of n parts of tests: in the order of their names they are dealt to the parts in turn, so every
+    test is in exactly one part, and the tests of each class, of one that takes long too, are spread over
+    all the parts."""
+    return sorted(tests, key=lambda t: t.id())[k - 1::n]
+
+
+def unit_tests(groups, only=False, part=None):
     """basic's unit tests and the groups', and any test no group lists (test_groups asks to place it); with
-    only, the groups' alone."""
+    only, the groups' alone; with part, (k, n), the k-th of n parts of those."""
     listed = {t for g in TASKS for t in GROUPS[g]["unittest"]}
     want = (set() if only else set(GROUPS["basic"]["unittest"])) | {t for g in groups for t in GROUPS[g]["unittest"]}
 
@@ -298,7 +307,7 @@ def unit_tests(groups, only=False):
         names = {module, "%s.%s" % (module, cls)}
         if names & want or not only and not names & (listed | set(GROUPS["basic"]["unittest"])):
             keep.append(t)
-    return unittest.TestSuite(keep)
+    return unittest.TestSuite(shard(keep, *part) if part else keep)
 
 
 def main(argv):
@@ -330,8 +339,25 @@ def main(argv):
             print(" ".join(g for g in TASKS if g in out))
             return 0
     if len(argv) >= 1 and argv[0] in ("dry-run", "unittest"):
-        only = "--only" in argv[1:]
-        groups = [a for a in argv[1:] if a != "--only"]
+        args, part = argv[1:], None
+        if "--shard" in args:  # each thing wrong with it is said as what it is: not as a group there is none of
+            at = args.index("--shard")
+            given = args[at + 1] if at + 1 < len(args) else ""
+            m = re.fullmatch(r"(\d+)/(\d+)", given)
+            wrong = ""
+            if argv[0] != "unittest":
+                wrong = "splits the unit tests: it goes with unittest, not %s" % argv[0]
+            elif args.count("--shard") > 1:
+                wrong = "is given once, for one part"
+            elif not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+                wrong = "takes <k>/<n>, the k-th of n parts, k from 1 to n: %s" % ("not %s" % given if given else "none given")
+            if wrong:
+                print("groups.py: --shard " + wrong, file=sys.stderr)
+                return 2
+            part = (int(m.group(1)), int(m.group(2)))
+            del args[at:at + 2]
+        only = "--only" in args
+        groups = [a for a in args if a != "--only"]
         unknown = [g for g in groups if g not in TASKS]
         if unknown or (only and not groups):
             print("groups.py: name the groups%s; the groups: %s" % (" (no group %s)" % ", ".join(unknown) if unknown else "",
@@ -340,7 +366,7 @@ def main(argv):
         if argv[0] == "dry-run":
             print(",".join(dry_run_prefixes(groups, only)))
             return 0
-        result = unittest.TextTestRunner(verbosity=1).run(unit_tests(groups, only))
+        result = unittest.TextTestRunner(verbosity=1).run(unit_tests(groups, only, part))
         return 0 if result.wasSuccessful() else 1
     print(__doc__, file=sys.stderr)
     return 2
