@@ -1383,8 +1383,21 @@ class StressGateTest(unittest.TestCase):
                 ("if (!request && missingFields(callers, open(retired), named(raw)).length === 0) {\n",
                  "a definition that is complete but for an old field starts without a question, the gate left out"),
                 # the Intake's reading can name one too, and what it returns beyond the task's fields is dropped
-                ("const old = open([...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])], read);\n",
+                ("const both = [...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])];\n  const old = open(both, read);\n",
                  "an old field the Intake returns is dropped without a question"),
+                # a field that a word on the gate has settled asks nothing, and is not passed over without a word: the
+                # run says that it is none, what stress is, and that no long-context test runs. Not while the question
+                # is still put (left), not for a stress that is no word, and not in a scan, which runs no gate
+                ("    if (!fields.length || left.length || stress === null || String(def.mode || '').trim().toLowerCase() === 'scan') "
+                 "return [];\n", "the sentence on a settled field is said where nothing is settled, or in a scan"),
+                ("(stress ? \"stress is true: G3 is on, and no long-context test of the task's own runs beside it\"\n"
+                 "        : \"stress is false: G3 is off, and no long-context test of the task's own runs either\")];",
+                 "the sentence does not say what becomes of the gate and of the long-context test"),
+                ("    const said = [...unread(), ...closed(callers, retired, open(retired))];\n    tell(said);\n",
+                 "a definition that starts without the Intake passes over a settled field without a word"),
+                ("  const shut = closed(merged, both, old);\n", "a definition that went through the Intake passes over a settled field "
+                                                                  "without a word"),
+                ("  tell(settled);\n  tell(shut);\n", "the sentence on a settled field is not in the run's log"),
                 ("...missingFields(merged, old, script.length > 0).filter(", "the check after the Intake does not see the old fields"),
                 # the fields that still wait for a word of the user's on the gate are asked about, but for a scan
                 ("} else if (mode !== 'scan' && retired.length) {\n", "an old field is not asked about, or is asked about in a scan"),
@@ -1400,6 +1413,11 @@ class StressGateTest(unittest.TestCase):
                  "the Intake's question on the gate is put against the caller's word, and the rerun asks again for good"),
                 ("const questions = [...put, ...missingFields(merged, old, script.length > 0).filter((q) => !put.some((a) => a.field === "
                  "q.field))];", "the questions the run returns are not the ones left after the caller's word"),
+                # what the question said is not lost with it: a long-context test the request asks for in words is no
+                # field the run could find, and the run says in the question's place that no run runs it
+                ("  const settled = asked.filter((q) => q && q.field === 'stress' && !put.includes(q)).map((q) => 'the Intake asked whether "
+                 "the run should '\n", "a question that is not put leaves no word of what it was about"),
+                ("  tell(script);\n  tell(settled);\n", "what the question was about is not in the run's log"),
                 # nor is the gate a scan's to turn on: a field offered with a task reaches the run as the caller's own
                 ("    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));\n",
                  "a task a scan offers carries a stress its dispatcher set, which the run it starts takes for the user's word"),
@@ -1409,6 +1427,8 @@ class StressGateTest(unittest.TestCase):
         for path, said in (
                 ("roles/intake.md", "Not where `given` or `answers` has `stress`: the caller has said, and the question is not put against "
                                     "that word"),
+                ("roles/intake.md", "Say in `assumptions` then that the long-context test the request asks for is not run, with the script "
+                                    "it names: the run's report lists it from there, and nothing else of the run would say so"),
                 ("roles/dispatcher.md", "Never set `stress`: G3's load of more than two days starts on the user's word, and what a scan sets "
                                         "of it is not offered with the task")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
@@ -1421,6 +1441,10 @@ class StressGateTest(unittest.TestCase):
                                                      "include the gate"),
                 ("knowledge/validation_doctrine.md", "Neither field is read as `stress`: a task that asked for its long-context test alone would "
                                                      "be given a load of more than two days"),
+                ("knowledge/validation_doctrine.md", "unless it says `stress` itself: that word decides, and the run says that the old field is "
+                                                     "none and that no long-context test runs"),
+                ("templates/task_definition.md", "A definition that sets `stress` beside an old field is not asked: `stress` decides, and the "
+                                                 "run says that the old field is none and that no long-context test runs"),
                 ("templates/task_definition.md", "neither field is a part of the definition, nor is `long_context_script`"),
                 ("templates/task_definition.md", "A definition that still sets `long_context` or `stability` is asked whether the run should include "
                                                  "the gate (`stress`), and neither is read as `stress`"),
@@ -1515,11 +1539,13 @@ class StressGateTest(unittest.TestCase):
                 ("const named = (def) => retiredGateFields(def || {}, [RETIRED_SCRIPT]).length > 0;",
                  "a script named as an answer, or one that names none, is not told apart"),
                 ("const unread = (def) => (named(raw) || named(def)\n", "a script the caller or the Intake names is not said to be one the run does not run"),
-                ("    tell(unread());\n    return { args: { ...raw, ...callers }, assumptions: unread() };\n",
+                ("    const said = [...unread(), ...closed(callers, retired, open(retired))];\n    tell(said);\n"
+                 "    return { args: { ...raw, ...callers }, assumptions: said };\n",
                  "a definition that starts without the Intake is not told, or the report is not"),
-                ("  const script = unread(res && res.task_def);\n  tell(script);\n", "a script the Intake returns is dropped without a word"),
-                ("const assumptions = [...((res && res.assumptions) || []), ...script];", "the sentence does not reach the report, or takes the "
-                                                                                           "place of the Intake's assumptions")):
+                ("  const script = unread(res && res.task_def);\n  const shut = closed(merged, both, old);\n  tell(script);\n",
+                 "a script the Intake returns is dropped without a word"),
+                ("const assumptions = [...((res && res.assumptions) || []), ...script, ...settled, ...shut];",
+                 "the sentence does not reach the report, or takes the place of the Intake's assumptions")):
             self.assertIn(line, src, broken)
         self.assertIn("is not run: it is no field of the task definition any more. G3, the workload stress test, is one test, the ", src)
         for path, said in (

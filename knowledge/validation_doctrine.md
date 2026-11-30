@@ -180,12 +180,13 @@ Notes per gate:
   hours, which one field turns on. There is no long-context test beside it, and no G4: the number is
   given to no other gate, so that a ledger, a report or a feature skill written before reads as it
   was written. A definition that still sets `long_context` or `stability` is asked whether the run
-  should include the gate. Neither field is read as `stress`: a task that asked for its long-context
-  test alone would be given a load of more than two days. A `long_context_script` such a definition
-  names is not run, and the run says so. So with a design a human approved before: a run that resumes
-  it (`resume_from`) and finds criteria for those two gates in its spec or its test plan stops at
-  Design, before it implements against criteria it would not verify, for a human to bring them to
-  the gates as they are and approve them again.
+  should include the gate, unless it says `stress` itself: that word decides, and the run says that
+  the old field is none and that no long-context test runs. Neither field is read as `stress`: a
+  task that asked for its long-context test alone would be given a load of more than two days. A
+  `long_context_script` such a definition names is not run, and the run says so. So with a design a
+  human approved before: a run that resumes it (`resume_from`) and finds criteria for those two
+  gates in its spec or its test plan stops at Design, before it implements against criteria it
+  would not verify, for a human to bring them to the gates as they are and approve them again.
 - **G3 is the task's performance test, run back to back for more than 48 hours.** One server, not
   restarted, under the run's performance client (the task's `client_script`, or InferPilot's `perf.sh` on
   the task's workload), one pass after another, at the highest concurrency of the task's workload:

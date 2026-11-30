@@ -136,9 +136,11 @@ the user, but for the server a fix is measured on (G2, G5) when the report or th
   definition that still sets `long_context` or `stability` is asked whether the run should include
   the gate (`stress`), and neither is read as `stress`: a task that asked for its long-context test
   alone would be given a load of more than two days. A `long_context_script` it names is not run,
-  and the run says so. A run that resumes a design approved for the two gates (`resume_from`) stops
-  at Design where its spec or its test plan still has a test for one of them: the criteria are
-  brought to the gates as they are and approved again.
+  and the run says so. A definition that sets `stress` beside an old field is not asked: `stress`
+  decides, and the run says that the old field is none and that no long-context test runs. A run
+  that resumes a design approved for the two gates (`resume_from`) stops at Design where its spec
+  or its test plan still has a test for one of them: the criteria are brought to the gates as they
+  are and approved again.
 
 ```bash
 # server.sh

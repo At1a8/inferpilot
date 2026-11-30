@@ -95,7 +95,9 @@ nowhere, whatever the request says of a stop.
      what comes nearest: ask whether the run should include G3 (`stress`), and say in the question
      that it keeps the client up for more than 48 hours and runs no test of the request's own. Not
      where `given` or `answers` has `stress`: the caller has said, and the question is not put
-     against that word.
+     against that word. Say in `assumptions` then that the long-context test the request asks for is
+     not run, with the script it names: the run's report lists it from there, and nothing else of
+     the run would say so.
    - feature skills (feature mode): `python3 <inferpilot_dir>/scripts/find_skill.py "<request, task title>"`;
      list each candidate in `assumptions` as `feature skill candidate: <id> (<status>)`. The director
      makes the choice at Spec.

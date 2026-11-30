@@ -486,9 +486,24 @@ async function intakeStage(raw) {
       + 'client_script on long prompts run back to back for more than 48 hours, and has no long-context test beside it']
     : []);
   const tell = (lines) => lines.forEach((line) => log(`[inferpilot] ${line}`));
+  // A field of the gates before G3 that a word on the gate has settled asks nothing (left: the ones still asked
+  // about). It is not passed over without a word either: a definition that sets long_context beside stress may
+  // expect the long-context test of the earlier G3 as well, and no run runs one. The run says so, in its log and
+  // among the assumptions its report lists: what the definition turns on, wherever the run stops. Not in a scan,
+  // which runs no gate.
+  const closed = (def, fields, left) => {
+    const stress = stressWord(def.stress);
+    if (!fields.length || left.length || stress === null || String(def.mode || '').trim().toLowerCase() === 'scan') return [];
+    const one = fields.length === 1;
+    return [`${fields.join(' and ')} ${one ? 'is' : 'are'} set, and ${one ? 'is no field' : 'are no fields'} of the task definition any more: `
+      + 'long context and stability are one test now, G3, the workload stress test, which stress turns on. '
+      + (stress ? "stress is true: G3 is on, and no long-context test of the task's own runs beside it"
+        : "stress is false: G3 is off, and no long-context test of the task's own runs either")];
+  };
   if (!request && missingFields(callers, open(retired), named(raw)).length === 0) {
-    tell(unread());
-    return { args: { ...raw, ...callers }, assumptions: unread() };
+    const said = [...unread(), ...closed(callers, retired, open(retired))];
+    tell(said);
+    return { args: { ...raw, ...callers }, assumptions: said };
   }
   enter('Intake');
   // A value of stress that is no such word is not given to the Intake, which could only copy it into an answer
@@ -510,21 +525,32 @@ async function intakeStage(raw) {
   // that is true or false would keep the run at its questions for good. A word that is neither is still asked
   // about, by the Intake or by the check below.
   const put = asked.filter((q) => !(stressWord(callers.stress) !== null && q && q.field === 'stress'));
+  // What that question said is not lost with it. A request that asks for a long-context test in its words names
+  // no field for the run to find, and only the Intake's question said that no run runs such a test. The run says
+  // it in the question's place, in its log and among the assumptions its report lists.
+  const settled = asked.filter((q) => q && q.field === 'stress' && !put.includes(q)).map((q) => 'the Intake asked whether the run should '
+    + `include G3 (${String(q.why || q.question || 'it gave no reason').trim()}), and stress, which the caller gave, settles it: G3, the `
+    + "workload stress test, is one test and runs no long-context test of the request's own beside its load");
   // G3 is not the Intake's to turn on where it has no request to read: stress is set only when the request or an
   // answer asks for the gate, and an answer is the caller's, which wins. What the Intake returns of it without a
   // request is on nobody's word, and is not taken: the gate's two days start on the user's alone.
   if (!request) delete read.stress;
   const merged = { ...read, ...callers };
   // The Intake's reading may name a field of the gates before G3 as well (a request written for them). What it
-  // returns beyond the task's fields is dropped, and the gate would go with it: asked about like the caller's,
-  // until a word that settles the gate is there (open). So with the script of a long-context test that it
-  // returns: said to be one the run does not run.
-  const old = open([...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])], read);
+  // returns beyond the task's fields is dropped, and the gate would go with it: asked about like the caller's
+  // (both: the caller's and the Intake's), until a word that settles the gate is there (open), and said to be
+  // none from then on (closed). So with the script of a long-context test that it returns: said to be one the
+  // run does not run.
+  const both = [...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])];
+  const old = open(both, read);
   const script = unread(res && res.task_def);
+  const shut = closed(merged, both, old);
   tell(script);
+  tell(settled);
+  tell(shut);
   const questions = [...put, ...missingFields(merged, old, script.length > 0).filter((q) => !put.some((a) => a.field === q.field))];
   const provenance = (res && res.provenance) || {};
-  const assumptions = [...((res && res.assumptions) || []), ...script];
+  const assumptions = [...((res && res.assumptions) || []), ...script, ...settled, ...shut];
   const stopped = (status, summary, extra) => {
     log(`[inferpilot] intake: ${status} — ${summary}`);
     return { record: { mode: String(merged.mode || ''), status, stopped_at: 'Intake', run_dir: '', report_path: '',
