@@ -225,30 +225,32 @@ def writes(repo: str, issue: dict, asked: dict):
     """Whether the account that opened an issue can write to the repository: only its issue is a report. The owner
     can, and so can every collaborator of a repository that a person owns: such a repository has no other kind.
     In an organization's, a member may have no access to this repository, and a collaborator may have been let in
-    to read or to triage: GitHub is asked what the account may do there, once for each (`asked`, which also keeps
-    whose repository it is under "" and the HTTP status of a refusal under "status"). It answers a token that can
-    itself write to the repository. None where it does not answer: the account's issue may be a report or not."""
+    to read or to triage: GitHub is asked what the account may do there, once for each. It answers a token that
+    can itself write to the repository. True, False, or None where it does not answer: the account's issue may be
+    a report or not. `asked` keeps the answers: each account's under ("account", <login>), apart from whose
+    repository it is ("owner") and the HTTP status of a refusal ("status"), whatever an account is called."""
     login, association = (issue.get("user") or {}).get("login") or "", issue.get("author_association")
     if association == "OWNER":
         return True
     if association not in WRITERS or not login:
         return False
-    if "" not in asked:  # an account's login is never empty
+    if "owner" not in asked:
         about = get("/repos/%s" % repo)
-        asked[""] = ((about.get("owner") or {}).get("type") if isinstance(about, dict) else "") or "unknown"
-    if association == "COLLABORATOR" and asked[""] == "User":
+        asked["owner"] = ((about.get("owner") or {}).get("type") if isinstance(about, dict) else "") or "unknown"
+    if association == "COLLABORATOR" and asked["owner"] == "User":
         return True
-    if login not in asked:
+    account = ("account", login)
+    if account not in asked:
         try:
             may = get("/repos/%s/collaborators/%s/permission" % (repo, urllib.parse.quote(login, safe="")))
-            asked[login] = isinstance(may, dict) and may.get("permission") in ("admin", "write")
+            asked[account] = isinstance(may, dict) and may.get("permission") in ("admin", "write")
         except urllib.error.HTTPError as e:
             if e.code not in (401, 403, 404):
                 raise
-            asked[login] = False if e.code == 404 else None  # 404: no such account; else GitHub does not say
+            asked[account] = False if e.code == 404 else None  # 404: no such account; else GitHub does not say
             if e.code != 404:
                 asked["status"] = e.code
-    return asked[login]
+    return asked[account]
 
 
 def shared(repo: str, limit: int = 0, pages: int = 100) -> list:
@@ -269,7 +271,7 @@ def shared(repo: str, limit: int = 0, pages: int = 100) -> list:
         for i in batch:
             if "pull_request" not in i and MARKER in (i.get("body") or ""):
                 can = writes(repo, i, asked)
-                if can is not False:
+                if can is not False:  # a yes, or not known: only True is a yes below
                     maybe.append((i, can))
         if len(batch) < 100:
             break
@@ -282,7 +284,7 @@ def shared(repo: str, limit: int = 0, pages: int = 100) -> list:
     maybe.sort(key=lambda m: (report_date(m[0]), m[0].get("created_at") or ""), reverse=True)
     out = []
     for i, can in (maybe[:limit] if limit else maybe):
-        if can is None:
+        if can is not True:
             raise Unverified("GitHub does not say what %s may do in %s (HTTP %s: GITHUB_TOKEN is not set, or its account cannot "
                              "write there), so whether its issue #%s of %s is a report cannot be told, nor which report is the "
                              "last: read them with a token that can write to the repository (README step 1)"

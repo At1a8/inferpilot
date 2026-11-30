@@ -673,6 +673,12 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
     # They take LEADS_MAX characters at most, in the order they are listed in: a lead that names many cells is
     # long, and the count of leads alone does not bound what the report carries. The rest are named and dropped.
     open_leads, crowded, kept = [], [], []
+    # First, and whatever it takes of that room: the cells a table got since a report, where what happened to them
+    # before that report is still to read (find_leads). They are no lead that a reader could take up by its name.
+    grown = state.get("grown")
+    if grown:
+        kept.append("grown:%s@%s=%s" % (grown["as_of"]["pulls"], grown["as_of"]["commits"].get(dash.repos[""], ""),
+                                        ",".join("/".join(k) for k in grown["keys"])))
     for l in undecided(state):
         # A changed check goes with the commits that changed it, and a revert with the commits that revert: the
         # next scan's commits begin after them, and another change to the same check would else be all a reader
@@ -690,11 +696,6 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         else:
             open_leads.append(l)
             kept.append(text)
-    # The cells a table got since a report, where what happened to them before that report is still to read (find_leads).
-    grown = state.get("grown")
-    if grown:
-        kept.insert(0, "grown:%s@%s=%s" % (grown["as_of"]["pulls"], grown["as_of"]["commits"].get(dash.repos[""], ""),
-                                           ",".join("/".join(k) for k in grown["keys"])))
     carried = "; ".join(kept)
     out = ["%s %s -->" % (OPEN, attrs)] + (["<!-- leads: %s -->" % carried] if carried else []) + [
            "Which sglang features each roadmap model supports, each feature on its own, as %s and the pull requests of "
@@ -851,7 +852,10 @@ def apply_pulls(dash: Dashboard, state: dict, pulls: dict) -> None:
         was = dash.cell(key)
         cur, moves = [], []
         for e in was:
-            pull = pulls.get((e.get("repo", ""), e.get("number"))) if "number" in e else None
+            # What the cell has on main stays: a scan found it there, or a reader did, and GitHub gives the branch
+            # the pull request itself merged into for good. It is read here again only because another cell still
+            # cites it as open.
+            pull = pulls.get((e.get("repo", ""), e.get("number"))) if "number" in e and not on_main(e) else None
             new = as_github_has_it(e, pull, e.get("repo", "") in dash.pins) if pull else e
             cur.append(new)
             if entry_text(new) != entry_text(e):
@@ -1382,7 +1386,9 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
             if n == 0 and BLOCK.search(report):
                 unread = one_line(e)
             continue
-        if got and got["as_of"]["pulls"] >= store.as_of["pulls"]:
+        # Not older than the repository's table, by when its scan made it: a scan that could not read GitHub keeps
+        # an older time for its pull requests, and its cells and leads were decided after the table was read.
+        if got and made >= store.as_of["pulls"]:
             found.append((made, bool(got["unknown"]), -n, got))
     if found:
         # The newest one, by when its scan made it: a scan that could not read GitHub leaves the time of its pull
@@ -1467,7 +1473,7 @@ def read_state(path: str) -> tuple:
     except (OSError, ValueError) as e:
         raise Unreadable("%s cannot be read: %s" % (path, e))
     dash = Dashboard(d, str(path))
-    return dash, {k: d[k] for k in ("base", "base_as_of", "base_from", "log", "leads", "pulls", "notes", "generated_at") if k in d}
+    return dash, {k: d[k] for k in ("base", "base_as_of", "base_from", "log", "leads", "pulls", "notes", "grown", "generated_at") if k in d}
 
 
 def write_state(path: str, dash: Dashboard, state: dict) -> None:

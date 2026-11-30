@@ -593,6 +593,23 @@ class DailyReportTest(unittest.TestCase):
             with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue()), (6, ""))
             self.assertIn("read them with a token that can write to the repository", err.getvalue())
+        # Whatever an account is called: what was asked about it is kept apart from what was asked about the
+        # repository, so that no account's name passes for an answer.
+        for login in ("status", "owner", "account"):
+            named = [self.issue(9, "2026-11-22", author="MEMBER", login=login), self.issue(4, "2026-11-18")]
+            for status in (401, 403):
+                get, asked = self.github(named, may, status)
+                with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.Unverified, msg=(login, status)):
+                    daily_report.latest("At1a8/inferpilot")
+            get, asked = self.github(named, {login: "read"})
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, login)
+        # Only a plain yes is a yes: whatever else comes back for an account, its issue is not known to be a report.
+        get, asked = self.github(named, may)
+        for answer in (403, "write", 1, {}):
+            with mock.patch.object(daily_report, "get", get), mock.patch.object(daily_report, "writes", lambda repo, issue, asked, a=answer: a), \
+                    self.assertRaises(daily_report.Unverified, msg=answer):
+                daily_report.latest("At1a8/inferpilot")
         # GitHub that does not answer at all is no answer: the reports cannot be read.
         get, asked = self.github(twice, may, 502)
         with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.urllib.error.HTTPError):
@@ -1346,6 +1363,16 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("pull request 31: merged 2026-11-28; not confirmed on main |", block)
         self.assertIn("pull request 35: ready for review; [mono#34](https://redirect.github.com/o/mono/pull/34) pull request 34: closed without "
                       "merging 2026-11-26 |", block, "the one that left the cell is named with what became of it")
+        # What a cell has on main stays there. The pull request merged into a side branch that reached main, which
+        # a scan found and a reader confirmed; another cell still cites it as open, so it is read again, and GitHub
+        # gives the side branch as its base for good.
+        dash, state = model_support.start(self.tiny(glm_amd_pd="#47", glm_nvidia_sp="✗; open #47", kimi_nvidia_sp="(#47)"))
+        model_support.refresh_pulls(dash, state, self.github({
+            20: self.pull(20, "draft"), 21: self.pull(21), 14: self.pull(14, base="miles"), 13: self.pull(13, "closed"),
+            47: self.pull(47, "merged", base="miles")}))
+        self.assertEqual([self.text(dash, key) for key in ("glm_amd_pd", "kimi_nvidia_sp", "glm_nvidia_sp")],
+                         ["#47", "(#47)", "✗; merged #47 into miles"], "the cell that had it as open takes GitHub's word; the others keep theirs")
+        self.assertEqual([(e["model"], e["platform"], e["feature"]) for e in state["log"]], [("glm", "nvidia", "sp")])
         # GitHub stops answering half way: what was read is given to the cells all the same.
         dash, state = model_support.start(self.tiny(glm_amd_pd="closed #30; closed #31"))
         down = model_support.urllib.error.URLError("down")
@@ -2004,6 +2031,21 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual(([(l["as"], [c["feature"] for c in l["cells"]]) for l in s2["leads"]], "grown" in s2, s2["notes"]),
                          ([("open #82", ["pd"]), ("#84", ["sp"])], False, []), "read whole this time: nothing of it goes on")
         self.assertNotIn("grown:", model_support.render(s2, again))
+        # Through the files, as a scan does it: refresh writes the scan's dashboard, set and render read it again.
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("store.json", json.dumps(self.TINY)), ("previous.md", report),
+                               ("daily_report.md", "# InferPilot daily report\n\n## 5. Model support dashboard\n\n## Notes\n")):
+                Path(d, name).write_text(text, encoding="utf-8")
+            scan = str(Path(d, "model_support.json"))
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(model_support.main(["refresh", "--store", str(Path(d, "store.json")), "--no-github", "--out", scan,
+                                                     "--previous", str(Path(d, "previous.md"))]), 0, err.getvalue())
+                self.assertEqual(model_support.main(["set", "--state", scan, "--model", "glm", "--platform", "amd", "--feature", "pd", "--cell", "",
+                                                     "--why", "nothing found", "--no-github"]), 0, err.getvalue())
+                self.assertEqual(model_support.main(["render", "--state", scan, "--into", str(Path(d, "daily_report.md"))]), 0, err.getvalue())
+            written = Path(d, "daily_report.md").read_text(encoding="utf-8")
+            self.assertIn("<!-- leads: grown:2026-11-25T00:00:00Z@%s=" % ("a" * 40), written, "the cells that stay to read are in the report")
+            self.assertEqual(len(model_support.start(self.tiny(), written)[1]["grown"]["keys"]), 8)
         # A shallow checkout that has the report's commit and not the table's older one has not read them whole.
         dash, state = model_support.start(self.tiny(), report)
         with mock.patch.object(model_support, "commits_since", lambda *a: []), mock.patch.object(model_support, "lacks", lambda d, c: c == "a" * 40), \
@@ -2370,6 +2412,17 @@ class ModelSupportTest(unittest.TestCase):
                 dash, state = model_support.start(self.tiny(), reports)
             self.assertEqual((self.text(dash, "glm_amd_pd"), dash.as_of["at"], dash.as_of["pulls"]),
                              ("#50", "2026-11-27T07:00:00Z", "2026-11-25T00:00:00Z"), [r[:30] for r in reports])
+        # The table was read again after those pull requests were, and before the second scan made its dashboard:
+        # that dashboard is the newer one still, with what it decided, though its pull requests are as of before.
+        reseeded = self.tiny()
+        reseeded.as_of["pulls"] = "2026-11-26T12:00:00Z"
+        with mock.patch.object(model_support, "now", lambda: "2026-11-28T07:00:00Z"):
+            dash, state = model_support.start(reseeded, [second])
+            self.assertEqual((state["base_from"], self.text(dash, "glm_amd_pd"), dash.as_of["pulls"]),
+                             ("the previous report", "#50", "2026-11-25T00:00:00Z"), "and its pull requests are read on from where they were")
+            dash, state = model_support.start(reseeded, [first])
+            self.assertEqual((state["base_from"], self.text(dash, "glm_amd_pd")), ("the repository's table", ""),
+                             "one made before the table was read is older than the table")
         # A dashboard made at a time that has not come is none to go on from, though its pull requests were read before.
         with mock.patch.object(model_support, "now", lambda: "2026-11-26T12:00:00Z"):
             dash, state = model_support.start(self.tiny(), [second, first])

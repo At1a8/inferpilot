@@ -30,7 +30,8 @@ report, or from the table as it started, and its own report would take the newer
 6: it cannot tell whose issues are reports, and so not which report is the last (GitHub says what an
 account may do in an organization's repository only to a `GITHUB_TOKEN` that can write there). Any
 other failure: GitHub could not be read. Create nothing and return `lock: "blocked"`, `run_dir: ""`,
-`candidates_path: ""`, with what the script said in `notes`.
+`candidates_path: ""`, with what the script said in `notes`. (Whenever you create no run directory,
+remove the directory the reports were saved in.)
 
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
    than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger
