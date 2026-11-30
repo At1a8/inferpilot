@@ -126,7 +126,7 @@ needs no judgement:
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
-   combination. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
+   combination. A cell takes the states of all its pull requests at once. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
    report whose scan did not says *not confirmed on main*, once: the next scan goes on from the cell as
    it is, and keeps no list of merges to confirm. A pull request that closes beside one that still
    covers its cell leaves the cell (§3): that day's report says that it closed, and it is followed no
@@ -142,11 +142,13 @@ needs no judgement:
    before did not decide, each with the cells it was carried for, also when it is found again for other
    cells, and a changed check or a revert with every commit it was found by. A cell that cites a pull
    request as open, or as merged into another branch, has not seen its commit on main: that commit is a
-   lead for it, and stays one found on main when it is carried, whatever base GitHub gives the pull
-   request. The commits are those since the commit the dashboard was read up to, and where a
+   lead for it. A lead found as a commit of main is carried as such (`main:`), and stays on main
+   whatever base GitHub gives its pull request; one that GitHub's listing gave as merged, which does
+   not say into what, takes the base GitHub gives it. The commits are those since the commit the dashboard was read up to, and where a
    checkout lacks that one, those since the time it was read (a scan without a checkout reads the pull
    requests and no commit, and the dashboard keeps both times); a shallow checkout that lacks it has
-   not every commit since, and the dashboard says so. A title tagged for a platform without a row
+   not every commit since: the dashboard says so, and stays as of that commit until a scan with the
+   history reads them all. A title tagged for a platform without a row
    (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a scan is
    given 40. A dashboard keeps 120 from scan to scan, as many as a report has room for: those beyond
    are dropped, the last in that order, and the report names them. When GitHub does not list every pull
@@ -155,10 +157,11 @@ needs no judgement:
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`). A
-   lead is decided cell by cell: a cell set with the lead's pull request is decided, and the lead with
-   the last of the cells it lists, unless the scout says the lead is decided whole. What is not decided
-   is not lost: the report carries the lead with the cells still to decide, and the next scan lists it
-   again while one of them is still open.
+   lead is decided cell by cell: a cell set with the lead's pull request is decided, and so is one set
+   for a lead the scout names (a changed check and a revert have no pull request a cell could cite),
+   and the lead with the last of the cells it lists. Only `skip` decides a lead whole. What is not
+   decided is not lost: the report carries the lead with the cells still to decide, and the next scan
+   lists it again while one of them is still open.
 5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
    changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
    counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
@@ -168,10 +171,11 @@ needs no judgement:
    whole. The tables grow with the pull requests the cells cite; `render` prints what the section takes,
    and the report's other sections have the rest. The leads it carries take 6,000 characters at most;
    those there is no room for are named and dropped, like those beyond the 120. Every pull request is a
-   link in it, in the changes as in the tables, and what comes from outside (a title, a reason) has its
-   bare `#n` written as code: the report is an issue of InferPilot's repository, where a bare `#n` is
-   that repository's own. Its links to github.com go through the redirect like the dashboard's own, and
-   an `@name` in it is written so that it notifies nobody.
+   link in it, in the changes as in the tables. What comes from outside (a title, a reason) is written
+   so that GitHub takes nothing in it for a reference: the report is an issue of InferPilot's
+   repository, where a bare `#n` is that repository's own and an `@name` notifies its account. A `#n`,
+   a `GH-n` and an `@name` get a zero-width space after the mark, which reads the same, and a link to
+   github.com goes through the redirect like the dashboard's own.
    `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
    whole.
 

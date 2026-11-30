@@ -91,15 +91,16 @@ it would lose the cells and the leads the newer one decided.
      because its pull request merged (`to confirm on main`): `#n` or `(#n)`, and whether main still
      refuses the combination. The cells a lead lists are where to start: a pull request that brings a
      model up may bring more features than its title names, and you may set any cell it shows. A
-     `revert` lead lists cells that count as supported: read whether main still has what their pull
-     request brought (a revert may be undone again, or take back a part), set each cell as main has
-     it with `--lead <id>`, or skip the lead when main still has it.
+     `revert` lead lists cells that count as supported: read for each whether main still has what
+     their pull request brought (a revert may be undone again, or take back a part), set each cell
+     that changed as main has it, with `--lead <id>`, and skip the lead for those main still has.
    - A cell you decided: `python3 <inferpilot_dir>/scripts/model_support.py set --state
      RUN_DIR/model_support.json --model "<model>" --platform <platform> --feature "<feature>" --cell
      '<its entries, apart by ;>' --why '<one line: the test, the recipe or the check that shows it>'`.
-     A cell that cites a lead's pull request decides that cell of the lead, and the lead with the last
-     of the cells it lists; `--lead <id>` decides a lead whole, one whose pull request the cell does
-     not cite, or whose other cells stay as they are. It gives each pull request the state GitHub
+     A cell that cites a lead's pull request decides that cell of the lead; for a lead whose pull
+     request the cell does not cite (a changed check, a revert), add `--lead <id>`. Either way the
+     lead is decided with the last of the cells it lists, so read each of them; where the others stay
+     as they are, `skip` the lead, which decides it whole. It gives each pull request the state GitHub
      has, says what it cannot read (exit 2), and prints the cell as the report will give it (`was`: as
      the scan started with it) and the leads still to decide. The reason goes into the daily report as
      it is, which is public and has a length: 400 characters at most, and a file by its path in the

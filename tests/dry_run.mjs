@@ -5226,6 +5226,11 @@ const scenarios = [
       `the scout's word stands, though the dispatcher did not repeat it: ${JSON.stringify([after.share_daily_report, after.dashboard_outdated])}`);
     check(String((scoutSaid.result.phases.find((p) => p.phase === 'Collect') || {}).summary).includes('model support dashboard: not made'),
       'the run\'s record says at Collect that no dashboard was made');
+    // Also for a scan whose Dispatch then fails: its director is not told that a dashboard is there to write.
+    const both = await run({ mode: 'scan', framework_dir: '' }, { ...scoutOf({ dashboard_outdated: true }), 'dispatcher:dispatch': () => null });
+    const last = both.calls.find((c) => c.key === 'director:report').ins;
+    check(both.result.status === 'blocked' && last.dashboard_outdated === true && last.share_daily_report === false,
+      `a scan without a dashboard whose Dispatch failed: ${JSON.stringify([both.result.status, last.dashboard_outdated, last.share_daily_report])}`);
     const scoutDoc = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
     const answer = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]);
     check(answer.properties.dashboard_outdated && answer.properties.dashboard_outdated.type === 'boolean' && answer.properties.notes,

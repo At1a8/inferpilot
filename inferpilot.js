@@ -3660,6 +3660,7 @@ async function runScan() {
   // table is older than the last report's, nobody makes one, whatever the dispatcher returns.
   C.scout_notes = String(col.notes || '').trim();
   C.dashboard_outdated = col.dashboard_outdated === true;
+  if (C.dashboard_outdated) R.dashboard_outdated = true; // for the report of a scan that ends before or in Dispatch too
   note('Collect', 'pass', `${JSON.stringify(col.counts || {})}${C.dashboard_outdated
     ? '; model support dashboard: not made, this checkout\'s table is older than the last report\'s' : ''}`);
   if (stopHere('Collect')) return finish('stopped', 'Collect');

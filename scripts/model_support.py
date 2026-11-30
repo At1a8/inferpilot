@@ -21,11 +21,12 @@ the previous report carries, which its scan did not decide. Without --repo-dir i
 says so.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
-of it (--no-github keeps it as written). It decides the leads named with --lead, whole, and of each lead whose pull
-request the cell now cites, this cell: such a lead is decided with the last of the cells it lists. It prints the cell
-as the report will give it: `was`, as the scan started with it, and `changed`.
-skip: leads that change no cell, with why. A lead neither set nor skipped is not lost: the report carries it to the
-next scan.
+of it (--no-github keeps it as written); one a lead found as a commit of main may be written as on main. Of each
+lead named with --lead, and of each whose pull request the cell now cites, it decides this cell: a lead is decided
+with the last of the cells it lists. It prints the cell as the report will give it: `was`, as the scan started with
+it, and `changed`.
+skip: leads that change no cell, or whose other cells stay as they are, with why: the lead is decided whole. A lead
+neither set nor skipped is not lost: the report carries it to the next scan, with the cells still to decide.
 render: the dashboard as section 5 of the daily report: what changed since the dashboard the scan started from (the
 previous report's, else the repository's), each platform's counts, the tables, the leads left undecided. --into puts
 it in the report, in place of the block between the dashboard's two markers (a report that lost the block gets the
@@ -550,27 +551,27 @@ def one_line(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "/")
 
 
-_BARE_REF = re.compile(r"(?<![\w`/\[#&])((?:[\w.-]+/[\w.-]+)?#\d+|GH-\d+)\b(?![\]`])", re.I)  # not the #8203 of &#8203;
-_MENTION = re.compile(r"(?<![\w`])@(?=[A-Za-z0-9])")
-_GITHUB = re.compile(r"\bhttps?://(?:www\.)?github\.com/", re.I)
+ZWSP = "\u200b"  # a zero-width space: nothing to see, and what it stands in is no reference to GitHub
+_REF = re.compile(r"#(?=\d)|\bGH-(?=\d)|(?<!\w)@(?=[A-Za-z0-9])", re.I)
+_URL = re.compile(r"(https?://\S+)", re.I)
+_GITHUB = re.compile(r"\b(?:https?://(?:www\.)?|www\.)github\.com/", re.I)  # www. alone is a link to GitHub too
 
 
 def public(text: str) -> str:
     """Words from outside the dashboard (a pull request's title, a reader's reason, an error) as a line of the report
-    gives them: on one line, and with nothing that GitHub or the next scan would take for markup of the report's own.
-    A title that held the dashboard's closing marker would end the block there, and no report with it would read
-    back; one that opened a comment or a <details> would hide the table from whoever reads the issue. A bare #n or
-    GH-n is written as code: in an issue of InferPilot's repository GitHub reads it as that repository's own #n,
-    links it there and adds a mention to it, and owner/repo#n adds one upstream, with every report. For the same
-    reason a link to github.com goes through its redirect, as the dashboard's own links do, and an @name is written
-    so that it notifies nobody (a zero-width space after the @). What the words give as code stays as it is, where
-    its backticks pair; where they do not, they are written as ', or the code written here would not close."""
-    t = _GITHUB.sub(LINKS + "/", one_line(text).replace("<", "&lt;").replace("-->", "--&gt;"))
-    if t.count("`") % 2 or "``" in t:
-        t = t.replace("`", "'")
-    parts = t.split("`")  # outside code, in code, outside code, ...
-    parts[::2] = [_MENTION.sub("@&#8203;", _BARE_REF.sub(r"`\1`", part)) for part in parts[::2]]
-    return "`".join(parts)
+    gives them, once: on one line, and with nothing that GitHub or the next scan would take for markup of the
+    report's own. A title that held the dashboard's closing marker would end the block there, and no report with
+    it would read back; one that opened a comment or a <details> would hide the table from whoever reads the issue.
+    The report is an issue of InferPilot's repository: there GitHub reads a bare #n or GH-n as that repository's
+    own #n, links it and adds a mention to it; owner/repo#n and a link to github.com add one upstream, with every
+    report; and an @name notifies its account. So a link to github.com goes through its redirect, as the
+    dashboard's own links do, and a #n, a GH-n and an @name get a zero-width space after the mark, which reads the
+    same and is none of these to GitHub. That holds wherever the words put them: in brackets, in what they give as
+    code, after a backslash, or written as a character reference (the & of one is written out)."""
+    t = _GITHUB.sub(LINKS + "/", one_line(text).replace("&", "&amp;").replace("<", "&lt;").replace("-->", "--&gt;"))
+    parts = _URL.split(t)  # words, a link, words, ...: a link's own # and @ are part of where it goes
+    parts[::2] = [_REF.sub(lambda m: m.group(0) + ZWSP, part) for part in parts[::2]]
+    return "".join(parts)
 
 
 def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> str:
@@ -595,7 +596,8 @@ def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> 
 
 def named(dash: Dashboard, l: dict) -> str:
     """A lead as a line of the report names it: its pull request or commit as a link, like every one in the section.
-    (The long lists, of the leads a report drops, name each by its number, which `public` writes as code.)"""
+    (The long lists, of the leads a report drops, name each by its number, which `public` keeps from being a
+    reference.)"""
     return l["as"] if l["kind"] in ("check", "revert") else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
 
 
@@ -652,10 +654,10 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         # is shown of it.
         if l["kind"] in ("check", "revert"):  # every one of them: LEADS_MAX says what there is no room for, and it is named
             shas = ",".join(c["sha"] for c in l.get("commits", []))
-            text = l["ref"] + ("@" + shas if shas else "")
-        else:
-            text = "%s=%s" % (l["as"], ",".join(
-                "/".join((c["model"], c["platform"], c["feature"])) for c in l["cells"] if not c.get("decided")))
+            name = l["ref"] + ("@" + shas if shas else "")
+        else:  # main:<entry> for one found as a commit of main (carried_leads)
+            name = ("main:" if l.get("landed") else "") + l["as"]
+        text = "%s=%s" % (name, ",".join("/".join((c["model"], c["platform"], c["feature"])) for c in l["cells"] if not c.get("decided")))
         if sum(len(k) + 2 for k in kept) + len(text) > LEADS_MAX:
             crowded.append(l)
         else:
@@ -800,23 +802,35 @@ def moved(was: dict, cur: dict, pull: dict) -> str:
     return "now into %s" % (cur.get("base") or "main")
 
 
-def apply_pull(dash: Dashboard, state: dict, repo_key: str, number: int, pull: dict) -> None:
-    """Give every cell that cites a pull request the state GitHub has for it, and record each cell that changes. One
-    that merged on main becomes #n, and its cell loses a ✗: the pull request said it brings the combination. What
-    its merge was taken to mean is for a reader to confirm on main (`confirm`)."""
+def apply_pulls(dash: Dashboard, state: dict, pulls: dict) -> None:
+    """Give every cell that cites one of these pull requests (by its repository's key and its number) the state
+    GitHub has for it, and record each cell that changes, once for each pull request that moved. One that merged on
+    main becomes #n, and its cell loses a ✗: the pull request said it brings the combination. What its merge was
+    taken to mean is for a reader to confirm on main (`confirm`). A cell takes all its states at once, as it was:
+    a closed pull request leaves a cell beside one that is open or merged, and one that reopened must not put out
+    another that has merged since, before that one's state is given."""
     for key in dash.keys():
         was = dash.cell(key)
-        hit = [e for e in was if e.get("number") == number and e.get("repo", "") == repo_key]
-        if not hit:
+        cur, moves = [], []
+        for e in was:
+            pull = pulls.get((e.get("repo", ""), e.get("number"))) if "number" in e else None
+            new = as_github_has_it(e, pull) if pull else e
+            cur.append(new)
+            if entry_text(new) != entry_text(e):
+                moves.append((e, new, pull))
+        if not moves:
             continue
-        cur_entry = as_github_has_it(hit[0], pull)
-        if entry_text(cur_entry) == entry_text(hit[0]):
-            continue
-        landed = on_main(cur_entry)
-        cur = normalize([cur_entry if e is hit[0] else e for e in was if not (landed and e["kind"] == "refused")])
+        landed = any(on_main(new) for _e, new, _pull in moves)
+        cur = normalize([e for e in cur if not (landed and e["kind"] == "refused")])
         dash.put(key, cur)
-        state["log"].append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was), "now": cell_text(cur),
-                             "ref": ref(cur_entry), "why": moved(hit[0], cur_entry, pull), "by": "refresh", "confirm": landed})
+        for e, new, pull in moves:
+            state["log"].append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was), "now": cell_text(cur),
+                                 "ref": ref(new), "why": moved(e, new, pull), "by": "refresh", "confirm": on_main(new)})
+
+
+def apply_pull(dash: Dashboard, state: dict, repo_key: str, number: int, pull: dict) -> None:
+    """apply_pulls, for one pull request."""
+    apply_pulls(dash, state, {(repo_key, number): pull})
 
 
 def cited(dash: Dashboard, kinds=("open", "draft", "closed")) -> list:
@@ -827,8 +841,9 @@ def cited(dash: Dashboard, kinds=("open", "draft", "closed")) -> list:
 
 def refresh_pulls(dash: Dashboard, state: dict, fetch=None) -> bool:
     """The state GitHub has now for every pull request cited as open, draft or closed. False when GitHub could not be
-    read for all of them: the rest keep the state they had."""
-    todo, fetch = cited(dash), fetch or get_pull
+    read for all of them: the rest keep the state they had. The states are read first and given to the cells
+    together (apply_pulls)."""
+    todo, fetch, got, read = cited(dash), fetch or get_pull, {}, True
     for n, (repo_key, number) in enumerate(todo):
         full = dash.repos[repo_key]
         try:
@@ -840,15 +855,17 @@ def refresh_pulls(dash: Dashboard, state: dict, fetch=None) -> bool:
             state["notes"].append("GitHub could not be read (HTTP %d) for %d of the %d pull requests the dashboard cites as not "
                                   "merged: their cells show them as of %s." % (e.code, len(todo) - n, len(todo),
                                                                                spoken(dash.as_of["pulls"])))
-            return False
+            read = False
+            break
         except GITHUB_ERRORS as e:
             state["notes"].append("GitHub could not be read (%s) for %d of the %d pull requests the dashboard cites as not "
                                   "merged: their cells show them as of %s." % (one_line(e) or type(e).__name__, len(todo) - n, len(todo),
                                                                                spoken(dash.as_of["pulls"])))
-            return False
-        state["pulls"]["%s#%d" % (full, number)] = pull
-        apply_pull(dash, state, repo_key, number, pull)
-    return True
+            read = False
+            break
+        state["pulls"]["%s#%d" % (full, number)] = got[(repo_key, number)] = pull
+    apply_pulls(dash, state, got)
+    return read
 
 
 def git(repo: str, *args: str) -> subprocess.CompletedProcess:
@@ -955,9 +972,12 @@ def refused_cells(dash: Dashboard, feature: str) -> list:
     return [cell_of(dash, k) for k in dash.keys() if k[2] == feature and any(e["kind"] == "refused" for e in dash.cell(k))]
 
 
-def lead(dash: Dashboard, kind: str, entry: dict, title: str, date: str, cells: list) -> dict:
-    """A lead: `ref` names its pull request or commit, `as` gives it with its state, `cells` are what it may change."""
-    return {"kind": kind, "ref": ref(entry), "as": entry_text(entry), "title": title, "date": date, "url": dash.url(entry), "cells": cells}
+def lead(dash: Dashboard, kind: str, entry: dict, title: str, date: str, cells: list, landed: bool = False) -> dict:
+    """A lead: `ref` names its pull request or commit, `as` gives it with its state, `cells` are what it may change.
+    `landed`: it was found as a commit of main, in the checkout. That is the one evidence which stands against
+    the base GitHub gives its pull request: a listing that says a pull request merged does not say into what."""
+    return {"kind": kind, "ref": ref(entry), "as": entry_text(entry), "title": title, "date": date, "url": dash.url(entry), "cells": cells,
+            **({"landed": True} if landed else {})}
 
 
 def check_lead(dash: Dashboard, feature: dict, title: str, date: str = "", commits=(), models=None) -> dict:
@@ -996,7 +1016,7 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
         entry = {"kind": "merged", "repo": "", "number": int(pr.group(1))} if pr else {"kind": "merged", "repo": "", "sha": c["sha"][:10]}
         cells = open_cells(dash, names(dash, c["subject"], c["files"]), entry)
         if cells:
-            leads.append(lead(dash, "merged", entry, c["subject"], c["date"], cells))
+            leads.append(lead(dash, "merged", entry, c["subject"], c["date"], cells, landed=True))
         if _REVERT.match(c["subject"]):  # the pull requests its subject quotes; the one at its end is its own
             for n in dict.fromkeys(int(n) for n in re.findall(r"#(\d+)", c["subject"][:pr.start()] if pr else c["subject"])):
                 reverts.setdefault(n, []).append(c)
@@ -1071,47 +1091,58 @@ def opened_leads(dash: Dashboard, state: dict, listing=None, pull_of=None) -> tu
 
 def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = True, pull_of=None) -> list:
     """The leads an earlier scan listed and did not decide, which its report carried here, for the cells of theirs
-    that are still open. A pull request among them takes the state GitHub has now; one that closed is no lead."""
+    that are still open. A pull request among them takes the state GitHub has now; one that closed is no lead.
+    A changed check and a revert come with the cells they were carried for, where the report gives them (one from
+    before does not: all the cells they have now)."""
     out, pull_of, known = [], pull_of or get_pull, set(dash.keys())
     earlier = "listed by an earlier scan, which did not decide it"
+
+    def kept(found: dict, keys: list) -> dict:
+        if keys:
+            found["cells"] = [c for c in found["cells"] if (c["model"], c["platform"], c["feature"]) in set(keys)]
+        return found
+
     for name, keys in carried.items():
         if name.startswith("check:"):  # check:<feature>, or check:<feature>@<commit>,<commit> with what changed it
             ident, _, shas = name[len("check:"):].partition("@")
             feature = [f for f in dash.features if f["id"] == ident]
-            if feature and refused_cells(dash, feature[0]["id"]):
-                out.append(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since", "", [
-                    {"sha": s, "subject": earlier, "files": list(feature[0].get("checks", []))}
-                    for s in shas.split(",") if _SHA.fullmatch(s)]))
+            found = kept(check_lead(dash, feature[0], "changed before this scan, and no scan has read them since", "", [
+                {"sha": s, "subject": earlier, "files": list(feature[0].get("checks", []))}
+                for s in shas.split(",") if _SHA.fullmatch(s)]), keys) if feature else None
+            if found and found["cells"]:
+                out.append(found)
             continue
         if name.startswith("revert:"):  # revert:#<n>@<commit>,<commit>: the cells that still cite #n as merged on main
             ident, _, shas = name[len("revert:"):].partition("@")
-            found = revert_lead(dash, int(ident[1:]), "reverted before this scan, and no scan has read main for it since", "", [
-                {"sha": s, "subject": earlier, "files": []} for s in shas.split(",") if _SHA.fullmatch(s)]) \
+            found = kept(revert_lead(dash, int(ident[1:]), "reverted before this scan, and no scan has read main for it since", "", [
+                {"sha": s, "subject": earlier, "files": []} for s in shas.split(",") if _SHA.fullmatch(s)]), keys) \
                 if re.fullmatch(r"#\d+", ident) else None
             if found and found["cells"]:
                 out.append(found)
             continue
+        # main:<entry>: found as a commit of main, in a checkout. It stays on main: GitHub gives the branch the pull
+        # request itself merged into, which for one that reached main with its side branch is that branch for good,
+        # and a cell that cites it there would else pass for one that has seen the commit. Any other entry takes
+        # GitHub's word, base included: a listing that said it merged did not say into what.
+        landed = name.startswith("main:")
         try:
-            entry = parse_entry(name, dash.repos)
+            entry = parse_entry(name[len("main:"):] if landed else name, dash.repos)
         except Unreadable:
             continue
+        landed = landed and on_main(entry)
         title, date = "", ""
         if "number" in entry and github:
             try:
                 pull = pull_of(dash.repo_of(entry), entry["number"])
                 state["pulls"]["%s#%d" % (dash.repo_of(entry), entry["number"])] = pull
                 title, date = pull["title"], pull["at"]
-                # One carried as on main was found there, as a commit of main or as a pull request merged into it,
-                # and stays so: GitHub gives the branch the pull request itself merged into, which for one that
-                # reached main with its side branch is that branch for good. A cell that cites it there would
-                # else pass for one that has seen the commit, and the lead be dropped undecided.
-                if not on_main(entry):
+                if not landed:
                     entry = as_github_has_it(entry, pull)
             except GITHUB_ERRORS:
                 github = False  # the others keep the state the report gave them: each would wait in turn
         cells = still_open(dash, [k for k in keys if k in known], entry)
         if cells and entry["kind"] != "closed":
-            out.append(lead(dash, "carried", entry, title or earlier, date, cells))
+            out.append(lead(dash, "carried", entry, title or earlier, date, cells, landed))
     return out
 
 
@@ -1120,11 +1151,11 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     """What only a reader can decide (state["leads"]): pull requests opened and commits merged since the dashboard
     was read whose title names a model and a feature of a cell that is not supported yet, features with a refused
     cell whose startup checks changed, pull requests a cell cites as merged that a commit reverts, and the leads an
-    earlier scan left undecided. A scan is given MAX_LEADS of
-    them, the rest stay for the next (`later`), and a dashboard keeps KEPT_LEADS. False when GitHub could not be read
-    for the pull requests opened since, or did not list them all. `at`: the time this reading began, which the
-    commits are as of once the checkout was read: a checkout that lacks the commit the dashboard was read up to is
-    read since that time, and not since the pull requests', which a scan without a checkout moves on alone."""
+    earlier scan left undecided. A scan is given MAX_LEADS of them, the rest stay for the next (`later`), and a
+    dashboard keeps KEPT_LEADS. False when GitHub could not be read for the pull requests opened since, or did not
+    list them all. `at`: the time this reading began, which the commits are as of once the checkout was read: a
+    checkout that lacks the commit the dashboard was read up to is read since that time, and not since the pull
+    requests', which a scan without a checkout moves on alone. A shallow one that lacks it moves nothing on."""
     leads, by_ref, read = [], {}, True
 
     def add(found: list) -> None:
@@ -1138,12 +1169,14 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
                 continue
             have = {(c["model"], c["platform"], c["feature"]) for c in known["cells"]}
             known["cells"] += [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) not in have]
+            if l.get("landed") and not known.get("landed"):  # found on main as well: it is on main
+                known.update(landed=True, url=l["url"], **{"as": l["as"]})
             if l.get("commits"):  # a check that changed, or a revert, before and again: the commits of both, the newer first
                 known.setdefault("commits", []).extend(
                     c for c in l["commits"] if c["sha"] not in {k["sha"] for k in known.get("commits", [])})
 
     main = dash.repos[""]
-    commits = None
+    commits, partial = None, False
     if repo_dir:
         since, upto = dash.as_of.get("commits_at") or dash.as_of["pulls"], dash.as_of["commits"].get(main, "")
         commits = commits_since(repo_dir, upto, since)
@@ -1154,9 +1187,13 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             commits = None
         elif upto and git(repo_dir, "merge-base", "--is-ancestor", upto, "HEAD").returncode != 0 \
                 and git(repo_dir, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-            # Read since the time, then, and a shallow checkout does not go back to any time: what it lacks is not seen.
+            # Read since the time, then, and a shallow checkout does not go back to any time: what it lacks is not
+            # seen. The dashboard stays as of the commit it was read up to, so that a scan with the history reads
+            # them all; this one gives the commits it has, and the next one here gives them again.
+            partial = True
             state["notes"].append("The framework's checkout is shallow and lacks the commit the dashboard was read up to (%s): of "
-                                  "the commits merged since %s, only those it has were looked at for the dashboard."
+                                  "the commits merged since %s, only those it has were looked at, and the dashboard stays as of "
+                                  "that commit until a scan reads them all (`git fetch --unshallow` in the framework's checkout)."
                                   % (upto[:10], spoken(since)))
     add(commit_leads(dash, commits or []))
     if github:
@@ -1175,7 +1212,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             more, "" if more == 1 else "s", KEPT_LEADS, "was" if more == 1 else "were",
             ", ".join(l["ref"] for l in leads[KEPT_LEADS:KEPT_LEADS + 60]), " and %d more" % (more - 60) if more > 60 else ""))
     state["leads"] = [{"id": "L%d" % (n + 1), **l, **({"later": True} if n >= MAX_LEADS else {})} for n, l in enumerate(leads[:KEPT_LEADS])]
-    if commits is not None:
+    if commits is not None and not partial:
         dash.as_of["commits"][main] = head.stdout.strip()
         dash.as_of["commits_at"] = at or now()
     return read
@@ -1273,9 +1310,9 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
              github: bool = True, fetch=None, leads=()) -> dict:
     """One cell as a reader decided it, with what shows it: a line the daily report gives as it is, so it has a
     length. Its pull requests take the state GitHub has for them; with github false each is kept as written, whatever
-    was read of it before. It decides the leads it is given, whole, and of a lead whose pull request the cell now
-    cites, this cell: such a lead is decided with the last of its cells. Another lead for the same cell is another
-    pull request to read, and another cell of the same lead is another cell to decide."""
+    was read of it before. Of each lead it is given, and of each whose pull request the cell now cites, it decides
+    this cell: a lead is decided with the last of the cells it lists, and whole only by skip_leads, so that the
+    cells nobody looked at go to the next scan. Another lead for the same cell is another pull request to read."""
     key = (dash.named("model", model)["id"], dash.named("platform", platform)["id"], dash.named("feature", feature)["id"])
     listed = {l["id"]: l for l in state.get("leads", [])}
     if [i for i in leads if i not in listed]:
@@ -1286,9 +1323,10 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
         raise Unreadable("a cell is set with what shows it, one line of %d characters at most, which the daily report gives as it "
                          "is: this reason %s" % (WHY_MAX, "has %d" % len(why) if why else "is empty"))
     entries, notes = parse_cell(text, dash.repos), []
-    # The pull requests a lead of this scan found on main, as a commit of main: main has them, whatever branch GitHub
-    # says the pull request itself merged into (one that reached main with its side branch keeps that base).
-    landed = {l["ref"] for l in listed.values() if l["kind"] not in ("check", "revert") and on_main(parse_entry(l["as"], dash.repos))}
+    # The pull requests a lead found on main, as a commit of main in a checkout: main has them, whatever branch GitHub
+    # says the pull request itself merged into (one that reached main with its side branch keeps that base). No
+    # other lead says so: what a listing gives as merged may have merged into any branch.
+    landed = {l["ref"] for l in listed.values() if l.get("landed")}
     for n, e in enumerate(entries if github else []):
         if "number" not in e:
             continue
@@ -1313,19 +1351,18 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
                                         "now": cell_text(entries), "why": why, "by": "set"})
     cites = {ref(e) for e in entries if e["kind"] not in ("refused", "na")}
     for l in listed.values():
-        if l["id"] in leads:
+        if l.get("decided") or not (l["id"] in leads or l["ref"] in cites):
+            continue
+        mine = [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) == key]
+        for c in mine:
+            c["decided"] = True
+        left = [c for c in l["cells"] if not c.get("decided")]
+        if not left:
             l["decided"] = "set"
-        elif l["ref"] in cites and not l.get("decided"):
-            mine = [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) == key]
-            for c in mine:
-                c["decided"] = True
-            left = [c for c in l["cells"] if not c.get("decided")]
-            if not left:
-                l["decided"] = "set"
-            elif mine:
-                notes.append("%s still lists %s: set each, or skip the lead" % (l["id"], ", ".join(
-                    " · ".join((dash.name("feature", c["feature"]), dash.name("model", c["model"]), dash.name("platform", c["platform"])))
-                    for c in left)))
+        elif mine or l["id"] in leads:
+            notes.append("%s still lists %s: set each with --lead %s, or skip the lead to leave them as they are" % (
+                l["id"], ", ".join(" · ".join((dash.name("feature", c["feature"]), dash.name("model", c["model"]),
+                                               dash.name("platform", c["platform"]))) for c in left), l["id"]))
     # What is printed is the cell as the report will give it, against the dashboard the scan started from: a cell that
     # refresh had moved with its pull request, and that a reader now confirms as it is, is a changed cell all the same.
     began = cell_text(dash.cells_from(state.get("base", {})).get(key, []))
@@ -1392,10 +1429,10 @@ def main(argv=None) -> int:
     s.add_argument("--feature", required=True)
     s.add_argument("--cell", required=True, help='the cell in the dashboard\'s notation, entries apart by ";" ("" for an empty one)')
     s.add_argument("--why", required=True, help="one line of %d characters at most: what shows it" % WHY_MAX)
-    s.add_argument("--lead", nargs="*", default=[], help="the leads it decides whole; of a lead whose pull request the cell "
-                                                          "cites, it decides this cell without being told")
+    s.add_argument("--lead", nargs="*", default=[], help="the leads this cell is decided for (one whose pull request the cell "
+                                                          "cites needs no naming); a lead is decided with the last cell it lists")
     s.add_argument("--no-github", action="store_true", help="keep each pull request as written")
-    k = sub.add_parser("skip", help="leads that change no cell")
+    k = sub.add_parser("skip", help="leads that change no cell, or no other cell: each is decided whole")
     k.add_argument("--state", required=True)
     k.add_argument("--lead", required=True, nargs="+", help="their ids, as refresh listed them (L1 L2)")
     k.add_argument("--why", required=True, help="one line: why they change nothing")
