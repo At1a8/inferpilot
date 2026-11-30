@@ -1300,10 +1300,9 @@ class StressGateTest(unittest.TestCase):
     more than 48 hours (scripts/stability.sh), once in a run, judged between its first hours and its last; its
     failure gets its baseline control in the same round, is the baseline's only at a comparable time, and is
     never reported as a pass (knowledge/validation_doctrine.md). Long context and stability were two gates, G3
-    and G4, each with a field of its own: there is no long-context test beside the load now, and no G4. A
-    definition that still sets `long_context` or `stability` is asked whether the run should include the gate,
-    and a `long_context_script` it names is not run, which the run says. The roles, the templates and both
-    READMEs say the same."""
+    and G4, each with a field of its own: there is no long-context test beside the load now, and no G4. Their
+    fields went with them, and nothing reads one. The user sets `stress`, or the Intake reads it from a request
+    for a stress test or for a long-context test. The roles, the templates and both READMEs say the same."""
 
     FLAG = "stress"
     RETIRED = ("long_context", "stability", "long_context_script")
@@ -1356,9 +1355,10 @@ class StressGateTest(unittest.TestCase):
         for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
             self.assertIn(self.FLAG, table_names(text), "%s has no row for %s" % (name, self.FLAG))
 
-    def test_the_fields_of_the_two_gates_are_fields_no_longer_and_a_definition_that_sets_one_is_asked(self):
-        """Neither is read as nothing, which would leave the gate out without a word, nor as `stress`, which would
-        give a task that asked for its long-context test alone a load of more than two days."""
+    def test_the_fields_of_the_two_gates_are_gone_and_nothing_reads_one(self):
+        """One field turns the one test on. The fields of the gates before G3, and the script of the long-context
+        test, are no part of the task definition, and nothing looks for one: a definition that still sets one is
+        read without it, as with any name that is no field. No document of InferPilot's names one either."""
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         keys = re.search(r"const TASK_KEYS = \[(.*?)\];", src, re.S).group(1)
         intake = re.search(r"const TASK_DEF = S\(\{(.*?)\n\}\);", src, re.S).group(1)
@@ -1367,103 +1367,78 @@ class StressGateTest(unittest.TestCase):
             self.assertNotIn("'%s'" % old, keys, "%s is still a field of the task definition" % old)
             self.assertNotRegex(intake, r"\n  %s:" % old, "the intake can still return %s" % old)
             self.assertNotRegex(context, r"\n  %s:" % old, "%s still reaches the roles" % old)
-            self.assertNotRegex(src, r"\b[Aa]\.%s\b" % old, "the run still reads %s as a field" % old)
             for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
                 self.assertNotIn(old, table_names(text), "%s still has a row for %s" % (name, old))
-        self.assertNotIn("'long_context_script'", re.search(r"const MEASURED_WITH = \[(.*?)\];", src, re.S).group(1),
-                         "a script no run measures with is still cleared for a problem on another model")
-        for line, broken in (
-                ("const RETIRED_GATE_FIELDS = ['long_context', 'stability'];", "the run no longer knows the fields of the gates before G3"),
-                ("const off = (v) => (typeof v === 'boolean' || typeof v === 'string') && ['', 'false'].includes(String(v).trim().toLowerCase());\n"
-                 "  const set = (v) => v != null && !off(v);",
-                 "an old field that is off is asked about, one set to another word than true is not, or a list or an object that "
-                 "reads as blank or false once it is made a string is taken for off"),
-                ("return fields.filter((k) => set(raw[k]) || set(answers[k]));", "an old field given as an answer is not seen"),
-                ("const retired = retiredGateFields(raw);\n", "the old fields the caller sets are not looked for"),
-                ("if (!request && missingFields(callers, open(retired), named(raw)).length === 0) {\n",
-                 "a definition that is complete but for an old field starts without a question, the gate left out"),
-                # the Intake's reading can name one too, and what it returns beyond the task's fields is dropped
-                ("const both = [...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])];\n  const old = open(both, read);\n",
-                 "an old field the Intake returns is dropped without a question"),
-                # a field that a word on the gate has settled asks nothing, and is not passed over without a word: the
-                # run says that it is none, what stress is, and that no long-context test runs. Not while the question
-                # is still put (left), not for a stress that is no word, and not in a scan, which runs no gate
-                ("    if (!fields.length || left.length || stress === null || String(def.mode || '').trim().toLowerCase() === 'scan') "
-                 "return [];\n", "the sentence on a settled field is said where nothing is settled, or in a scan"),
-                ("(stress ? \"stress is true: G3 is on, and no long-context test of the task's own runs beside it\"\n"
-                 "        : \"stress is false: G3 is off, and no long-context test of the task's own runs either\")];",
-                 "the sentence does not say what becomes of the gate and of the long-context test"),
-                ("    const said = [...unread(), ...closed(callers, retired, open(retired))];\n    tell(said);\n",
-                 "a definition that starts without the Intake passes over a settled field without a word"),
-                ("  const shut = closed(merged, both, old);\n", "a definition that went through the Intake passes over a settled field "
-                                                                  "without a word"),
-                ("...missingFields(merged, old, script.length > 0).filter(", "the check after the Intake does not see the old fields"),
-                # the fields that still wait for a word of the user's on the gate are asked about, but for a scan
-                ("} else if (mode !== 'scan' && retired.length) {\n", "an old field is not asked about, or is asked about in a scan"),
-                # whose word settles them: the caller's own stress, on or off, or the Intake's that a request asks for
-                # the gate. Not the Intake's that it is off, nor any word of its without a request to read
-                ("const open = (fields, def) => (callers.stress != null || stressWord((def || {}).stress) === true ? [] : fields);",
-                 "an Intake's default settles what an old field leaves open, or the caller's own word does not"),
-                ("  if (!request) delete read.stress;\n  const merged = { ...read, ...callers };\n",
-                 "without a request to read, the Intake's word turns the gate on, or off"),
-                # the Intake asks about the gate where a request asks for a long-context test, and every rerun reads
-                # the request again: put once more against the caller's word, the question would never be settled
-                ("  const put = asked.filter((q) => !(stressWord(callers.stress) !== null && q && q.field === 'stress'));\n",
-                 "the Intake's question on the gate is put against the caller's word, and the rerun asks again for good"),
-                ("const questions = [...put, ...missingFields(merged, old, script.length > 0).filter((q) => !put.some((a) => a.field === "
-                 "q.field))];", "the questions the run returns are not the ones left after the caller's word"),
-                # what the question said is not lost with it: a long-context test the request asks for in words is no
-                # field the run could find, and the run says in the question's place that no run runs it
-                ("  const settled = asked.filter((q) => q && q.field === 'stress' && !put.includes(q)).map((q) => 'the Intake asked whether "
-                 "the run should '\n", "a question that is not put leaves no word of what it was about"),
-                # nor is the gate a scan's to turn on: a field offered with a task reaches the run as the caller's own
-                ("    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));\n",
-                 "a task a scan offers carries a stress its dispatcher set, which the run it starts takes for the user's word"),
-                ("        args: { inferpilot_dir: INFERPILOT, ...unasked(offered(t.task_def)) } }));\n",
-                 "the tasks a scan offers are not passed through it")):
-            self.assertIn(line, src, broken)
+        # nothing in the script looks for one: no field, no answer, no question and no sentence of the run's
+        self.assertNotRegex(src, r"long_context|RETIRED|retired", "inferpilot.js still looks for a field of the gates before G3")
+        self.assertNotRegex(src, r"\bstability\s*:|\.stability\b|['\"]stability['\"]", "inferpilot.js still reads stability")
+        # the check of a definition and the start without the Intake are the ones every definition has
+        self.assertIn("\nfunction missingFields(a) {\n", src, "the check of a definition is given something beside the definition")
+        self.assertIn("  if (!request && missingFields({ ...answers, ...given }).length === 0) return { args: { ...raw, ...answers, "
+                      "...given } };\n", src, "a definition that is complete does not start as it is")
+        # no document names one: not the roles, the knowledge, the templates, the READMEs or the scripts. A feature
+        # skill's record has keys of its own by those names (expects: long_context, stability), which are no fields
+        named = re.compile(r"long_context_script|`long_context`|`stability`|\b(?:long_context|stability)\s*[:=]\s*(?:true|false)\b")
+        checked = documents()
+        self.assertGreater(len(checked), 60, "the documents were not found")
+        for path in checked:
+            self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"), named, "%s still names a field of the gates before G3" % path)
         for path, said in (
-                ("roles/intake.md", "Not where `given` or `answers` has `stress`: the caller has said, and the question is not put against "
-                                    "that word"),
-                ("roles/intake.md", "Say in `assumptions` then that the long-context test the request asks for is not run, with the script "
-                                    "it names: the run says your assumptions in its log before anything starts and its report lists "
-                                    "them, and nothing else of the run would say so"),
+                ("knowledge/validation_doctrine.md", "The fields of the two gates are gone with them, and so is the script of the long-context "
+                                                     "test: a definition that still sets one is read without it, and `stress` alone turns "
+                                                     "the test on"),
+                ("templates/task_definition.md", "the fields of the two gates are gone, with the script of the long-context test: a definition "
+                                                 "that still sets one is read without it, and `stress` alone turns the test on")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_stress_is_the_users_to_set_or_the_intakes_to_read_from_a_request(self):
+        """The user sets the field, or the Intake reads it from the words of the request: a stress test, a
+        long-context test, a stability or soak run all ask for the one test. The caller's own word wins, the
+        Intake's without a request is not taken, and what the Intake assumed is in the log before the run starts."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        for line, broken in (
+                # fields win over answers, answers over what the Intake read; and the Intake reads the gate from a request
+                ("  if (!request) delete read.stress;\n  const merged = { ...read, ...answers, ...given };\n",
+                 "without a request to read, the Intake's word turns the gate on, or the caller's word no longer wins over the Intake's"),
+                # a load of more than two days is in the log, with the words it was read from, before it starts
+                ("  const assumptions = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim())"
+                 ".filter(Boolean))];\n  assumptions.forEach((a) => log(`[inferpilot] the Intake assumes: ${a}`));\n",
+                 "what the Intake assumed is not in the log before the run starts, or a line is there twice")):
+            self.assertIn(line, src, broken)
+        use = re.search(r"\n  whenToUse: '(.*)',\n", src).group(1)
+        self.assertIn("a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those "
+                      "words", use, "whenToUse does not say where the field comes from")
+        for path, said in (
+                ("roles/intake.md", "a stress test (压测, workload 压测), a long-context test (长上下文测试), a stability or soak run"),
+                ("roles/intake.md", "They are one test, the task's client on long prompts kept up for more than 48 hours against one server, "
+                                    "and the one field turns it on"),
+                ("roles/intake.md", "Where you read it from the request, say in `assumptions` which words you read it from: the run says "
+                                    "your assumptions in its log before anything starts"),
+                ("roles/intake.md", "A `stress` the caller gave, as a field or as an answer, is the definition's: leave it as it is"),
+                ("roles/intake.md", "Without a request there is nothing to read it from: leave it out, since what you return of it then is "
+                                    "not taken"),
+                ("roles/intake.md", "G3 runs that client and no other test: where the request names a script of its own for such a test, "
+                                    "say in `assumptions` that no gate runs it"),
+                ("knowledge/validation_doctrine.md", "The user sets it, or the intake does when the user's request asks for the gate, in "
+                                                     "whatever words: a stress test, a long-context test, a stability or soak run are this "
+                                                     "one test"),
+                ("templates/task_definition.md", "from a request in plain words, the intake sets it: a request for a stress test or for a "
+                                                 "long-context test asks for this gate"),
                 ("templates/task_definition.md", "the intake's `assumptions` in its result and report, and says the assumptions in its log "
                                                  "before anything starts"),
-                ("roles/director.md", "List the intake's `assumptions` (defaults it chose, values it inferred, and what the definition or "
-                                      "the request names that no run runs: a long-context test, a field of the gates before G3)"),
-                ("roles/dispatcher.md", "Never set `stress`: G3's load of more than two days starts on the user's word, and what a scan sets "
-                                        "of it is not offered with the task")):
-            self.assertIn(said, self.flat(path), "%s does not say it" % path)
-        asked = re.search(r"\n  \} else if \(mode !== 'scan' && retired\.length\) \{\n(.*?)\n  \}\n", src, re.S)
-        self.assertIsNotNone(asked)
-        self.assertEqual(asked.group(1).count("ask('stress',"), 1, "the old fields are asked about as stress, once")
-        self.assertIn("['true', 'false']", asked.group(1), "the question does not offer true and false")
-        for path, said in (
-                ("knowledge/validation_doctrine.md", "A definition that still sets `long_context` or `stability` is asked whether the run should "
-                                                     "include the gate"),
-                ("knowledge/validation_doctrine.md", "Neither field is read as `stress`: a task that asked for its long-context test alone would "
-                                                     "be given a load of more than two days"),
-                ("knowledge/validation_doctrine.md", "unless it says `stress` itself: that word decides, and the run says that the old field is "
-                                                     "none and that no long-context test runs"),
-                ("templates/task_definition.md", "A definition that sets `stress` beside an old field is not asked: `stress` decides, and the "
-                                                 "run says that the old field is none and that no long-context test runs"),
-                ("templates/task_definition.md", "neither field is a part of the definition, nor is `long_context_script`"),
-                ("templates/task_definition.md", "A definition that still sets `long_context` or `stability` is asked whether the run should include "
-                                                 "the gate (`stress`), and neither is read as `stress`"),
-                ("roles/intake.md", "`long_context`, `stability` and `long_context_script` were the fields of the two gates G3 was, and are "
-                                    "fields no longer: never set one"),
-                ("roles/intake.md", "Without a request there is nothing to read it from: leave it out, since what you return of it then is "
-                                    "not taken, and the field or the answer the caller gave is the definition's"),
-                ("README.md", "a definition that still sets one of the two is asked whether the run should include the gate"),
-                ("README.zh-CN.md", "任务定义里还设着这两个字段之一时，会问这次运行要不要包含这个门禁")):
+                ("roles/director.md", "List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from the "
+                                      "request, the words it was read from) so a human can check them"),
+                ("README.md", "The field is the user's to set, or the Intake's to read from a request: a stress test, a long-context test, "
+                              "a stability or soak run all ask for it"),
+                ("README.zh-CN.md", "这个字段可以由用户直接给出，也可以由 Intake 从 request 里理解出来：压测、长上下文测试、稳定性或 soak 测试，"
+                                    "要的都是它")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
     def test_g3_is_one_test_and_runs_no_long_context_test_beside_its_load(self):
         """Long context is the load's own: the client's prompts. No role is given a long-context test to run, the
         task definition has no script for one, and InferPilot has no template for one."""
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        self.assertNotIn("ask('long_context_script'", src, "the run still asks for a long-context test")
+        self.assertNotIn("long_context", src, "the run still knows a long-context test")
         self.assertFalse((ROOT / "templates" / "harness" / "long_context.sh").exists(), "a template nobody asked for")
         doctrine = self.flat("knowledge/validation_doctrine.md")
         for said in ("G3 is one test, where there were two gates",
@@ -1499,8 +1474,7 @@ class StressGateTest(unittest.TestCase):
         self.assertNotIn('"G4"', verify, "the verify engineer still reports a gate G4")
         self.assertIn("against one server that is not restarted, on the task's workload as it is", verify)
         self.assertNotIn("sized so the feature engages", verify, "the verify engineer is told to size a load that is the task's")
-        for path in ("roles/verify_engineer.md", "roles/director.md", "roles/investigator.md", "templates/feature_spec.md",
-                     "templates/design.md", "templates/validation_report.md", "knowledge/acceptance.md", "knowledge/dev_methodology.md"):
+        for path in documents():
             self.assertNotIn("long_context_script", self.flat(path), "%s still has a long-context test for a role to run" % path)
         for path, said in (
                 ("roles/director.md", "G3's row names the workload it keeps up, the task's at its highest concurrency, with the prompt and "
@@ -1508,9 +1482,8 @@ class StressGateTest(unittest.TestCase):
                 ("roles/director.md", "It is one test: the row names no long-context test beside it"),
                 ("roles/director.md", "give its verdict with the commit it ran on and the load it kept up, the prompt and answer lengths and "
                                       "the concurrency"),
-                ("roles/intake.md", "G3 is one test, long prompts kept up for more than 48 hours, and runs no long-context test beside it"),
-                ("roles/intake.md", "ask whether the run should include G3 (`stress`), and say in the question that it keeps the client up for "
-                                    "more than 48 hours and runs no test of the request's own"),
+                ("roles/intake.md", "They are one test, the task's client on long prompts kept up for more than 48 hours against one server"),
+                ("roles/intake.md", "G3 runs that client and no other test"),
                 ("templates/task_definition.md", "It is one test, a long-context stress test: the `client_script` run back to back for more than "
                                                  "48 hours against one server"),
                 ("templates/task_definition.md", "the long context is the workload's own, and the result gives the lengths the client ran"),
@@ -1532,41 +1505,6 @@ class StressGateTest(unittest.TestCase):
         self.assertIn("<whether the feature engages on that load: where it does not, G3 shows the server's stability, not the feature's "
                       "long-context path>", suite)
         self.assertTrue(threshold.startswith("no crash, hang, out-of-memory or failed request;"), threshold[:80])
-
-    def test_a_long_context_script_a_definition_still_names_is_not_run_and_the_run_says_so(self):
-        """Not left out without a word: the run says it in its log and among the assumptions its report lists,
-        whoever named the script, the caller or the Intake. It asks nothing on the script's account."""
-        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        for line, broken in (
-                ("const RETIRED_SCRIPT = 'long_context_script';", "the run no longer knows the script of the gate before G3"),
-                ("const named = (def) => retiredGateFields(def || {}, [RETIRED_SCRIPT]).length > 0;",
-                 "a script named as an answer, or one that names none, is not told apart"),
-                ("const unread = (def) => (named(raw) || named(def)\n", "a script the caller or the Intake names is not said to be one the run does not run"),
-                ("    const said = [...unread(), ...closed(callers, retired, open(retired))];\n    tell(said);\n"
-                 "    return { args: { ...raw, ...callers }, assumptions: said };\n",
-                 "a definition that starts without the Intake is not told, or the report is not"),
-                ("  const script = unread(res && res.task_def);\n  const shut = closed(merged, both, old);\n",
-                 "a script the Intake returns is dropped without a word"),
-                # one list for the log and for the report, each line once: the Intake's assumptions, then the run's own
-                # sentences. The Intake's are in the log too, before anything starts: where it did not ask about a
-                # long-context test the request names, its word that no run runs it is among them
-                ("  const assumed = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim())"
-                 ".filter(Boolean))];\n", "an assumption the Intake gives twice, or a blank one, is listed"),
-                ("  const own = [...script, ...settled, ...shut].filter((line) => !assumed.includes(line));\n",
-                 "a sentence of the run's is left out, or one the Intake gave word for word is listed twice"),
-                ("  const assumptions = [...assumed, ...own];\n  tell(assumed.map((a) => `the Intake assumes: ${a}`));\n  tell(own);\n",
-                 "the report and the log do not have the same list, or the Intake's assumptions are not in the log before the run starts")):
-            self.assertIn(line, src, broken)
-        self.assertIn("is not run: it is no field of the task definition any more. G3, the workload stress test, is one test, the ", src)
-        for path, said in (
-                ("knowledge/validation_doctrine.md", "A `long_context_script` such a definition names is not run, and the run says so"),
-                ("templates/task_definition.md", "A `long_context_script` it names is not run, and the run says so"),
-                ("README.md", "and a `long_context_script` is not run"),
-                ("README.zh-CN.md", "`long_context_script` 不再运行")):
-            self.assertIn(said, self.flat(path), "%s does not say it" % path)
-        use = re.search(r"\n  whenToUse: '(.*)',\n", src).group(1)
-        self.assertIn("while a long_context_script it names is no longer run", use, "whenToUse does not tell the caller what becomes of the script")
-        self.assertNotIn("args.long_context_script", use, "whenToUse still offers the script as an argument")
 
     def test_a_design_approved_for_the_gates_before_g3_is_not_implemented_against(self):
         """A run that resumes an approved design (resume_from) verifies what was approved. Criteria written for
@@ -1612,9 +1550,9 @@ class StressGateTest(unittest.TestCase):
                 ("README.zh-CN.md", "spec 或测试计划里还留着其中某个门禁的测试，运行会再次停在 Design"),
                 ("roles/architect.md", "a human brings the criteria to the gates as they are, with G3 as the workload stress test or "
                                        "`not run: not asked`, and approves them again"),
-                ("knowledge/validation_doctrine.md", "a run that resumes it (`resume_from`) and finds criteria for those two gates in its spec "
-                                                     "or its test plan stops at Design, before it implements against criteria it would not "
-                                                     "verify")):
+                ("knowledge/validation_doctrine.md", "A design a human approved before may still have criteria for those two gates: a run "
+                                                     "that resumes it (`resume_from`) and finds them in its spec or its test plan stops at "
+                                                     "Design, before it implements against criteria it would not verify")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
     def test_a_resumed_run_holds_the_approved_spec_to_its_own_stress(self):

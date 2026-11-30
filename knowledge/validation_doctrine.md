@@ -169,24 +169,22 @@ Notes per gate:
   after it; both arms use the same settings.
 - **G3 runs only when the task asks.** It is part of no task by default: its two days are spent
   only when the task sets `stress`, a field of the task definition that is off by default
-  (`templates/task_definition.md`). The intake sets it when the user's request asks for the gate; no
-  role infers it from the kind of change, and `goal` does not turn a gate on. A gate the task did not
-  ask for is reported `not run: not asked`.
+  (`templates/task_definition.md`). The user sets it, or the intake does when the user's request asks
+  for the gate, in whatever words: a stress test, a long-context test, a stability or soak run are
+  this one test. No role infers it from the kind of change, and `goal` does not turn a gate on. A
+  gate the task did not ask for is reported `not run: not asked`.
 - **G3 is one test, where there were two gates.** Long context and stability were G3 and G4, each
-  with a field of its own (`long_context`, `stability`): the task's own long-context test
-  (`long_context_script`), repeated at several concurrencies, and its performance test kept up for
-  more than 48 hours. Both ran only on request, and both put the task's workload to the server under
-  stress. They are one test now, the workload stress test: long prompts kept up for more than 48
-  hours, which one field turns on. There is no long-context test beside it, and no G4: the number is
-  given to no other gate, so that a ledger, a report or a feature skill written before reads as it
-  was written. A definition that still sets `long_context` or `stability` is asked whether the run
-  should include the gate, unless it says `stress` itself: that word decides, and the run says that
-  the old field is none and that no long-context test runs. Neither field is read as `stress`: a
-  task that asked for its long-context test alone would be given a load of more than two days. A
-  `long_context_script` such a definition names is not run, and the run says so. So with a design a
-  human approved before: a run that resumes it (`resume_from`) and finds criteria for those two
-  gates in its spec or its test plan stops at Design, before it implements against criteria it
-  would not verify, for a human to bring them to the gates as they are and approve them again.
+  with a field of its own: the task's own long-context test, repeated at several concurrencies, and
+  its performance test kept up for more than 48 hours. Both ran only on request, and both put the
+  task's workload to the server under stress. They are one test now, the workload stress test: long
+  prompts kept up for more than 48 hours, which one field turns on, `stress`. There is no
+  long-context test beside it, and no G4: the number is given to no other gate, so that a ledger, a
+  report or a feature skill written before reads as it was written. The fields of the two gates are
+  gone with them, and so is the script of the long-context test: a definition that still sets one
+  is read without it, and `stress` alone turns the test on. A design a human approved before may
+  still have criteria for those two gates: a run that resumes it (`resume_from`) and finds them in
+  its spec or its test plan stops at Design, before it implements against criteria it would not
+  verify, for a human to bring them to the gates as they are and approve them again.
 - **A resumed run verifies what was approved, G3 too.** A run that resumes an approved design
   (`resume_from`) takes `stress` from its own arguments, and the approved spec has its row for G3
   from the run that wrote it. Where the spec has G3 as a criterion and `stress` is off, Verify would

@@ -121,28 +121,24 @@ the user, but for the server a fix is measured on (G2, G5) when the report or th
   template's own lengths and concurrency are a load nobody chose. The workload to keep up is long
   prompts at high concurrency: the long context is the workload's own, and the result gives the
   lengths the client ran. `goal` does not turn the gate on; from a request in plain words, the
-  intake sets it. A task that does not set it is reported with G3 as `not run: not asked`. G3 runs
-  once in a run: after a later change to the code, a review's for one, it is not run again, and the
-  report says which commit it ran on. With `stress` on, a Verify round asks for a limit of about 6
-  days, and uses it in full only when G3 fails and the baseline runs the same test as its control.
-  It gets that limit, up to 7 days: the task asked for G3, and sets no `agent_timeout_ms` to have
-  it. While the run holds the machine, another task then takes it over only after 14 days without
-  a write in the run directory, in place of one day. A timeout the task does give stays the limit
-  of every call, this round's too: a G3 that does not fit in it stops the run at Verify, and the
-  machine is taken over after twice that timeout without a write, not after 14 days.
-- **Long context and stability were two gates**, G3 and G4, each with a field of its own
-  (`long_context`, `stability`), and are that one test now. There is no long-context test beside it
-  and no G4, and neither field is a part of the definition, nor is `long_context_script`. A
-  definition that still sets `long_context` or `stability` is asked whether the run should include
-  the gate (`stress`), and neither is read as `stress`: a task that asked for its long-context test
-  alone would be given a load of more than two days. A `long_context_script` it names is not run,
-  and the run says so. A definition that sets `stress` beside an old field is not asked: `stress`
-  decides, and the run says that the old field is none and that no long-context test runs. A run
-  that resumes a design approved for the two gates (`resume_from`) stops at Design where its spec
-  or its test plan still has a test for one of them: the criteria are brought to the gates as they
-  are and approved again. So does a resumed run whose approved spec has G3 as a criterion while
-  `stress` is off: the approved test would be left out. With `stress` on and no such criterion, G3
-  runs on the run's word.
+  intake sets it: a request for a stress test or for a long-context test asks for this gate. A task
+  that does not set it is reported with G3 as `not run: not asked`. G3 runs once in a run: after a
+  later change to the code, a review's for one, it is not run again, and the report says which
+  commit it ran on. With `stress` on, a Verify round asks for a limit of about 6 days, and uses it
+  in full only when G3 fails and the baseline runs the same test as its control. It gets that
+  limit, up to 7 days: the task asked for G3, and sets no `agent_timeout_ms` to have it. While the
+  run holds the machine, another task then takes it over only after 14 days without a write in the
+  run directory, in place of one day. A timeout the task does give stays the limit of every call,
+  this round's too: a G3 that does not fit in it stops the run at Verify, and the machine is taken
+  over after twice that timeout without a write, not after 14 days.
+- **Long context and stability were two gates**, G3 and G4, each with a field of its own, and are
+  that one test now. There is no long-context test beside it and no G4, and the fields of the two
+  gates are gone, with the script of the long-context test: a definition that still sets one is
+  read without it, and `stress` alone turns the test on. A run that resumes a design approved for
+  the two gates (`resume_from`) stops at Design where its spec or its test plan still has a test
+  for one of them: the criteria are brought to the gates as they are and approved again. So does a
+  resumed run whose approved spec has G3 as a criterion while `stress` is off: the approved test
+  would be left out. With `stress` on and no such criterion, G3 runs on the run's word.
 
 ```bash
 # server.sh

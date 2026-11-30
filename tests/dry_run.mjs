@@ -729,11 +729,11 @@ const scenarios = [
     const plain = await run({ mode: 'feature', task: 't' }, asks(9210));
     check(refused(plain, 'needs 9210 min; its limit is 360 min (more than 2 times its limit)'),
       `a task that did not ask for G3 gets no such limit: ${limitsOf(plain)}, ${plain.result.status}`);
-    // The fields of the gates before G3 give no such limit either: neither is read as stress. The run asks about
-    // the gate before anything starts, and a round is given the days only once the answer turns it on.
-    const old = await run({ mode: 'feature', task: 't', stability: true }, asks(9210));
-    check(old.result.status === 'needs_input' && !old.keys.includes('verify_engineer:verify'),
-      `stability, the field of the gate before G3, starts no round and gives none the days: ${old.result.status}`);
+    // The fields of the gates before G3 are no fields, and give no such limit: a definition that still sets one is
+    // read without it.
+    const old = await run({ mode: 'feature', task: 't', stability: true, long_context: true }, asks(9210));
+    check(refused(old, 'needs 9210 min; its limit is 360 min (more than 2 times its limit)'),
+      `a field of the gates before G3 gives a round no days: ${limitsOf(old)}, ${old.result.status}`);
     // A timeout the user gave stays the limit, with stress too: G3 then has to fit in it, and the lock follows it.
     const given = await run({ ...G3, agent_timeout_ms: 7200000 }, asks(9210));
     check(refused(given, 'needs 9210 min; its limit is 120 min (agent_timeout_ms)') && idleOf(given) === '4',
@@ -6053,300 +6053,40 @@ const scenarios = [
     const word = await run({ mode: 'feature', task: 't', text_model: 'yes' });
     check(word.result.status === 'ready_for_review', `a feature task is not asked what its model is: ${word.result.status}`);
   }],
-  ['arguments: a definition that still sets long_context or stability, the fields of the two gates G3 was, is asked whether the run should include it', async () => {
-    // Long context (the earlier G3) and stability (the earlier G4) are one test now, which stress turns on. Read as
-    // nothing, an old field would leave the gate out without a word; read as stress, a task that asked for its
-    // long-context test alone would be given a load of more than two days. So the run asks, and starts nothing.
+  ['arguments: long_context, stability and long_context_script, the fields of the two gates G3 was, are no fields: a definition that still sets one is read without it', async () => {
+    // Long context (the earlier G3) and stability (the earlier G4) are one test, which one field turns on: stress.
+    // Their fields went with them, and the script of the long-context test too. Nothing reads one: it asks
+    // nothing, turns nothing on, reaches no role, and is no part of the definition the run records or hands on.
     const fields = (r) => (r.result.questions || []).map((q) => q.field);
     const SCRIPTS = { server_script: '/s/server.sh', client_script: '/s/client.sh' };
+    const OLD = /long_context|stability/;
+    const old = { long_context: true, stability: 'true', long_context_script: '/s/niah.sh', answers: { stability: true, long_context_script: '/s/niah.sh' } };
     for (const mode of ['feature', 'issue', 'ci', 'perf']) {
-      for (const [old, names] of [[{ stability: true }, 'stability is set, and is no field'], [{ long_context: 'true' }, 'long_context is set, and is no field'],
-        [{ long_context: true, stability: true }, 'long_context and stability are set, and are no fields'], [{ stability: 'yes' }, 'stability is set, and is no field'],
-        [{ long_context: 1 }, 'long_context is set, and is no field']]) {
-        const r = await run({ mode, task: 't', ...SCRIPTS, ...old });
-        const q = (r.result.questions || []).find((x) => x.field === 'stress') || {};
-        check(asks(r, 'stress') && eqList(fields(r), ['stress']) && (q.why || '').startsWith(names) && eqList(q.options, ['true', 'false']),
-          `${mode}: ${JSON.stringify(old)} is asked about as stress, once, and nothing starts: ${fields(r)} ${JSON.stringify(q.why)}`);
-        // The question says what the answer turns on: one test, the client kept up on long prompts, and no script beside it.
-        check(/G3, the workload stress test/.test(q.question || '') && /one long-context stress test: the client_script, on long prompts/.test(q.question || '')
-          && /more than 48 hours/.test(q.question || '') && !/long_context_script/.test(`${q.question} ${q.why}`),
-          `${mode}: the question says what the gate runs: ${JSON.stringify(q)}`);
-      }
-    }
-    // The answer decides, and the old field decides nothing either way.
-    const old = { mode: 'feature', task: 't', long_context: true };
-    const asked = await run(old);
-    const again = (asked.result.next || {}).rerun_with || {};
-    check('stress' in (again.answers || {}) && again.answers.stress === null && !('long_context' in again) && !('stability' in again),
-      `the next run is handed the question, and no field of the task is cleared for it: ${JSON.stringify(again)}`);
-    const unanswered = await run({ ...old, ...again });
-    check(asks(unanswered, 'stress'), `run again without an answer, the run asks again: ${unanswered.result.status}`);
-    const yes = await run({ ...old, answers: { stress: true } });
-    const yv = yes.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(yes.result.status === 'ready_for_review' && yv && yv.ins.stress === true,
-      `answered true, the run starts with the gate on: ${yes.result.status}`);
-    const no = await run({ ...old, answers: { stress: 'false' } });
-    const nv = no.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(no.result.status === 'ready_for_review' && nv && nv.ins.stress === false,
-      `answered false, it starts with the gate off, whatever the old field says: ${no.result.status}, stress ${nv && nv.ins.stress}`);
-    // The old fields reach no role and are no part of the definition the run records: a follow-up or a rerun started
-    // from that record is not asked again.
-    check(yv && !('long_context' in yv.ins) && !('stability' in yv.ins) && !('long_context' in yes.result.task_def)
-      && !('stability' in yes.result.task_def) && yes.result.task_def.stress === true,
-      `no role and no record carries the old field: ${JSON.stringify(yes.result.task_def)}`);
-    // A definition that says stress itself is not asked: the field decides, on or off, beside whatever the old ones say.
-    for (const [stress, want] of [[true, true], ['false', false]]) {
-      const both = await run({ mode: 'issue', task: 't', ...SCRIPTS, stability: true, long_context: true, stress });
-      const bv = both.calls.find((c) => c.key === 'verify_engineer:verify');
-      check(both.result.status !== 'needs_input' && bv && bv.ins.stress === want,
-        `with stress ${JSON.stringify(stress)} given, the old fields are not asked about: ${both.result.status}, stress ${bv && bv.ins.stress}`);
-    }
-    // Nor are they passed over without a word. A definition that sets long_context beside stress may expect the
-    // long-context test of the earlier G3 as well, and no run runs one: the run says so once, in its log and among
-    // the assumptions its report lists, whichever way the gate was settled.
-    const CLOSED = (names, on) => new RegExp(`^${names}, and ${/ and /.test(names) ? 'are no fields' : 'is no field'} of the task definition any more: long context and `
-      + 'stability are one test now, G3, the workload stress test, which stress turns on\\. '
-      + (on ? "stress is true: G3 is on, and no long-context test of the task's own runs beside it$" : "stress is false: G3 is off, and no long-context test of the task's own runs either$"));
-    const closedIn = (r, re) => {
-      const rep = r.calls.find((c) => c.key === 'director:report');
-      return { said: (r.result.assumptions || []).filter((a) => re.test(a)).length, logged: r.lines.filter((l) => re.test(l.replace(/^\[inferpilot\] /, ''))).length,
-        reported: !!rep && (rep.ins.assumptions || []).some((a) => re.test(a)) };
-    };
-    for (const [args, names, on, how] of [
-      [{ mode: 'issue', task: 't', ...SCRIPTS, stability: true, long_context: true, stress: true }, 'long_context and stability are set', true, 'the field'],
-      [{ mode: 'issue', task: 't', ...SCRIPTS, long_context: 'true', stress: ' False ' }, 'long_context is set', false, 'the field'],
-      [{ mode: 'feature', task: 't', long_context: true, answers: { stress: true } }, 'long_context is set', true, 'an answer'],
-      [{ mode: 'perf', task: 't', answers: { stability: true, stress: 'false' } }, 'stability is set', false, 'an answer, the old field one too'],
-    ]) {
-      const r = await run(args);
-      const c = closedIn(r, CLOSED(names, on));
-      check(r.result.status !== 'needs_input' && c.said === 1 && c.logged === 1 && c.reported,
-        `settled by ${how} (stress ${on}), the old field is said to be none, and that no long-context test runs: ${JSON.stringify(r.result.assumptions)}, ${JSON.stringify(c)}`);
-    }
-    // Where the run asks, the question says it, and nothing is added; nor is anything said of a field that is off,
-    // of a definition that sets none, or in a scan, which runs no gate.
-    const ANY = /is no field of the task definition any more|are no fields of the task definition any more/;
-    for (const [args, what] of [[{ mode: 'issue', task: 't', ...SCRIPTS, stability: true }, 'a field that is asked about'],
-      [{ mode: 'issue', task: 't', ...SCRIPTS, stability: true, stress: 'yes' }, 'a stress that is no word'],
-      [{ mode: 'issue', task: 't', ...SCRIPTS, stability: false, long_context: '', stress: true }, 'a field that is off'],
-      [{ mode: 'issue', task: 't', ...SCRIPTS, stress: true }, 'a definition that sets none'],
-      [{ mode: 'scan', stability: true, long_context: true, stress: true }, 'a scan']]) {
-      const r = await run(args);
-      check(!(r.result.assumptions || []).some((a) => ANY.test(a)) && !r.lines.some((l) => /^\[inferpilot\] /.test(l) && ANY.test(l)),
-        `${what} adds no such sentence: ${JSON.stringify(r.result.assumptions)}`);
-    }
-    // An old field that is off asks nothing, as a value or as a word, and neither does one in a scan, which runs no gate.
-    for (const off of [{ stability: false }, { long_context: 'False', stability: '' }, { long_context: false, stability: 'false' }]) {
-      const r = await run({ mode: 'issue', task: 't', ...off });
-      check(r.result.status !== 'needs_input', `${JSON.stringify(off)} asks nothing: ${fields(r)}`);
-    }
-    const scan = await run({ mode: 'scan', stability: true, long_context: true });
-    check(scan.result.status !== 'needs_input', `a scan runs no gate, and is not asked about one: ${scan.result.status}`);
-    // Only a boolean or a string is off or blank. A list, an object or a number is there, whatever it reads as once
-    // it is made a string ([] as blank, [false] as false): it is asked about, as a field and as an answer.
-    for (const there of [[], [false], ['false'], {}, { on: false }, 0, 1]) {
-      const asField = await run({ mode: 'issue', task: 't', ...SCRIPTS, long_context: there });
-      const asAnswer = await run({ mode: 'issue', task: 't', ...SCRIPTS, answers: { stability: there } });
-      check(asks(asField, 'stress') && eqList(fields(asField), ['stress']) && asks(asAnswer, 'stress') && eqList(fields(asAnswer), ['stress']),
-        `${JSON.stringify(there)} is a value, not a word that the field is off: ${fields(asField)} / ${fields(asAnswer)}`);
-    }
-    for (const offWord of [false, 'false', ' False ', '', '   ', null, undefined]) {
-      const r = await run({ mode: 'issue', task: 't', ...SCRIPTS, long_context: offWord, answers: { stability: offWord } });
-      check(r.result.status !== 'needs_input', `${JSON.stringify(offWord)} is off, as a field and as an answer: ${fields(r)}`);
-    }
-    // An answer to a question of an earlier version is an old field as well.
-    const answeredOld = await run({ mode: 'feature', task: 't', answers: { stability: true } });
-    check(asks(answeredOld, 'stress') && eqList(fields(answeredOld), ['stress']), `stability given as an answer is asked about too: ${fields(answeredOld)}`);
-    // The Intake reads a request's words into the new field, and its word is the definition's: nothing more is asked.
-    const said = await run({ request: 'port this PR and run the stability test', mode: 'feature', task: 't', stability: true }, {
-      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stress: true } }),
-    });
-    const sv = said.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(said.result.status !== 'needs_input' && sv && sv.ins.stress === true, `where the Intake sets stress from the request, the old field asks nothing: ${said.result.status}`);
-    const saidClosed = closedIn(said, CLOSED('stability is set', true));
-    check(saidClosed.said === 1 && saidClosed.logged === 1 && saidClosed.reported,
-      `and the run says that the old field is none, with the gate the request asks for on: ${JSON.stringify(said.result.assumptions)}`);
-    const returned = await run({ request: 'port this PR', mode: 'feature', task: 't', stress: false }, {
-      'intake:define': () => ({ status: 'ready', questions: [], assumptions: ['Setup picks free GPUs'], task_def: { mode: 'feature', task: 't', long_context: true } }),
-    });
-    const returnedClosed = closedIn(returned, CLOSED('long_context is set', false));
-    check(returned.result.status !== 'needs_input' && returnedClosed.said === 1 && returnedClosed.logged === 1 && returnedClosed.reported
-      && returned.result.assumptions[0] === 'Setup picks free GPUs',
-      `an old field the Intake returns beside the caller's word is said too, after the Intake's own assumptions: ${JSON.stringify(returned.result.assumptions)}`);
-    // An Intake that returns an old field all the same has it dropped with every field beyond the task's: the gate
-    // would go with it, so it is asked about like the caller's.
-    const intakeOld = await run({ request: 'port this PR and run the stability test', mode: 'feature', task: 't' }, {
-      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stability: true } }),
-    });
-    check(asks(intakeOld, 'stress') && eqList(fields(intakeOld), ['stress']) && !('stability' in intakeOld.result.task_def),
-      `an old field in the Intake's definition is asked about, and is no part of the definition returned: ${fields(intakeOld)}`);
-    // The old fields never reach the Intake, so its word that the gate is off is a default, not the user's: it
-    // does not answer for a field the caller set. Only a word that is the user's settles the gate: the caller's
-    // own stress, or the Intake's that a request asks for it (above).
-    const reads = (stress) => ({ 'intake:define': (ins) => ({ status: 'ready', questions: [],
-      task_def: { ...ins.given, mode: ins.given.mode || 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', ...(stress === undefined ? {} : { stress }) } }) });
-    for (const value of [false, 'false', '', undefined]) {
-      const r = await run({ request: 'port this PR', mode: 'feature', task: 't', stability: true }, reads(value));
-      check(asks(r, 'stress') && eqList(fields(r), ['stress']), `with a request, the Intake's stress ${JSON.stringify(value)} does not answer for the old field: ${fields(r)}`);
-      check(!(r.result.assumptions || []).some((a) => ANY.test(a)) && !r.lines.some((l) => /^\[inferpilot\] /.test(l) && ANY.test(l)),
-        `nor is the gate said to be settled while the question is put: ${JSON.stringify(r.result.assumptions)}`);
-    }
-    // Where there is no request to read, the Intake's word on the gate is on nobody's word, on or off: it is not
-    // taken, and the question stands. (The Intake runs here because the definition is not complete without it.)
-    for (const value of [true, false]) {
-      const r = await run({ mode: 'issue', task: 't', stability: true, client_script: '' }, reads(value));
-      check(r.keys.includes('intake:define') && asks(r, 'stress') && eqList(fields(r), ['stress']) && !('stress' in r.result.task_def),
-        `without a request, the Intake's stress ${value} neither answers for the old field nor is taken: ${fields(r)}, ${JSON.stringify(r.result.task_def.stress)}`);
-    }
-    // Nor does it turn the gate on where no old field is set: G3's two days start on the user's word alone.
-    const unasked = await run({ mode: 'issue', task: 't', client_script: '' }, reads(true));
-    const uv = unasked.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(unasked.keys.includes('intake:define') && unasked.result.status !== 'needs_input' && uv && uv.ins.stress === false && !('stress' in unasked.result.task_def),
-      `without a request, the Intake's stress: true turns nothing on: ${unasked.result.status}, stress ${uv && uv.ins.stress}`);
-    // A request that asks for a long-context test has the Intake ask about the gate, and every rerun reads the
-    // request again. Asked once more against the caller's word, true or false, the question would keep the run at
-    // its questions for good: it is not put, as a field or as an answer. A word that is neither is still asked about.
-    const asksAgain = { 'intake:define': (ins) => ({ status: 'needs_input',
-      questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'the request asks for a long-context test', options: ['true', 'false'] }],
-      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) };
-    const wants = { request: 'port this PR and run its long-context test', mode: 'feature', task: 't' };
-    const first = await run(wants, asksAgain);
-    check(asks(first, 'stress') && eqList(fields(first), ['stress']), `the Intake's question on the gate is put while the caller has said nothing: ${fields(first)}`);
-    for (const [word, want] of [[true, true], ['true', true], [' TRUE ', true], [false, false], ['false', false]]) {
-      for (const said of [{ stress: word }, { answers: { stress: word } }, { long_context: true, answers: { stress: word } }]) {
-        const r = await run({ ...wants, ...said }, asksAgain);
-        const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
-        check(r.result.status !== 'needs_input' && v && v.ins.stress === want,
-          `the Intake's question is not put against the caller's word ${JSON.stringify(said)}: ${r.result.status} ${fields(r)}, stress ${v && v.ins.stress}`);
-      }
-    }
-    for (const said of [{ stress: 'yes' }, { answers: { stress: ['true'] } }]) {
-      const r = await run({ ...wants, ...said }, asksAgain);
-      check(asks(r, 'stress') && eqList(fields(r), ['stress']), `a word that is neither true nor false is still asked about, once: ${JSON.stringify(said)} ${fields(r)}`);
-    }
-    // What the question said is not lost with it. A long-context test that the request asks for in its words is no
-    // field the run could find: only the Intake's question said that no run runs it. With the question not put, the
-    // run says so in its place, once, in its log and among the assumptions its report lists.
-    const DROPPED = /^the Intake asked whether the run should include G3 \(the request asks for a long-context test\), and stress, which the caller gave, settles it: G3, the workload stress test, is one test and runs no long-context test of the request's own beside its load$/;
-    for (const word of [true, false]) {
-      const r = await run({ ...wants, answers: { stress: word } }, asksAgain);
-      const inLog = r.lines.filter((l) => /^\[inferpilot\] the Intake asked whether the run should include G3 \(the request asks for a long-context test\)/.test(l));
-      const rep = r.calls.find((c) => c.key === 'director:report');
-      check((r.result.assumptions || []).filter((a) => DROPPED.test(a)).length === 1 && inLog.length === 1
-        && rep && (rep.ins.assumptions || []).some((a) => DROPPED.test(a)),
-        `with stress ${word}, the run says what the question it did not put was about, in its log, its result and for its report: `
-        + `${JSON.stringify(r.result.assumptions)}, ${inLog.length} line(s)`);
-    }
-    // While the question is still put, it says so itself, and nothing is added; nor where the Intake asked nothing.
-    check(!(first.result.assumptions || []).some((a) => /the Intake asked whether/.test(a)), `a question that is put is not said twice: ${JSON.stringify(first.result.assumptions)}`);
-    const quiet = await run({ ...wants, stress: true }, { 'intake:define': (ins) => ({ status: 'ready', questions: [], assumptions: ['the long-context test the request asks for is not run'],
-      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) });
-    check(eqList(quiet.result.assumptions, ['the long-context test the request asks for is not run']),
-      `an Intake that does not ask says it itself, and the run adds nothing: ${JSON.stringify(quiet.result.assumptions)}`);
-    // What the Intake says there is in the run's log before anything starts: left to the report alone, it would
-    // come after the two days of G3, not before them. So with every assumption of the Intake's: the log and the
-    // report have one list, each line once.
-    const at = (r, re) => r.lines.findIndex((l) => re.test(l));
-    const SETUP = /^=== PHASE.*: Setup ===/;
-    const NOTICE = /^\[inferpilot\] the Intake assumes: the long-context test the request asks for is not run$/;
-    const quietVerify = quiet.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(quietVerify && quietVerify.ins.stress === true && quiet.lines.filter((l) => NOTICE.test(l)).length === 1
-      && at(quiet, NOTICE) >= 0 && at(quiet, SETUP) > at(quiet, NOTICE),
-      `the Intake's word that the test is not run is in the log before Setup, and so before G3: line ${at(quiet, NOTICE)}, Setup at ${at(quiet, SETUP)}`);
-    const twice = await run({ ...wants, stress: true, long_context: true, long_context_script: '/s/niah.sh' }, { 'intake:define': (ins) => ({ status: 'ready', questions: [],
-      assumptions: ['Setup picks free GPUs', ' Setup picks free GPUs ', '', 'framework=sglang (default)', 'Setup picks free GPUs',
-        // the run's own sentence, word for word: listed once, as the Intake's
-        'long_context_script is not run: it is no field of the task definition any more. G3, the workload stress test, is one test, the '
-        + 'client_script on long prompts run back to back for more than 48 hours, and has no long-context test beside it'],
-      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) });
-    const listed = twice.result.assumptions || [];
-    const inLogOf = (r) => r.lines.filter((l) => /^\[inferpilot\] (the Intake assumes: |long_context|the Intake asked)/.test(l))
-      .map((l) => l.replace(/^\[inferpilot\] (the Intake assumes: )?/, ''));
-    check(listed.length === 4 && eqList(listed.slice(0, 2), ['Setup picks free GPUs', 'framework=sglang (default)'])
-      && listed.filter((a) => /^long_context_script is not run/.test(a)).length === 1 && /^long_context is set, and is no field/.test(listed[3]),
-      `the list has each line once, the Intake's first, then the run's own: ${JSON.stringify(listed)}`);
-    check(eqList(inLogOf(twice), listed) && at(twice, SETUP) > twice.lines.findIndex((l) => l.includes(listed[3])),
-      `the log has the same list, in the same order, before Setup: ${JSON.stringify(inLogOf(twice))}`);
-    const twiceReport = twice.calls.find((c) => c.key === 'director:report');
-    check(twiceReport && eqList(twiceReport.ins.assumptions, listed), 'and the report is given that list');
-    // A run that stops at its questions has said them too, and its record holds the same list.
-    const stops = await run({ ...wants, stress: true }, { 'intake:define': (ins) => ({ status: 'needs_input', assumptions: ['Setup picks free GPUs'],
-      questions: [{ field: 'model_path', question: 'Which model?', why: 'w' }],
-      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '' } }) });
-    check(stops.result.status === 'needs_input' && eqList(stops.result.assumptions, ['Setup picks free GPUs'])
-      && stops.lines.filter((l) => l === '[inferpilot] the Intake assumes: Setup picks free GPUs').length === 1,
-      `a run that stops at its questions has the list in its log and its record: ${JSON.stringify(stops.result.assumptions)}`);
-    // Nor does the caller's word on the gate hide another question of the Intake's.
-    const twoGaps = await run({ ...wants, stress: true }, { 'intake:define': (ins) => ({ status: 'needs_input',
-      questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'w' }, { field: 'model_path', question: 'Which model?', why: 'w' }],
-      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '' } }) });
-    check(asks(twoGaps, 'model_path') && !asks(twoGaps, 'stress'), `its other questions stand: ${fields(twoGaps)}`);
-    const intakeDoc = readFileSync(path.join(INFERPILOT, 'roles', 'intake.md'), 'utf8').replace(/\s+/g, ' ');
-    check(intakeDoc.includes('Not where `given` or `answers` has `stress`: the caller has said, and the question is not put against that word')
-      && intakeDoc.includes('Say in `assumptions` then that the long-context test the request asks for is not run, with the script it names'),
-      'the Intake is told not to ask against the caller\'s word on the gate, and to say then what is not run');
-    // The caller's own word still decides over all of it, either way.
-    for (const [stress, want] of [[true, true], [false, false]]) {
-      const r = await run({ request: 'port this PR', mode: 'feature', task: 't', stability: true, stress }, reads(!want));
-      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
-      check(r.result.status !== 'needs_input' && v && v.ins.stress === want, `the caller's stress ${stress} decides, whatever the Intake returns: ${r.result.status}, stress ${v && v.ins.stress}`);
-    }
-  }],
-  ['arguments: a long_context_script a definition still names is not run, and the run says so', async () => {
-    // G3 is one test, the client kept up on long prompts: there is no long-context test beside it, and the script of
-    // one is no field any more. A definition that names it all the same is not left to find out: the run says, in
-    // its log and among the assumptions its report lists, that the script is not run. It asks nothing on the
-    // script's account, which never turned a gate on.
-    const fields = (r) => (r.result.questions || []).map((q) => q.field);
-    const NOTE = /^long_context_script is not run: it is no field of the task definition any more\. G3, the workload stress test, is one test/;
-    const said = (r) => (r.result.assumptions || []).filter((a) => NOTE.test(a));
-    const logged = (r) => r.lines.filter((l) => /^\[inferpilot\] long_context_script is not run/.test(l));
-    const gone = (c) => Object.keys((c && c.ins) || {}).filter((k) => k === 'long_context_script');
-    for (const mode of ['feature', 'issue', 'ci', 'perf']) {
-      for (const stress of [true, false, undefined]) {
-        const r = await run({ mode, task: 't', server_script: '/s/server.sh', ...(stress === undefined ? {} : { stress }), long_context_script: '/s/niah.sh' });
+      for (const [stress, want] of [[undefined, false], [true, true], ['false', false]]) {
+        const r = await run({ mode, task: 't', ...SCRIPTS, ...old, ...(stress === undefined ? {} : { stress }) });
         const ve = r.calls.find((c) => c.key === 'verify_engineer:verify');
-        check(r.result.status !== 'needs_input' && ve && ve.ins.stress === (stress === true) && r.calls.every((c) => !gone(c).length),
-          `${mode}, stress ${stress}: the script asks nothing, turns no gate on and reaches no role: ${fields(r)}, stress ${ve && ve.ins.stress}`);
-        check(said(r).length === 1 && logged(r).length === 1 && !('long_context_script' in r.result.task_def),
-          `${mode}, stress ${stress}: the run says once that it is not run, in its log and its assumptions, and records no such field: `
-          + `${JSON.stringify(r.result.assumptions)}, ${logged(r).length} line(s)`);
-        const rep = r.calls.find((c) => c.key === 'director:report');
-        check(rep && (rep.ins.assumptions || []).some((a) => NOTE.test(a)), `${mode}, stress ${stress}: the report is given the sentence`);
+        check(r.result.status !== 'needs_input' && ve && ve.ins.stress === want,
+          `${mode}, stress ${JSON.stringify(stress)}: the old fields ask nothing and turn nothing on: ${r.result.status} ${fields(r)}, stress ${ve && ve.ins.stress}`);
+        check(r.calls.every((c) => !Object.keys(c.ins).some((k) => OLD.test(k))) && !Object.keys(r.result.task_def).some((k) => OLD.test(k))
+          && !(r.result.assumptions || []).some((a) => OLD.test(a)) && !r.lines.some((l) => /^\[inferpilot\] /.test(l) && OLD.test(l)),
+          `${mode}, stress ${JSON.stringify(stress)}: no role, no record and no line of the run has an old field: ${JSON.stringify(r.result.task_def)}`);
       }
     }
-    // As an answer it is named as well; a value that names no script (nothing, blanks, false) is no script named.
-    const answered = await run({ mode: 'feature', task: 't', stress: true, answers: { long_context_script: '/s/niah.sh' } });
-    check(answered.result.status === 'ready_for_review' && said(answered).length === 1, `named as an answer, it is said too: ${JSON.stringify(answered.result.assumptions)}`);
-    for (const value of ['', '   ', false, 'false', null]) {
-      const r = await run({ mode: 'feature', task: 't', stress: true, long_context_script: value });
-      check(r.result.status === 'ready_for_review' && !said(r).length && !logged(r).length, `${JSON.stringify(value)} names no script, and nothing is said: ${JSON.stringify(r.result.assumptions)}`);
-    }
-    const plain = await run({ mode: 'feature', task: 't', stress: true });
-    check(!said(plain).length && !logged(plain).length, `a definition that names none is told nothing: ${JSON.stringify(plain.result.assumptions)}`);
-    // Through the Intake the sentence comes after the Intake's own assumptions, whoever named the script: the
-    // caller, or the Intake in the definition it returns, which is dropped with every field beyond the task's.
-    const intake = (def) => ({ 'intake:define': () => ({ status: 'ready', questions: [], assumptions: ['Setup picks free GPUs'], task_def: { mode: 'feature', task: 't', stress: true, ...def } }) });
-    const request = { request: 'port this PR and run the workload stress test', mode: 'feature', task: 't' };
-    for (const [who, r] of [['the caller', await run({ ...request, long_context_script: '/s/niah.sh' }, intake({}))],
-      ['the Intake', await run(request, intake({ long_context_script: '/s/niah.sh' }))]]) {
-      check(r.result.status === 'ready_for_review' && r.result.assumptions.length === 2 && r.result.assumptions[0] === 'Setup picks free GPUs'
-        && said(r).length === 1 && logged(r).length === 1 && r.calls.every((c) => c.key === 'intake:define' || !gone(c).length),
-        `named by ${who}, the sentence joins the Intake's assumptions: ${JSON.stringify(r.result.assumptions)}`);
-    }
-    const none = await run(request, intake({}));
-    check(eqList(none.result.assumptions, ['Setup picks free GPUs']), `and nothing is added where none is named: ${JSON.stringify(none.result.assumptions)}`);
-    // Where the definition also sets a field of the gates before G3, the question about the gate says what becomes
-    // of the script, and the result that asks carries the sentence too.
-    const stopped = await run({ mode: 'feature', task: 't', long_context: true, long_context_script: '/s/niah.sh' });
-    const q = (stopped.result.questions || []).find((x) => x.field === 'stress') || {};
-    check(asks(stopped, 'stress') && eqList(fields(stopped), ['stress'])
-      && /are one test now, which stress turns on, and the long_context_script the definition names is not run$/.test(q.why || '') && said(stopped).length === 1,
-      `asked about the gate, the user reads that the script is not run: ${JSON.stringify(q.why)}`);
-    const yes = await run({ mode: 'feature', task: 't', long_context: true, long_context_script: '/s/niah.sh', answers: { stress: true } });
-    const yv = yes.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(yes.result.status === 'ready_for_review' && yv && yv.ins.stress === true && !gone(yv).length && said(yes).length === 1,
-      `answered true, the gate runs as the one test, and the script is still not run: ${yes.result.status}, ${JSON.stringify(yes.result.assumptions)}`);
+    // Nor does a run that stops at its questions hand one on, or one the Intake returns reach the definition.
+    const asked = await run({ mode: 'feature', task: 't', model_path: '', ...old });
+    const again = (asked.result.next || {}).rerun_with || {};
+    check(asked.result.status === 'needs_input' && !fields(asked).includes('stress') && !Object.keys(again).some((k) => OLD.test(k))
+      && !Object.keys(again.answers || {}).some((k) => OLD.test(k)),
+      `a run that asks for something else asks nothing of the old fields, and hands none on: ${fields(asked)}, ${JSON.stringify(again)}`);
+    const returned = await run({ request: 'port this PR', mode: 'feature', task: 't' }, {
+      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stability: true, long_context: true, long_context_script: '/s/niah.sh' } }),
+    });
+    const rv = returned.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(returned.result.status !== 'needs_input' && rv && rv.ins.stress === false && !Object.keys(returned.result.task_def).some((k) => OLD.test(k)),
+      `an old field the Intake returns is dropped with every field beyond the task's: ${returned.result.status}, ${JSON.stringify(returned.result.task_def)}`);
+    // The script, the documents and the Intake's instructions name none of them.
+    const src = readFileSync(SCRIPT, 'utf8');
+    check(!/long_context|stability:|\.stability\b|'stability'/.test(src), 'inferpilot.js reads no field of the gates before G3');
   }],
   ['intake: a complete definition starts without it', async () => {
     const r = await run({ mode: 'issue', task: 'i' });
@@ -6470,6 +6210,68 @@ const scenarios = [
     const reads = await run({ request: 'port this PR and run the workload stress test', mode: 'feature', task: 't' }, {
       'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', stress: 'true' } }) });
     check(reads.result.task_def.stress === true, `the Intake's "true" is recorded as true: ${JSON.stringify(reads.result.task_def.stress)}`);
+  }],
+  ['intake: stress is the user\'s to set or the Intake\'s to read from a request, a stress test or a long-context test, and what the Intake assumed is in the log before anything starts', async () => {
+    // G3 is one test, and one field turns it on. The user sets it, or the Intake reads it from the words of the
+    // request: a stress test (压测), a long-context test (长上下文测试), a stability or soak run all ask for it.
+    const reads = (stress, assumptions) => ({ 'intake:define': (ins) => ({ status: 'ready', questions: [], ...(assumptions ? { assumptions } : {}),
+      task_def: { ...ins.given, mode: ins.given.mode || 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', ...(stress === undefined ? {} : { stress }) } }) });
+    const at = (r, re) => r.lines.findIndex((l) => re.test(l));
+    const SETUP = /^=== PHASE.*: Setup ===/;
+    const assumed = (r) => r.lines.filter((l) => l.startsWith('[inferpilot] the Intake assumes: ')).map((l) => l.slice('[inferpilot] the Intake assumes: '.length));
+    const reported = (r) => (r.calls.find((c) => c.key === 'director:report') || { ins: {} }).ins.assumptions;
+    for (const request of ['把这个 PR 移植过来，并做压测', '移植这个 PR，再跑一下长上下文测试', 'port this PR and run a long-context test', 'port this PR and soak it']) {
+      const words = `stress is on: read from the request ("${request}")`;
+      const r = await run({ request, mode: 'feature' }, reads(true, [words]));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status === 'ready_for_review' && v && v.ins.stress === true && r.result.task_def.stress === true,
+        `"${request}": the Intake's reading turns G3 on: ${r.result.status}, stress ${v && v.ins.stress}`);
+      // A load of more than two days is in the log, with the words it was read from, before anything starts.
+      check(eqList(assumed(r), [words]) && at(r, SETUP) > r.lines.indexOf(`[inferpilot] the Intake assumes: ${words}`)
+        && eqList(r.result.assumptions, [words]) && eqList(reported(r), [words]),
+        `"${request}": what the Intake assumed is in the log before Setup, and in the result and the report: ${JSON.stringify(assumed(r))}`);
+    }
+    // The caller's own word decides, whatever the Intake reads: as a field, or as an answer.
+    for (const [said, want] of [[{ stress: false }, false], [{ answers: { stress: 'false' } }, false], [{ stress: true }, true], [{ answers: { stress: ' TRUE ' } }, true]]) {
+      const r = await run({ request: 'port this PR and run a long-context test', mode: 'feature', ...said }, reads(!want));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status !== 'needs_input' && v && v.ins.stress === want && r.result.task_def.stress === want,
+        `the caller's ${JSON.stringify(said)} decides, whatever the Intake returns: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
+    // Without a request the Intake has no words to read the gate from: what it returns of it is on nobody's word,
+    // and is not taken. (The Intake runs here because the definition is not complete without it.) The caller's own
+    // field turns the gate on there as anywhere.
+    for (const value of [true, 'true']) {
+      const r = await run({ mode: 'issue', task: 't', client_script: '' }, reads(value));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.keys.includes('intake:define') && r.result.status !== 'needs_input' && v && v.ins.stress === false && !('stress' in r.result.task_def),
+        `without a request, the Intake's stress ${JSON.stringify(value)} turns nothing on: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
+    const own = await run({ mode: 'issue', task: 't', client_script: '', stress: true }, reads(undefined));
+    const ov = own.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(own.keys.includes('intake:define') && ov && ov.ins.stress === true, `and the caller's own field does: ${own.result.status}, stress ${ov && ov.ins.stress}`);
+    // The list has each line once: an assumption given twice, or with blanks around it, is one line, and a blank none.
+    const listed = ['Setup picks free GPUs', 'framework=sglang (default)'];
+    const twice = await run({ request: 'port this PR', mode: 'feature' },
+      reads(undefined, ['Setup picks free GPUs', ' Setup picks free GPUs ', '', 'framework=sglang (default)', 'Setup picks free GPUs']));
+    check(eqList(twice.result.assumptions, listed) && eqList(assumed(twice), listed) && eqList(reported(twice), listed),
+      `the log, the result and the report have one list, each line once: ${JSON.stringify(assumed(twice))}`);
+    // A run that stops at its questions has said the list too, and its record holds it.
+    const stops = await run({ request: 'port this PR', mode: 'feature' }, { 'intake:define': (ins) => ({ status: 'needs_input', assumptions: ['Setup picks free GPUs'],
+      questions: [{ field: 'model_path', question: 'Which model?', why: 'w' }],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '' } }) });
+    check(stops.result.status === 'needs_input' && eqList(stops.result.assumptions, ['Setup picks free GPUs']) && eqList(assumed(stops), ['Setup picks free GPUs']),
+      `a run that stops at its questions has the list in its log and its record: ${JSON.stringify(stops.result.assumptions)}`);
+    // A definition that starts without the Intake has no such line.
+    const direct = await run({ mode: 'feature', task: 't', stress: true });
+    check(!direct.keys.includes('intake:define') && !assumed(direct).length && !(direct.result.assumptions || []).length,
+      `a definition that needs no Intake has no assumption of the Intake's: ${JSON.stringify(direct.result.assumptions)}`);
+    const doc = readFileSync(path.join(INFERPILOT, 'roles', 'intake.md'), 'utf8').replace(/\s+/g, ' ');
+    check(doc.includes('a stress test (压测, workload 压测), a long-context test (长上下文测试), a stability or soak run')
+      && doc.includes('Where you read it from the request, say in `assumptions` which words you read it from')
+      && doc.includes('A `stress` the caller gave, as a field or as an answer, is the definition\'s: leave it as it is')
+      && doc.includes('Without a request there is nothing to read it from: leave it out, since what you return of it then is not taken'),
+      'the Intake is told which words ask for the gate, to say which it read, and whose word stands');
   }],
   ['intake: a request outside InferPilot is rejected with what to do instead', async () => {
     const r = await run({ request: 'push my branch and comment on the PR' }, {

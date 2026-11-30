@@ -77,27 +77,23 @@ nowhere, whatever the request says of a stop.
      a context length, thinking off. Only what the request states; the feature's source and the
      templates fill the rest at Setup. The accuracy sets come from `goal`, never from here.
    - `stress`: `true` only when the request or an answer asks, in whatever words, for the workload
-     stress test (G3): a stress test of the workload (workload 压测), or a stability, soak or
-     long-context stress run of more than 48 hours. It is off by default and never follows from the
-     kind of change (`knowledge/validation_doctrine.md`). Without a request there is nothing to read
-     it from: leave it out, since what you return of it then is not taken, and the field or the
-     answer the caller gave is the definition's. It is a field of its own, so a `goal` the
-     caller gave does not drop what the request asked. G3 keeps the task's performance test running
-     against one server, on long prompts, and the user who asks for it says what it keeps up: with
-     `stress` on, a task without a `server_script` or without a `client_script` is asked for it, in
-     any mode. An issue's or a ci task's question offers no `template` (a feature and a perf task
-     name both scripts anyway, by their mode). A task that names InferPilot's client all the same
-     (`client_script: template`) is asked for the `workload` it runs.
-   - `long_context`, `stability` and `long_context_script` were the fields of the two gates G3 was,
-     and are fields no longer: never set one. G3 is one test, long prompts kept up for more than 48
-     hours, and runs no long-context test beside it. A request that asks for a long-context test,
-     with a script of its own or without one, asks for a test InferPilot no longer runs, and G3 is
-     what comes nearest: ask whether the run should include G3 (`stress`), and say in the question
-     that it keeps the client up for more than 48 hours and runs no test of the request's own. Not
-     where `given` or `answers` has `stress`: the caller has said, and the question is not put
-     against that word. Say in `assumptions` then that the long-context test the request asks for is
-     not run, with the script it names: the run says your assumptions in its log before anything
-     starts and its report lists them, and nothing else of the run would say so.
+     stress test (G3): a stress test (压测, workload 压测), a long-context test (长上下文测试), a
+     stability or soak run. They are one test, the task's client on long prompts kept up for more
+     than 48 hours against one server, and the one field turns it on. Where you read it from the
+     request, say in `assumptions` which words you read it from: the run says your assumptions in
+     its log before anything starts, so a load of more than two days is seen before it begins. A
+     `stress` the caller gave, as a field or as an answer, is the definition's: leave it as it is.
+     It is off by default and never follows from the kind of change
+     (`knowledge/validation_doctrine.md`). Without a request there is nothing to read it from: leave
+     it out, since what you return of it then is not taken. It is a field of its own, so a `goal`
+     the caller gave does not drop what the request asked. G3 keeps the task's performance test
+     running against one server, on long prompts, and the user who asks for it says what it keeps
+     up: with `stress` on, a task without a `server_script` or without a `client_script` is asked
+     for it, in any mode. An issue's or a ci task's question offers no `template` (a feature and a
+     perf task name both scripts anyway, by their mode). A task that names InferPilot's client all
+     the same (`client_script: template`) is asked for the `workload` it runs. G3 runs that client
+     and no other test: where the request names a script of its own for such a test, say in
+     `assumptions` that no gate runs it.
    - feature skills (feature mode): `python3 <inferpilot_dir>/scripts/find_skill.py "<request, task title>"`;
      list each candidate in `assumptions` as `feature skill candidate: <id> (<status>)`. The director
      makes the choice at Spec.
