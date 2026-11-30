@@ -163,7 +163,7 @@ const TASK_DEF = S({
   kernel_backend_dir: str,
   kernel_backend_command: str,
   // set only when the request asks for the gate: true or false, as a word too; any other value ("yes", 1)
-  // is asked for again, since on() would read it as off and the run would leave the gate out
+  // is asked for again, since it would be read as off and the run would leave the gate out
   stress: { enum: [true, false, 'true', 'false', ''] },
 });
 const INTAKE = S({
@@ -210,6 +210,11 @@ const modelWord = (v) => {
 // to correct Setup, which judges by the model's files and the command that serves it.
 const callersModelWord = (raw) => (modelWord(raw.text_model) === null ? modelWord(asObject(raw.answers).text_model)
   : modelWord(raw.text_model));
+// The task's word on G3 (stress), read as that word is: true or false, as a boolean or as the word with blanks
+// around it, and null for anything else. One reading for the check of the definition, for the questions that
+// follow from the gate and for the gate itself: " true " is on wherever it is read, and a list or an object
+// that reads "true" once it is made a string turns nothing on.
+const stressWord = modelWord;
 // The pull requests a task names for the run to apply (apply_prs), as the words they were given in. The user's
 // word is what the caller gave: the field or, where the field is blank, the answer. What the Intake read into a
 // request is its reading, not that word (existingFix).
@@ -292,8 +297,9 @@ const OUTPUTS_ASK = "Which script compares the model's outputs for G2 (absolute 
   + 'no template for it.';
 
 // What a definition still lacks before its mode can start; every gap is a question for the user.
-// `retired`: the fields of the gates before G3 that the caller still sets (retiredGateFields); `script`: the
-// definition still names the long-context test of the gate before (RETIRED_SCRIPT).
+// `retired`: the fields of the gates before G3 that the definition still sets (retiredGateFields) and that no
+// word of the user's on the gate has settled (intakeStage); `script`: the definition still names the
+// long-context test of the gate before (RETIRED_SCRIPT).
 function missingFields(a, retired = [], script = false) {
   const qs = [];
   const ask = (field, question, why, options) => qs.push({ field, question, why, ...(options ? { options } : {}) });
@@ -341,25 +347,29 @@ function missingFields(a, retired = [], script = false) {
       + 'lengths, concurrency)?',
       `client_script is ${TEMPLATE}: InferPilot's serving benchmark runs the task's workload, and the task ${lacks}`);
   }
-  // A gate's field the caller set to anything but true or false would leave the gate out without a word.
-  const asked = (v) => String(v).trim().toLowerCase();
-  // So would the user's word on what the model is: read as nothing, it would leave Setup's word standing.
+  // The user's word on what the model is, set to anything but true or false, would be read as nothing, and leave
+  // Setup's word standing.
   if (BEFORE_A_FIX[mode] && a.text_model != null && a.text_model !== '' && modelWord(a.text_model) === null) {
     ask('text_model', 'Does the model answer text questions (true), or is it one that answers none, a diffusion, speech or embedding '
       + 'model (false)?', `text_model takes true or false, and ${JSON.stringify(a.text_model)} is neither: Setup's word on the model would stand`,
     ['true', 'false']);
   }
+  // So with the gate's field: set to anything but true or false, it would leave the gate out without a word. It is
+  // read one way wherever it is read (stressWord): by this check, by the questions below and by the gate itself
+  // (STRESS). A value the check let through and the gate read another way would leave G3 out in silence, or run
+  // its two days on no word of the user's.
+  const stress = stressWord(a.stress);
   const stressGate = 'G3, the workload stress test (one long-context stress test: the client_script, on long prompts, run back to back '
     + 'for more than 48 hours against one server)';
-  const stressSaid = a.stress != null && a.stress !== '';
-  if (stressSaid && !['true', 'false'].includes(asked(a.stress))) {
+  if (a.stress != null && a.stress !== '' && stress === null) {
     ask('stress', `Should the run include ${stressGate}?`,
       `stress takes true or false, and ${JSON.stringify(a.stress)} is neither: the run would leave the gate out`, ['true', 'false']);
-  } else if (mode !== 'scan' && !stressSaid && retired.length) {
+  } else if (mode !== 'scan' && retired.length) {
     // Long context and stability were two gates, each with a field of its own, and are one test now. A definition
     // written for them still sets long_context or stability. Read as nothing, the field would leave the gate out
     // without a word. Read as stress, it would give a task that asked for its long-context test alone a load of
-    // more than two days, and no such test. So neither is read, and the run asks which the user wants.
+    // more than two days, and no such test. So neither is read, and the run asks which the user wants, until a
+    // word that is the user's settles it (intakeStage: `retired` holds the fields that still wait for one).
     const one = retired.length === 1;
     ask('stress', `Should the run include ${stressGate}?`,
       `${retired.join(' and ')} ${one ? 'is' : 'are'} set, and ${one ? 'is no field' : 'are no fields'} of the task definition any more: long `
@@ -375,7 +385,7 @@ function missingFields(a, retired = [], script = false) {
   // server that test runs against and the client that runs it. A feature and a perf task are asked for both above;
   // an issue or a ci task is asked here: for the server on G3's account, for the client on G3's or on G5's. No
   // template is offered for either.
-  const g3 = (mode === 'issue' || mode === 'ci') && asked(a.stress) === 'true';
+  const g3 = (mode === 'issue' || mode === 'ci') && stress === true;
   if (g3 && !a.server_script) {
     ask('server_script', 'Which script starts the server that G3 keeps up for more than 48 hours (absolute path)? It must pass '
       + '--port $PORT and $EXTRA_ARGS to the server.',
@@ -449,31 +459,44 @@ async function intakeStage(raw) {
   // long-context test such a definition names is not run, with the gate on or off: the run says so, in its log
   // and among the assumptions its report lists, rather than leave the script out without a word.
   const retired = retiredGateFields(raw);
+  // Whose word on the gate settles what such a field leaves open. The caller's own: stress as a field or as an
+  // answer, on or off. Or the Intake's that the request asks for the gate (def: its reading of a request; its
+  // word without one is not taken at all, below). Not the Intake's word that the gate is off: the old fields
+  // never reach the Intake, so what it returns then is a default. Taken for the user's, it would leave the gate
+  // out without a question.
+  const callers = { ...answers, ...given };
+  const open = (fields, def) => (callers.stress != null || stressWord((def || {}).stress) === true ? [] : fields);
   const named = (def) => retiredGateFields(def || {}, [RETIRED_SCRIPT]).length > 0;
   const unread = (def) => (named(raw) || named(def)
     ? [`${RETIRED_SCRIPT} is not run: it is no field of the task definition any more. G3, the workload stress test, is one test, the `
       + 'client_script on long prompts run back to back for more than 48 hours, and has no long-context test beside it']
     : []);
   const tell = (lines) => lines.forEach((line) => log(`[inferpilot] ${line}`));
-  if (!request && missingFields({ ...answers, ...given }, retired, named(raw)).length === 0) {
+  if (!request && missingFields(callers, open(retired), named(raw)).length === 0) {
     tell(unread());
-    return { args: { ...raw, ...answers, ...given }, assumptions: unread() };
+    return { args: { ...raw, ...callers }, assumptions: unread() };
   }
   enter('Intake');
   const res = await call('intake', 'define', { request, given, answers, inferpilot_dir: INFERPILOT }, INTAKE, 'intake');
   // What the Intake returns is its reading, and the user's word on the model (text_model) is not its to give:
   // taken from its definition, the word would go into the run's record, and from there into a follow-up or a
   // rerun as the caller's own.
-  const merged = { ...(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {}), ...answers, ...given };
+  const read = res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {};
   // Nor does the Intake ask against that word. With the caller's word that the model answers text questions, a
   // question for its output comparison is not put: an Intake that takes the model for another kind, as Setup
   // did, would stop the run before Setup hears the word.
   const asked = (res && res.status === 'needs_input' ? (res.questions || []) : [])
     .filter((q) => !(callersModelWord(raw) === true && q && q.field === 'output_script'));
+  // G3 is not the Intake's to turn on where it has no request to read: stress is set only when the request or an
+  // answer asks for the gate, and an answer is the caller's, which wins. What the Intake returns of it without a
+  // request is on nobody's word, and is not taken: the gate's two days start on the user's alone.
+  if (!request) delete read.stress;
+  const merged = { ...read, ...callers };
   // The Intake's reading may name a field of the gates before G3 as well (a request written for them). What it
-  // returns beyond the task's fields is dropped, and the gate would go with it: asked about like the caller's.
-  // So with the script of a long-context test that it returns: said to be one the run does not run.
-  const old = [...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])];
+  // returns beyond the task's fields is dropped, and the gate would go with it: asked about like the caller's,
+  // until a word that settles the gate is there (open). So with the script of a long-context test that it
+  // returns: said to be one the run does not run.
+  const old = open([...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])], read);
   const script = unread(res && res.task_def);
   tell(script);
   const questions = [...asked, ...missingFields(merged, old, script.length > 0).filter((q) => !asked.some((a) => a.field === q.field))];
@@ -539,8 +562,9 @@ const MODEL_WORD = callersModelWord(RAW);
 // answers none: the run then asks for no output comparison, on the word alone, and Verify holds it to gsm8k.
 let wordAgainstSetup = false;
 // The correctness gate that takes days, off unless the task asks for it: G3, the workload stress test, one
-// long-context load of more than 48 hours (the task's client on long prompts: validation_doctrine.md).
-const STRESS = on(A.stress);
+// long-context load of more than 48 hours (the task's client on long prompts: validation_doctrine.md). On only
+// for the word the check of the definition read as true (stressWord, missingFields).
+const STRESS = stressWord(A.stress) === true;
 // One task per machine (scripts/run_lock.py): a run that wrote nothing in its run directory for twice
 // its longest agent call, one given the most time it can get, has died, and its lock may be taken over.
 // With stress on that call is a Verify round with G3, unless the user gave a timeout: that stays the limit.
@@ -907,6 +931,9 @@ const DESIGN = S({
   needs_human_review: bool,
   perf_claim: str, // required, '' for none: a resumed run measures exactly this claim
   perf_cost: bool, // the claim is a cost the user stated, as the spec has it
+  // approved_design: the rows of the approved spec or test plan for a gate the run no longer has (G3 as the
+  // task's long-context test, or the earlier G4), each as it is written there
+  legacy_gates: strs,
   summary: str,
 }, ['work_packages', 'gate_ok', 'perf_claim']);
 const TRIAGE = S({
@@ -3050,6 +3077,17 @@ async function runFeature() {
     for (const p of ['spec', 'recon', 'design']) STOPS_PASSED.add(p);
     enter('Design');
     const approved = await call('architect', 'design', inputs({ approved_design: true }), DESIGN);
+    // What a human approved is what the run verifies. A spec or a test plan approved before long context and
+    // stability became one test has criteria the run no longer verifies (G3 as the task's long-context test, a
+    // row for G4): Verify would run another test as G3 than the one approved, and no G4 at all. The run does not
+    // implement against them: it stops for a human to bring them to the gates as they are and approve them again.
+    const legacy = ((approved && approved.legacy_gates) || []).map((g) => String(g || '').trim()).filter(Boolean);
+    if (legacy.length) {
+      note('Design', 'fail', `the approved design has criteria for gates the run no longer has (${legacy.join('; ')}): long context and `
+        + 'stability are one test now, G3, the workload stress test, which stress turns on, and there is no G4. Bring the criteria of '
+        + `${C.spec_path} and the test plan of ${C.design_path} to the gates as they are, approve them again, and resume`);
+      return finish('blocked', 'Design');
+    }
     if (!approved || approved.gate_ok !== true || !(approved.work_packages || []).length) {
       note('Design', 'fail', approved ? (approved.summary || 'approved design has no usable work packages') : 'no design');
       return finish('blocked', 'Design');

@@ -1308,7 +1308,8 @@ class StressGateTest(unittest.TestCase):
     FLAG = "stress"
     RETIRED = ("long_context", "stability", "long_context_script")
     # What a paragraph that still names G4 says of it: that it was a gate, and is none.
-    GONE = re.compile(r"were (?:two gates(?:\*\*)?, )?G3 and G4|and no G4|the earlier G4|原来是两个门禁（G3 和 G4）")
+    GONE = re.compile(r"were (?:two gates(?:\*\*)?, )?G3 and G4|and no G4|there is no G4|the earlier G4|a row for G4|"
+                      r"原来是两个门禁（G3 和 G4）")
 
     @staticmethod
     def flat(path):
@@ -1327,8 +1328,16 @@ class StressGateTest(unittest.TestCase):
         self.assertIn("'%s'" % self.FLAG, keys, "inferpilot.js does not take %s" % self.FLAG)
         self.assertIn("\n  %s: { enum: [true, false, 'true', 'false', ''] }," % self.FLAG, intake,
                       "the intake's %s is not true or false: another word would be read as off" % self.FLAG)
-        self.assertIn("\nconst STRESS = on(A.%s);" % self.FLAG, src, "%s is not off unless the task sets it" % self.FLAG)
+        self.assertIn("\nconst STRESS = stressWord(A.%s) === true;" % self.FLAG, src, "%s is not off unless the task sets it" % self.FLAG)
         self.assertIn("\n  %s: STRESS,\n" % self.FLAG, src, "%s does not reach the roles" % self.FLAG)
+        # One reading of the field, for the check of the definition, for the questions that follow from the gate
+        # and for the gate: a word the check let through and the gate read another way (" true " as off, a list
+        # that reads "true" as on) would leave G3 out in silence, or run its two days on no word of the user's.
+        self.assertIn("\nconst stressWord = modelWord;\n", src, "the gate's field is not read as a word of the user's is")
+        self.assertIn("  const stress = stressWord(a.stress);\n", src, "the check of the definition reads the field another way")
+        self.assertEqual(len(re.findall(r"\b[Aa]\.stress\b", src)), 5,
+                         "the field is read somewhere else than by stressWord and the check for a value that is no word")
+        self.assertNotRegex(src, r"\bon\(\s*[Aa]\.stress\b", "the gate is turned on by another reading than the check's")
         self.assertIn("args.%s" % self.FLAG, src, "inferpilot.js's whenToUse does not name %s" % self.FLAG)
         for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
             self.assertIn(self.FLAG, table_names(text), "%s has no row for %s" % (name, self.FLAG))
@@ -1355,17 +1364,22 @@ class StressGateTest(unittest.TestCase):
                  "an old field that is off is asked about, or one set to another word than true is not"),
                 ("return fields.filter((k) => set(raw[k]) || set(answers[k]));", "an old field given as an answer is not seen"),
                 ("const retired = retiredGateFields(raw);\n", "the old fields the caller sets are not looked for"),
-                ("if (!request && missingFields({ ...answers, ...given }, retired, named(raw)).length === 0) {\n",
+                ("if (!request && missingFields(callers, open(retired), named(raw)).length === 0) {\n",
                  "a definition that is complete but for an old field starts without a question, the gate left out"),
                 # the Intake's reading can name one too, and what it returns beyond the task's fields is dropped
-                ("const old = [...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])];\n",
+                ("const old = open([...new Set([...retired, ...retiredGateFields((res && res.task_def) || {})])], read);\n",
                  "an old field the Intake returns is dropped without a question"),
                 ("...missingFields(merged, old, script.length > 0).filter(", "the check after the Intake does not see the old fields"),
-                # stress said, on or off, is the user's word: the old fields are asked about only without it
-                ("} else if (mode !== 'scan' && !stressSaid && retired.length) {\n",
-                 "an old field is not asked about, or is asked about where the task says stress itself, or in a scan")):
+                # the fields that still wait for a word of the user's on the gate are asked about, but for a scan
+                ("} else if (mode !== 'scan' && retired.length) {\n", "an old field is not asked about, or is asked about in a scan"),
+                # whose word settles them: the caller's own stress, on or off, or the Intake's that a request asks for
+                # the gate. Not the Intake's that it is off, nor any word of its without a request to read
+                ("const open = (fields, def) => (callers.stress != null || stressWord((def || {}).stress) === true ? [] : fields);",
+                 "an Intake's default settles what an old field leaves open, or the caller's own word does not"),
+                ("  if (!request) delete read.stress;\n  const merged = { ...read, ...callers };\n",
+                 "without a request to read, the Intake's word turns the gate on, or off")):
             self.assertIn(line, src, broken)
-        asked = re.search(r"\n  \} else if \(mode !== 'scan' && !stressSaid && retired\.length\) \{\n(.*?)\n  \}\n", src, re.S)
+        asked = re.search(r"\n  \} else if \(mode !== 'scan' && retired\.length\) \{\n(.*?)\n  \}\n", src, re.S)
         self.assertIsNotNone(asked)
         self.assertEqual(asked.group(1).count("ask('stress',"), 1, "the old fields are asked about as stress, once")
         self.assertIn("['true', 'false']", asked.group(1), "the question does not offer true and false")
@@ -1379,6 +1393,8 @@ class StressGateTest(unittest.TestCase):
                                                  "the gate (`stress`), and neither is read as `stress`"),
                 ("roles/intake.md", "`long_context`, `stability` and `long_context_script` were the fields of the two gates G3 was, and are "
                                     "fields no longer: never set one"),
+                ("roles/intake.md", "Without a request there is nothing to read it from: leave it out, since what you return of it then is "
+                                    "not taken, and the field or the answer the caller gave is the definition's"),
                 ("README.md", "a definition that still sets one of the two is asked whether the run should include the gate"),
                 ("README.zh-CN.md", "任务定义里还设着这两个字段之一时，会问这次运行要不要包含这个门禁")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
@@ -1442,6 +1458,13 @@ class StressGateTest(unittest.TestCase):
         row = [line for line in spec.splitlines() if line.startswith("| G3 ")]
         self.assertEqual(len(row), 1, "the acceptance criteria of a feature have one row for G3")
         self.assertIn("on long prompts: the prompt and answer lengths it runs", row[0])
+        # Whether the feature engages on the task's load is what the row says of its coverage, not a threshold: a
+        # run on a client that does not engage it passes, and is reported as the server's stability alone.
+        gate, suite, threshold = [cell.strip() for cell in row[0].strip().strip("|").split("|")]
+        self.assertNotRegex(threshold, r"engage", "a G3 whose load does not engage the feature would fail, where the rule reports it")
+        self.assertIn("<whether the feature engages on that load: where it does not, G3 shows the server's stability, not the feature's "
+                      "long-context path>", suite)
+        self.assertTrue(threshold.startswith("no crash, hang, out-of-memory or failed request;"), threshold[:80])
 
     def test_a_long_context_script_a_definition_still_names_is_not_run_and_the_run_says_so(self):
         """Not left out without a word: the run says it in its log and among the assumptions its report lists,
@@ -1452,7 +1475,7 @@ class StressGateTest(unittest.TestCase):
                 ("const named = (def) => retiredGateFields(def || {}, [RETIRED_SCRIPT]).length > 0;",
                  "a script named as an answer, or one that names none, is not told apart"),
                 ("const unread = (def) => (named(raw) || named(def)\n", "a script the caller or the Intake names is not said to be one the run does not run"),
-                ("    tell(unread());\n    return { args: { ...raw, ...answers, ...given }, assumptions: unread() };\n",
+                ("    tell(unread());\n    return { args: { ...raw, ...callers }, assumptions: unread() };\n",
                  "a definition that starts without the Intake is not told, or the report is not"),
                 ("  const script = unread(res && res.task_def);\n  tell(script);\n", "a script the Intake returns is dropped without a word"),
                 ("const assumptions = [...((res && res.assumptions) || []), ...script];", "the sentence does not reach the report, or takes the "
@@ -1468,6 +1491,77 @@ class StressGateTest(unittest.TestCase):
         use = re.search(r"\n  whenToUse: '(.*)',\n", src).group(1)
         self.assertIn("while a long_context_script it names is no longer run", use, "whenToUse does not tell the caller what becomes of the script")
         self.assertNotIn("args.long_context_script", use, "whenToUse still offers the script as an argument")
+
+    def test_a_design_approved_for_the_gates_before_g3_is_not_implemented_against(self):
+        """A run that resumes an approved design (resume_from) verifies what was approved. Criteria written for
+        G3 as the task's long-context test, or for a G4, are ones Verify no longer runs: the architect names
+        them, and the run stops at Design for a human to bring them to the gates as they are."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        design = re.search(r"\nconst DESIGN = S\(\{(.*?)\n\}, \[", src, re.S).group(1)
+        self.assertIn("\n  legacy_gates: strs,\n", design, "the architect has nowhere to name the rows")
+        resumed = re.search(r"\n  if \(RESUME === 'implement'\) \{\n(.*?)\n  \}\n\n  enter\('Spec'\);", src, re.S)
+        self.assertIsNotNone(resumed)
+        for line, broken in (
+                ("const legacy = ((approved && approved.legacy_gates) || []).map((g) => String(g || '').trim()).filter(Boolean);\n"
+                 "    if (legacy.length) {\n", "the rows the architect names are not looked at"),
+                # the stop says which rows, and what a human does with them
+                ("note('Design', 'fail', `the approved design has criteria for gates the run no longer has (${legacy.join('; ')}): long "
+                 "context and ", "the stop does not name the rows it stops for"),
+                ("which stress turns on, and there is no G4. Bring the criteria of '\n"
+                 "        + `${C.spec_path} and the test plan of ${C.design_path} to the gates as they are, approve them again, and resume`);\n",
+                 "the stop does not say what a human does with the criteria"),
+                ("approve them again, and resume`);\n      return finish('blocked', 'Design');\n    }\n"
+                 "    if (!approved || approved.gate_ok !== true",
+                 "the run goes on to implement against criteria it does not verify, or the stop comes after the gate of the design")):
+            self.assertIn(line, resumed.group(1), broken)
+        self.assertLess(resumed.group(1).index("if (legacy.length) {"), resumed.group(1).index("return deliver("),
+                        "the packages are delivered before the criteria are looked at")
+        for path, said in (
+                ("roles/architect.md", "What was approved is also what the run verifies"),
+                ("roles/architect.md", "has criteria the run no longer verifies: G3 as the task's long-context test, a row for G4"),
+                ("roles/architect.md", "return each such row in `legacy_gates`, as it is written there, with `gate_ok` false"),
+                # a gate the approved spec did not ask for has no criterion to lose: such a row stops nothing
+                ("roles/architect.md", "A row that only says its gate is not run (`not run: not asked`) asks for no test, and is none of them"),
+                ("templates/task_definition.md", "A run that resumes a design approved for the two gates (`resume_from`) stops at Design where "
+                                                 "its spec or its test plan still has a test for one of them"),
+                ("README.md", "A design approved while long context and stability were two gates, whose spec or test plan still has a test "
+                              "for one of them, stops at Design again"),
+                ("README.zh-CN.md", "spec 或测试计划里还留着其中某个门禁的测试，运行会再次停在 Design"),
+                ("roles/architect.md", "a human brings the criteria to the gates as they are, with G3 as the workload stress test or "
+                                       "`not run: not asked`, and approves them again"),
+                ("knowledge/validation_doctrine.md", "a run that resumes it (`resume_from`) and finds criteria for those two gates in its spec "
+                                                     "or its test plan stops at Design, before it implements against criteria it would not "
+                                                     "verify")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_feature_skill_gives_g3_only_the_load_of_more_than_48_hours(self):
+        """A skill written for the gates before G3 has short stress loads (a reproducer of two rounds, a set of
+        prompts run a few times). They are regressions worth keeping, and no G3: a row or a status that gives
+        one as G3's result claims a gate that was never run."""
+        skills = sorted((ROOT / "knowledge" / "feature_skills").glob("*/SKILL.md"))
+        self.assertGreater(len(skills), 4, "the feature skills were not found")
+        rows = 0
+        for skill in skills:
+            name = str(skill.relative_to(ROOT))
+            for line in skill.read_text(encoding="utf-8").splitlines():
+                if not re.match(r"\| G3\b", line):
+                    continue
+                rows += 1
+                self.assertRegex(line, r"^\| G3 \| the task's client on long prompts at high concurrency, run back to back for more than "
+                                       r"48 hours \| ", "%s gives G3 another load than the gate's: %s" % (name, line[:160]))
+        self.assertGreaterEqual(rows, 3, "no feature skill has a row for G3")
+        dsv41 = self.flat("knowledge/feature_skills/dsv41-prefill-cp/SKILL.md")
+        for said in ("4. Stress regression: #44730's case",
+                     "These are short loads, not G3: the task's client kept up for more than 48 hours is a run of its own",
+                     "| stress regression (short loads, not G3) | WP 4's loads, and the same pattern on TP8 | not run on #43465; #44730 "
+                     "faulted without Fix 1 and ran clean with it |",
+                     "| G3 | the task's client on long prompts at high concurrency, run back to back for more than 48 hours | not run |"):
+            self.assertIn(said, dsv41)
+        self.assertIn("| stress runs of an earlier rule (short, not G3: the load of more than 48 hours has not been run) |",
+                      self.flat("knowledge/feature_skills/hisparse-v2/SKILL.md"))
+        index = (ROOT / "knowledge" / "feature_skills" / "index.yaml").read_text(encoding="utf-8")
+        self.assertNotRegex(index, r"G3 (?:known to fail|fails|passes|passed)", "the index gives a short load's result as G3's")
+        self.assertIn("# gates G2, G5; G0, G1, G3 not claimed; a short stress load faults without Fix 1 (#44730)", index)
 
     def test_there_is_no_g4_and_no_document_runs_one(self):
         """The number is given to no other gate, so that a record written before reads as it was written. What
@@ -1635,10 +1729,10 @@ class StressGateTest(unittest.TestCase):
             self.assertIn("scripts/stability.sh", self.flat(path), "%s does not name G3's script" % path)
         self.assertTrue((ROOT / "scripts" / "stability.sh").is_file())
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        self.assertIn("const g3 = (mode === 'issue' || mode === 'ci') && asked(a.stress) === 'true';", src,
+        self.assertIn("const g3 = (mode === 'issue' || mode === 'ci') && stress === true;", src,
                       "a feature and a perf task name their server and their client anyway: G3 asks an issue or a ci task")
         self.assertIn("if ((g3 || fixes) && !a.client_script) {", src, "stress is on without a client to run")
-        self.assertIn("if (stressSaid && !['true', 'false'].includes(asked(a.stress))) {\n    ask('stress',", src,
+        self.assertIn("if (a.stress != null && a.stress !== '' && stress === null) {\n    ask('stress',", src,
                       "a value of stress that is neither true nor false is not asked about")
 
     def test_with_stress_on_the_task_names_its_server_and_its_client_and_no_template_is_offered(self):

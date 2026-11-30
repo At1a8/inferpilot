@@ -1079,6 +1079,40 @@ const scenarios = [
       'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true }),
     });
     check(noClaim.result.status === 'blocked' && noClaim.result.stopped_at === 'Design', `a design that does not state its claim: ${noClaim.result.status}`);
+    // What a human approved is what the run verifies. A spec or a test plan written for the gates before G3 (G3 as
+    // the task's long-context test, a row for G4) has criteria the run no longer verifies: the architect names
+    // them, and the run stops at Design, before it implements against them, for a human to bring them to the
+    // gates as they are and approve them again. With stress on or off, and whatever the architect says of the
+    // packages: they are sound, and the criteria are not the run's.
+    const rows = ['feature_spec.md: | G3 long context | the task\'s long_context_script |', 'design.md: | G4 stability | soak, 2 h |'];
+    for (const [stress, ok] of [[true, true], [false, true], [true, false]]) {
+      const legacy = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress }, {
+        'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: ok, perf_claim: '+20% output tok/s at equal HBM',
+          legacy_gates: rows }),
+      });
+      const at = legacy.result.phases.find((p) => p.phase === 'Design') || {};
+      check(legacy.result.status === 'blocked' && legacy.result.stopped_at === 'Design' && !legacy.keys.includes('implementer:implement')
+        && !legacy.keys.includes('verify_engineer:verify'),
+        `criteria approved for the gates before G3 are not implemented against (stress ${stress}, gate_ok ${ok}): ${legacy.result.status} at ${legacy.result.stopped_at}`);
+      check(at.verdict === 'fail' && rows.every((row) => at.summary.includes(row)) && at.summary.includes('there is no G4')
+        && at.summary.includes(`Bring the criteria of ${RUN}/feature_spec.md and the test plan of ${RUN}/design.md to the gates as they are, approve them again, and resume`),
+        `the stop names the rows and what a human does with them: ${at.summary}`);
+      check(legacy.result.next.say.startsWith('Blocked at Design: the approved design has criteria for gates the run no longer has'),
+        `and the result says it first: ${legacy.result.next.say}`);
+    }
+    // A design without such a row goes on as before: an empty list, or blanks, name no row.
+    for (const legacyGates of [[], ['', '  '], undefined]) {
+      const fine = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress: true }, {
+        'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '+20% output tok/s at equal HBM',
+          ...(legacyGates ? { legacy_gates: legacyGates } : {}) }),
+      });
+      check(fine.result.status === 'ready_for_review' && fine.keys.includes('implementer:implement'),
+        `a design with no row of the gates before G3 is implemented: ${JSON.stringify(legacyGates)}, ${fine.result.status}`);
+    }
+    const doc = readFileSync(path.join(INFERPILOT, 'roles', 'architect.md'), 'utf8').replace(/\s+/g, ' ');
+    check(doc.includes('has criteria the run no longer verifies: G3 as the task\'s long-context test, a row for G4')
+      && doc.includes('return each such row in `legacy_gates`, as it is written there, with `gate_ok` false'),
+      'the architect is told what to return for a design approved under the gates before G3');
   }],
   ['agents: a timed-out call is not retried and goes on the attention list', async () => {
     const r = await run({ mode: 'feature', task: 't', agent_retries: 3, agent_timeout_ms: 100 }, {
@@ -5822,6 +5856,24 @@ const scenarios = [
     const g3offVerify = g3off.calls.find((c) => c.key === 'verify_engineer:verify');
     check(g3off.result.status !== 'needs_input' && g3offVerify && g3offVerify.ins.stress === false,
       `and false as a word starts it with the gate off: ${g3off.result.status}`);
+    // The gate reads its field as the check of the definition does. Blanks around the word change nothing: a word
+    // the check lets through and the gate reads as off would leave G3 out without a question.
+    for (const [value, want] of [[' true ', true], ['\ttrue\n', true], ['TRUE', true], [' False ', false], [true, true], [false, false]]) {
+      const r = await run({ mode: 'issue', task: 't', stress: value, server_script: '/s/server.sh' });
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status !== 'needs_input' && v && v.ins.stress === want,
+        `${JSON.stringify(value)} is ${want} for the check and for the gate alike: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
+    // So for the questions that follow from the gate: an issue with the gate on names its server.
+    const padded = await run({ mode: 'issue', task: 't', stress: ' true ' });
+    check(asks(padded, 'server_script') && !asks(padded, 'stress'), `" true " turns the gate on for the questions too: ${(padded.result.questions || []).map((q) => q.field)}`);
+    // A value that only reads "true" once it is made a string (a list, an object) is no word of the user's, and
+    // neither is a number: each is asked about, and turns nothing on.
+    for (const value of [['true'], { on: true }, 'yes', 1, 0, '  ', 'true false']) {
+      const r = await run({ mode: 'issue', task: 't', stress: value, server_script: '/s/server.sh' });
+      check(asks(r, 'stress') && (r.result.questions || []).filter((q) => q.field === 'stress').length === 1,
+        `${JSON.stringify(value)} is no word on the gate, and is asked about: ${r.result.status}`);
+    }
     const image = await run({ mode: 'issue', task: 't', framework_dir: '' });
     const setupIns = image.calls.find((c) => c.key === 'director:setup').ins;
     check(setupIns.framework_dir === '/sgl-workspace/sglang', `sglang defaults to the image's checkout: ${setupIns.framework_dir}`);
@@ -5982,6 +6034,33 @@ const scenarios = [
     });
     check(asks(intakeOld, 'stress') && eqList(fields(intakeOld), ['stress']) && !('stability' in intakeOld.result.task_def),
       `an old field in the Intake's definition is asked about, and is no part of the definition returned: ${fields(intakeOld)}`);
+    // The old fields never reach the Intake, so its word that the gate is off is a default, not the user's: it
+    // does not answer for a field the caller set. Only a word that is the user's settles the gate: the caller's
+    // own stress, or the Intake's that a request asks for it (above).
+    const reads = (stress) => ({ 'intake:define': (ins) => ({ status: 'ready', questions: [],
+      task_def: { ...ins.given, mode: ins.given.mode || 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', ...(stress === undefined ? {} : { stress }) } }) });
+    for (const value of [false, 'false', '', undefined]) {
+      const r = await run({ request: 'port this PR', mode: 'feature', task: 't', stability: true }, reads(value));
+      check(asks(r, 'stress') && eqList(fields(r), ['stress']), `with a request, the Intake's stress ${JSON.stringify(value)} does not answer for the old field: ${fields(r)}`);
+    }
+    // Where there is no request to read, the Intake's word on the gate is on nobody's word, on or off: it is not
+    // taken, and the question stands. (The Intake runs here because the definition is not complete without it.)
+    for (const value of [true, false]) {
+      const r = await run({ mode: 'issue', task: 't', stability: true, client_script: '' }, reads(value));
+      check(r.keys.includes('intake:define') && asks(r, 'stress') && eqList(fields(r), ['stress']) && !('stress' in r.result.task_def),
+        `without a request, the Intake's stress ${value} neither answers for the old field nor is taken: ${fields(r)}, ${JSON.stringify(r.result.task_def.stress)}`);
+    }
+    // Nor does it turn the gate on where no old field is set: G3's two days start on the user's word alone.
+    const unasked = await run({ mode: 'issue', task: 't', client_script: '' }, reads(true));
+    const uv = unasked.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(unasked.keys.includes('intake:define') && unasked.result.status !== 'needs_input' && uv && uv.ins.stress === false && !('stress' in unasked.result.task_def),
+      `without a request, the Intake's stress: true turns nothing on: ${unasked.result.status}, stress ${uv && uv.ins.stress}`);
+    // The caller's own word still decides over all of it, either way.
+    for (const [stress, want] of [[true, true], [false, false]]) {
+      const r = await run({ request: 'port this PR', mode: 'feature', task: 't', stability: true, stress }, reads(!want));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status !== 'needs_input' && v && v.ins.stress === want, `the caller's stress ${stress} decides, whatever the Intake returns: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
   }],
   ['arguments: a long_context_script a definition still names is not run, and the run says so', async () => {
     // G3 is one test, the client kept up on long prompts: there is no long-context test beside it, and the script of

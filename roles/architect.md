@@ -22,7 +22,15 @@ If `approved_design` is true, a human approved `design.md`: do not change it. Re
 work packages exactly as written (`gate_ok` true if they still satisfy the rules below), with
 `perf_claim` and `perf_cost` copied from `RUN_DIR/feature_spec.md` (an empty claim when it claims
 none; `perf_cost` true when the claim is a cost the user stated): the resumed run measures exactly
-that claim.
+that claim. What was approved is also what the run verifies. A spec or a test plan written before long
+context and stability became one test (`validation_doctrine.md`, *G3 is one test, where there were two
+gates*) has criteria the run no longer verifies: G3 as the task's long-context test, a row for G4. A
+row that only says its gate is not run (`not run: not asked`) asks for no test, and is none of them.
+Where `RUN_DIR/feature_spec.md` or the test plan of `design.md` has one, return each such row in
+`legacy_gates`, as it is written there, with `gate_ok` false. The run stops at Design, before it
+implements against them: a human brings the criteria to the gates as they are, with G3 as the workload
+stress test or `not run: not asked`, and approves them again. Without such a row, leave `legacy_gates`
+out.
 
 Otherwise complete `RUN_DIR/design.md` (`templates/design.md`) sections 4–11:
 

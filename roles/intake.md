@@ -79,7 +79,9 @@ nowhere, whatever the request says of a stop.
    - `stress`: `true` only when the request or an answer asks, in whatever words, for the workload
      stress test (G3): a stress test of the workload (workload 压测), or a stability, soak or
      long-context stress run of more than 48 hours. It is off by default and never follows from the
-     kind of change (`knowledge/validation_doctrine.md`). It is a field of its own, so a `goal` the
+     kind of change (`knowledge/validation_doctrine.md`). Without a request there is nothing to read
+     it from: leave it out, since what you return of it then is not taken, and the field or the
+     answer the caller gave is the definition's. It is a field of its own, so a `goal` the
      caller gave does not drop what the request asked. G3 keeps the task's performance test running
      against one server, on long prompts, and the user who asks for it says what it keeps up: with
      `stress` on, a task without a `server_script` or without a `client_script` is asked for it, in
@@ -89,9 +91,9 @@ nowhere, whatever the request says of a stop.
    - `long_context`, `stability` and `long_context_script` were the fields of the two gates G3 was,
      and are fields no longer: never set one. G3 is one test, long prompts kept up for more than 48
      hours, and runs no long-context test beside it. A request that asks for a long-context test,
-     with a script of its own or without one, has asked for what InferPilot runs only as that
-     gate: ask whether the run should include G3 (`stress`), and say in the question that it keeps
-     the client up for more than 48 hours and runs no test of the request's own.
+     with a script of its own or without one, asks for a test InferPilot no longer runs, and G3 is
+     what comes nearest: ask whether the run should include G3 (`stress`), and say in the question
+     that it keeps the client up for more than 48 hours and runs no test of the request's own.
    - feature skills (feature mode): `python3 <inferpilot_dir>/scripts/find_skill.py "<request, task title>"`;
      list each candidate in `assumptions` as `feature skill candidate: <id> (<status>)`. The director
      makes the choice at Spec.

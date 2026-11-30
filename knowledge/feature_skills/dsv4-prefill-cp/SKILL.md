@@ -219,7 +219,7 @@ sglang serve --model-path <model_dir>/DeepSeek-V4-Pro --trust-remote-code --tp 8
 | G1 | #39923's CPU tests (`TestDeepseekV4CPKVStore`, `TestUnifiedFp8QPair`, `TestPlatformPrefillCPPolicy`) and #34200's focused ROCm regressions | passed in the PRs (27 in #34200) |
 | G2 | GSM8K, 1319 questions, TP8 and TP8 CP8 (`scripts/eval_accuracy.sh`), with and without the radix cache; the CI test | #34200: 0.956 vs 0.948 (EAGLE), 0.939 vs 0.945 (DSpark-5); nightly 0.954 (> 0.92) |
 | long-context retrieval | NIAH (`../hisparse-v2/scripts/niah_test.py`), single and 8 needles at 30k, 128k and longer (several 8192-token chunks), concurrency 1 / 8 / 16, both arms | not run |
-| G3 | many long prompts at high concurrency, both arms | not run |
+| G3 | the task's client on long prompts at high concurrency, run back to back for more than 48 hours | not run |
 | G5 | `INPUT_LEN=8192 OUTPUT_LEN=1024 CONCURRENCY="1 16 32 48" bash ../fly-dspark/scripts/bench_random.sh <port> <out_dir>` for TP8, CP8 and CP8 with `--enable-cp-decode-attn-tp`; a length sweep to the longest supported length at concurrency 2 | the tables below |
 
 #34200, DeepSeek-V4-Pro with EAGLE, 8K/1K (TP8 → CP8):
