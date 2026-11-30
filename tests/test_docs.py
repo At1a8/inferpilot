@@ -3652,21 +3652,17 @@ class DetachedRunTest(unittest.TestCase):
     def test_a_stop_that_exits_0_has_not_reached_a_process_with_no_mark_and_no_parent_and_the_gpus_are_checked(self):
         # Started with an empty environment by a shell that exits half a second later: until then its parent ties it to
         # the launch, and a stop would reach it; after that nothing does.
-        body = '(env -i setsid sh -c \'echo $$ > "$1"; exec sleep 60\' _ "$1/gone" & sleep 0.5)\nsleep 60\n'
+        body = ('(echo $BASHPID > "$1/shell"; env -i setsid sh -c \'echo $$ > "$1"; exec sleep 60\' _ "$1/gone" & sleep 0.5)\n'
+                'sleep 60\n')
         with tempfile.TemporaryDirectory() as d:
             log = self.start(d, body, [str(Path(d) / "a run")])
-            wrapper, gone = self.pids("%s.pid" % log, "%s/a run/gone" % d)
-            mark = b"INFERPILOT_LAUNCH=" + os.fsencode(os.path.realpath(log))  # the launch's, as the stop looks for it
+            wrapper, shell, gone = self.pids("%s.pid" % log, "%s/a run/shell" % d, "%s/a run/gone" % d)
             try:
-                for _ in range(200):  # until that shell has exited: while it is the parent, the launch's mark leads here
-                    parent = Path("/proc/%d/stat" % gone).read_text().rsplit(")", 1)[1].split()[1]
-                    try:
-                        if mark not in Path("/proc/%s/environ" % parent).read_bytes().split(b"\0"):
-                            break
-                    except OSError:
-                        # This user cannot read its parent: on a host that is init, root's, which a user is refused, or is
-                        # not shown where /proc hides the processes of others. Or its parent has exited since. Neither is a
-                        # shell of the launch, and waiting for the first to change is ten seconds of nothing.
+                # Until that shell has exited: the process's parent is then another, told by its number. Not by its
+                # environment: of init, which adopts it on a host, a user may read none, and a parent that is starting
+                # another program shows none for a moment.
+                for _ in range(200):
+                    if int(Path("/proc/%d/stat" % gone).read_text().rsplit(")", 1)[1].split()[1]) != shell:
                         break
                     time.sleep(0.05)
                 else:
