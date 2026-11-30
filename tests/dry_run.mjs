@@ -5249,6 +5249,15 @@ const scenarios = [
     check(both.result.status === 'blocked' && last.dashboard_outdated === true && last.share_daily_report === false,
       `a scan without a dashboard whose Dispatch failed: ${JSON.stringify([both.result.status, last.dashboard_outdated, last.share_daily_report])}`);
     const scoutDoc = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
+    // A scan that cannot tell which report is the last starts nothing: it would go on from an older report, and its
+    // own would take the newer one's place. The run says why, in the scout's words.
+    const why = 'GitHub does not say what committer may do in At1a8/inferpilot (HTTP 401: GITHUB_TOKEN is not set, or its account cannot write there)';
+    const untold = await run({ mode: 'scan', framework_dir: '' }, { 'scout:collect': () => ({ lock: 'blocked', run_dir: '', candidates_path: '', notes: why }) });
+    check(untold.result.status === 'blocked' && untold.result.stopped_at === 'Collect' && !untold.keys.includes('dispatcher:dispatch')
+      && untold.result.next.say.includes(why), `a scan that cannot tell the last report is blocked, and says why: ${untold.result.next.say}`);
+    const lockOf = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]).properties.lock;
+    check(lockOf.enum.includes('blocked') && scoutDoc.includes('return `lock: "blocked"`') && scoutDoc.includes('"acquired | busy | skipped | blocked"'),
+      `the scout has a way to say that it cannot start: ${lockOf.enum}`);
     const answer = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]);
     check(answer.properties.dashboard_outdated && answer.properties.dashboard_outdated.type === 'boolean' && answer.properties.notes,
       `the scout's answer has a place for it: ${Object.keys(answer.properties)}`);

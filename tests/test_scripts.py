@@ -549,17 +549,38 @@ class DailyReportTest(unittest.TestCase):
         with mock.patch.object(daily_report, "get", get):
             self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [9, 8])
         self.assertEqual(asked, ["committer"])
-        # GitHub answers a token that can itself write there. Without one, only the owner's issues count, and it says so once.
+        # GitHub answers a token that can itself write there. Without one it does not say, and where such an
+        # account's issue would be the answer, which report is the last cannot be told: an older one in its place
+        # would start a scan from a dashboard that the newer one has moved on from.
         for status in (401, 403):
             get, asked = self.github(twice + [self.issue(5, "2026-11-19", author="COLLABORATOR", login="admin"), self.issue(4, "2026-11-18")], may, status)
-            with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, status)
-            self.assertEqual(err.getvalue().count("GitHub does not say what an account may do in At1a8/inferpilot (HTTP %d" % status), 1)
-            self.assertIn("only the owner's count", err.getvalue())
+            with mock.patch.object(daily_report, "get", get), self.assertRaisesRegex(
+                    daily_report.Unverified, r"does not say what committer may do in At1a8/inferpilot \(HTTP %d.*issue #9 of 2026-11-22" % status):
+                daily_report.latest("At1a8/inferpilot")
+            # Also where the newest report is the owner's: a scan may go on from the ones before it, where the
+            # newest carries no dashboard, and those are not known.
+            get, asked = self.github([self.issue(10, "2026-11-23")] + twice, may, status)
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 1)], [10])
+                self.assertEqual(asked, [], "nobody is asked about whose issue is beyond what was asked for")
+                for call in (lambda: daily_report.latest("At1a8/inferpilot"), lambda: daily_report.shared("At1a8/inferpilot", 2)):
+                    with self.assertRaises(daily_report.Unverified):
+                        call()
+            # Where the last five are the owner's, they are the answer.
+            owners = [self.issue(20 + n, "2026-11-2%d" % (3 + n)) for n in range(daily_report.LAST)]
+            get, asked = self.github(owners + twice, may, status)
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual((daily_report.latest("At1a8/inferpilot")["number"], asked), (24, []))
+            # The command says so with an exit of its own: it read GitHub, and what it read does not say.
+            get, asked = self.github(twice, may, status)
+            with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue()), (6, ""))
+            self.assertIn("read them with a token that can write to the repository", err.getvalue())
         # GitHub that does not answer at all is no answer: the reports cannot be read.
         get, asked = self.github(twice, may, 502)
         with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.urllib.error.HTTPError):
             daily_report.latest("At1a8/inferpilot")
+        self.assertTrue(issubclass(daily_report.Unverified, OSError), "to whoever shares a report it is a failure to read the reports")
 
     def test_the_last_reports_shared_are_given_newest_first_each_as_a_file(self):
         """The newest report is not always one a scan's dashboard can go on from: a scan whose Dispatch failed
@@ -1798,13 +1819,18 @@ class ModelSupportTest(unittest.TestCase):
                          "https://redirect.github.com/o/fw/pull/16, mygithub.com/o")
         self.assertEqual(model_support.public("by @someone and @org/team, not a@b.c or mono@abc1234; `@torch.no_grad`"),
                          "by @%ssomeone and @%sorg/team, not a@b.c or mono@abc1234; `@%storch.no_grad`" % (Z, Z, Z))
-        # A link ends where Markdown may end it: what stands after its target is words again.
-        self.assertEqual(model_support.public("[recipe](https://example.org/run)[@someone] (https://x.org/a)#12 <https://x.org/b>@x 'https://x.org/c'#13"),
-                         "[recipe](https://example.org/run)[@%ssomeone] (https://x.org/a)#%s12 &lt;https://x.org/b>@%sx 'https://x.org/c'#%s13"
-                         % (Z, Z, Z, Z))
-        # A link keeps what is its own: the # of where it goes on a page, an @ in its path.
+        # No link is spared: where one ends is Markdown's to say, after a bracket, a quote, a backtick or an
+        # emphasis mark, and what stands right after it is words again. One whose own target has a #<digit> or an
+        # @name in it is broken at that place; a # before a letter, which is where a page is opened at, stays.
+        self.assertEqual(model_support.public("[recipe](https://example.org/run)[@someone] (https://x.org/a)#12 `https://x.org/b`@x "
+                                              "**https://x.org/c**#13 _https://x.org/d_@y"),
+                         "[recipe](https://example.org/run)[@%ssomeone] (https://x.org/a)#%s12 `https://x.org/b`@%sx "
+                         "**https://x.org/c**#%s13 _https://x.org/d_@%sy" % (Z, Z, Z, Z, Z))
         self.assertEqual(model_support.public("https://github.com/o/fw/pull/14#issuecomment-5 https://x.org/@u/a#1 R&D"),
-                         "https://redirect.github.com/o/fw/pull/14#issuecomment-5 https://x.org/@u/a#1 R&amp;D")
+                         "https://redirect.github.com/o/fw/pull/14#issuecomment-5 https://x.org/@%su/a#%s1 R&amp;D" % (Z, Z))
+        # An underscore is a mark too, which may close an emphasis: what follows it is no part of a word to GitHub.
+        self.assertEqual(model_support.public("_x_@y _x_GH-7 a_b@c.d snake_case@1 中@u xGH-8"),
+                         "_x_@%sy _x_GH-%s7 a_b@c.d snake_case@1 中@%su xGH-8" % (Z, Z, Z))
         dash, state = model_support.start(self.tiny())
         state["pulls"]["o/fw#50"] = self.pull(50, "open", title="[Feat] [AMD] glm-5.3: PD, after #49 (#50)")
         model_support.set_cell(dash, state, "glm", "amd", "pd", "open #50", "its test passes; #48 is its base, see o/fw#47", github=False)
@@ -1860,6 +1886,109 @@ class ModelSupportTest(unittest.TestCase):
             self.assertIn("L1 still lists SP · GLM-5.3-Flash · AMD: set each with --lead L1, or skip", got["notes"][0], cell)
         self.assertIn("<!-- leads: main:#77=glm/amd/sp -->", model_support.render(s2, d2))
         self.assertEqual(model_support.skip_leads(s2, ["L1"], "SP stays as it is"), [])
+
+    def test_the_cells_a_table_got_since_the_report_are_read_from_the_tables_time(self):
+        """A row or a column added to the table starts from the table's cells, which were read when the table was,
+        before the report a scan goes on from. The scan reads on from the report's time: what happened to the new
+        cells between the two would never be looked at. For them alone the reading starts at the table's time."""
+        small = json.loads(json.dumps(self.TINY))  # the table as it was when the report was written: one model, no monokernel
+        small.update(models=small["models"][:1], groups=small["groups"][:1], features=small["features"][:2])
+        small["cells"] = {"kimi": {p: {f: e for f, e in row.items() if f != "mono"} for p, row in small["cells"]["kimi"].items()}}
+        d0, s0 = model_support.start(model_support.Dashboard(small))
+        d0.as_of = {"pulls": "2026-11-28T06:00:00Z", "commits": {"o/fw": "c" * 40}, "commits_at": "2026-11-28T06:00:00Z"}
+        report = "# r\n\n%s\n" % model_support.render(s0, d0)
+        dash, state = model_support.start(self.tiny(), report)
+        self.assertEqual((state["base_from"], len(state["grown"]["keys"]), state["grown"]["as_of"]["pulls"]),
+                         ("the previous report", 8, "2026-11-25T00:00:00Z"), "the rows of GLM and the monokernel column")
+        opened = [  # between the table's time and the report's: one for a cell the report has, one for a cell it has not
+            {"number": 81, "title": "[Feat] [AMD] kimi-k3: SP on MI355X", "created_at": "2026-11-26T01:00:00Z", "pull_request": {}},
+            {"number": 82, "title": "[Feat] [AMD] glm-5.3-flash: PD on MI355X", "created_at": "2026-11-26T02:00:00Z", "pull_request": {}},
+            {"number": 83, "title": "[Feat] [AMD] glm-5.3-flash: SP on MI355X", "created_at": "2026-11-24T02:00:00Z", "pull_request": {}}]
+        asked = []
+
+        def commits_since(repo_dir, commit, since):
+            asked.append((commit, since))
+            return [{"sha": "e" * 40, "date": "2026-11-27", "subject": "[Feat] glm-5.3: sequence parallel prefill (#84)", "files": []},
+                    {"sha": "9" * 40, "date": "2026-11-27", "subject": "[Feat] kimi-k3: PD over MoRI (#85)", "files": []}] if commit == "a" * 40 else []
+
+        with mock.patch.object(model_support, "commits_since", commits_since), \
+                mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
+            model_support.find_leads(dash, state, repo_dir="/a/checkout", listing=lambda url, retries=0: opened if "o/fw" in url else [],
+                                     pull_of=self.github({82: self.pull(82, "open")}))
+        self.assertEqual(asked, [("c" * 40, "2026-11-28T06:00:00Z"), ("a" * 40, "2026-11-25T00:00:00Z")],
+                         "since the report, and for the new cells since the table")
+        self.assertEqual([(l["kind"], l["as"], ["_".join((c["model"], c["platform"], c["feature"])) for c in l["cells"]]) for l in state["leads"]],
+                         [("opened", "open #82", ["glm_amd_pd"]), ("merged", "#84", ["glm_nvidia_sp"])],
+                         "not #81 and #85, for cells the report's scan read; not #83, opened before the table was read")
+        self.assertEqual((state["notes"], "grown" in state, dash.as_of["pulls"]), ([], False, "2026-11-28T06:00:00Z"))
+        # A table that is no older than the report has nothing to read again; one whose reading could not be done says so.
+        newer = self.tiny()
+        newer.as_of["pulls"] = "2026-11-28T06:00:00Z"
+        self.assertNotIn("grown", model_support.start(newer, report)[1])
+        dash, state = model_support.start(self.tiny(), report)
+        model_support.find_leads(dash, state, github=False)
+        self.assertEqual(state["notes"], ["The table has rows or columns that the report before did not, 8 cells: what happened to them between "
+                                          "2026-11-25 00:00 UTC, when the table was read, and that report could not all be read. Their cells "
+                                          "are the table's."])
+
+    def test_another_commit_of_a_repository_the_framework_pins_is_a_lead_for_what_is_kept_there(self):
+        """A feature kept in another repository is as the commit of it that the framework pins. The framework's own
+        commits say nothing of what that repository got or lost between two pins: when the pin moves, every cell
+        of the feature is to read again, the supported ones too."""
+        pinned = json.loads(json.dumps(self.TINY))
+        pinned["pins"] = {"mono": {"file": "python/pyproject_other.toml", "match": "o/mono\\.git@([0-9a-f]{40})"}}
+        store = model_support.Dashboard(pinned)
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com", "GIT_COMMITTER_NAME": "a",
+                   "GIT_COMMITTER_EMAIL": "a@example.com"}
+            run = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True, text=True, env=env).stdout.strip()  # noqa: E731
+            run("init", "-q", "-b", "main")
+            pin = Path(d, "python", "pyproject_other.toml")
+            pin.parent.mkdir()
+            for sha in ("b" * 40, "c" * 40):
+                pin.write_text('deps = ["mono @ git+https://github.com/o/mono.git@%s"]\n' % sha)
+                run("add", "-A")
+                run("commit", "-q", "-m", "[Chore] deps: bump the plugin")
+            self.assertEqual(model_support.pinned(d, store.pins["mono"]), "c" * 40)
+            dash, state = model_support.start(store)
+            dash.as_of["commits"]["o/fw"] = run("rev-parse", "HEAD~1")
+            with mock.patch.object(model_support, "now", lambda: "2026-11-29T07:00:00Z"):
+                model_support.find_leads(dash, state, repo_dir=d, github=False)
+            self.assertEqual([(l["kind"], l["ref"], l["range"], ["_".join((c["model"], c["platform"], c["feature"])) for c in l["cells"]])
+                              for l in state["leads"]],
+                             [("pin", "pin:mono", ["b" * 40, "c" * 40], ["kimi_amd_mono", "glm_amd_mono"])],
+                             "the cells of the feature kept there, the supported one and the empty one; not those it does not apply to")
+            self.assertEqual(dash.as_of["commits"]["o/mono"], "c" * 40, "the dashboard is as of the commit that is pinned now")
+            self.assertIn("  L1   pin: the commit of o/mono that o/fw pins  now cccccccccc, where the dashboard was read at bbbbbbbbbb\n"
+                          "         compare https://github.com/o/mono/compare/bbbbbbbbbb...cccccccccc  (python/pyproject_other.toml)\n"
+                          "         AMD monokernel · Kimi-K3.1 · AMD (now: mono#3)\n", model_support.worklist(dash, state))
+            # Decided like a check, cell by cell; what is left goes on with the two commits, and comes back for those cells.
+            model_support.set_cell(dash, state, "kimi", "amd", "mono", "mono#3", "its spec is still registered at the new commit",
+                                   github=False, leads=["L1"])
+            block = model_support.render(state, dash)
+            self.assertIn("<!-- leads: pin:mono@%s,%s=glm/amd/mono -->" % ("b" * 40, "c" * 40), block)
+            self.assertIn("o/mono=%s " % ("c" * 40), block.splitlines()[0] + " ")
+            again, s2 = model_support.start(store, "# r\n\n%s\n" % block)
+            model_support.find_leads(again, s2, repo_dir=d, github=False)
+            self.assertEqual([(l["ref"], l["range"], [c["model"] for c in l["cells"]], l["title"]) for l in s2["leads"]],
+                             [("pin:mono", ["b" * 40, "c" * 40], ["glm"],
+                               "pinned before this scan, and no scan has read it since: cccccccccc, where the dashboard was read at bbbbbbbbbb")],
+                             "the same pin is no news, and the lead nobody decided is carried")
+            # The pin moves again before anyone read it: one lead, from where the first began.
+            pin.write_text('deps = ["mono @ git+https://github.com/o/mono.git@%s"]\n' % ("d" * 40))
+            run("commit", "-q", "-am", "[Chore] deps: bump the plugin again")
+            third, s3 = model_support.start(store, "# r\n\n%s\n" % block)
+            model_support.find_leads(third, s3, repo_dir=d, github=False)
+            self.assertEqual([(l["ref"], l["range"], sorted(c["model"] for c in l["cells"])) for l in s3["leads"]],
+                             [("pin:mono", ["b" * 40, "d" * 40], ["glm", "kimi"])])
+            self.assertIn("compare/bbbbbbbbbb...dddddddddd", s3["leads"][0]["url"])
+        # A table says where the pin is, for a repository it has beside the framework's.
+        for bad in ({"": {"file": "f", "match": "(x)"}}, {"other": {"file": "f", "match": "(x)"}}, {"mono": {"file": "f", "match": "x"}}):
+            with self.assertRaises(model_support.Unreadable, msg=bad):
+                model_support.Dashboard({**json.loads(json.dumps(self.TINY)), "pins": bad})
+        real = model_support.load_store()
+        self.assertEqual(sorted(real.pins), ["mono"])
+        self.assertEqual(re.search(real.pins["mono"]["match"], '"sgl-amd-mono @ git+https://github.com/sgl-project/sgl-amd-mono.git@%s",' % ("4" * 40)).group(1), "4" * 40)
 
     def test_a_number_that_is_no_pull_request_is_not_written_into_a_cell(self):
         """Nothing reads a merged entry again. An issue's number, or a slip of the hand, written as #n would count

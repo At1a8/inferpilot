@@ -16,8 +16,9 @@ refresh: starts from the newest dashboard there is, the one in the previous repo
 or closed the state GitHub has now, and lists leads, which only a reader can decide: pull requests opened since then,
 and with --repo-dir (a checkout of the framework at its current main) commits merged since then, whose title names a
 model of the dashboard and a feature of it for a cell that is not supported yet; the features with a refused cell
-whose startup checks changed; the pull requests a cell cites as merged that a commit of main reverts; and the leads
-the previous report carries, which its scan did not decide. Without --repo-dir it reads GitHub only. Where GitHub cannot be read, the cells keep the states they had, and the dashboard
+whose startup checks changed; the pull requests a cell cites as merged that a commit of main reverts; the features kept
+in another repository, when main pins another commit of it; and the leads the previous report carries, which its scan
+did not decide. Without --repo-dir it reads GitHub only. Where GitHub cannot be read, the cells keep the states they had, and the dashboard
 says so.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
@@ -294,6 +295,12 @@ class Dashboard:
         # The names of rows and columns that were taken out of the table, or renamed, on purpose: a report that
         # still has one is read without it. One that has a name the table never had is from a newer table.
         self.retired = [str(n) for n in d.get("retired", [])]
+        # Where the framework pins the commit of another repository it installs: the file, and what finds the commit
+        # in it. The dashboard is as of that commit for the features kept there, and a change of it is a lead.
+        self.pins = {str(k): {"file": str(v["file"]), "match": str(v["match"])} for k, v in d.get("pins", {}).items()}
+        if any(not k or k not in self.repos or re.compile(v["match"]).groups != 1 for k, v in self.pins.items()):
+            raise Unreadable("%s: a pin is of a repository the dashboard has beside the framework's, and its `match` "
+                             "has one group, the commit" % self.where)
         for what, items in (("platform", self.platforms), ("model", self.models), ("feature", self.features)):
             ids = [i["id"] for i in items]
             names = [i["name"].lower() for i in items]
@@ -376,9 +383,9 @@ class Dashboard:
 
     # -- as JSON --
     def definition(self) -> dict:
-        return {"schema": 1, "source": self.source, "as_of": self.as_of, "repos": self.repos, "platforms": self.platforms,
-                "other_platforms": self.other_platforms, "retired": self.retired, "models": self.models, "groups": self.groups,
-                "features": self.features}
+        return {"schema": 1, "source": self.source, "as_of": self.as_of, "repos": self.repos, "pins": self.pins,
+                "platforms": self.platforms, "other_platforms": self.other_platforms, "retired": self.retired, "models": self.models,
+                "groups": self.groups, "features": self.features}
 
     def cells_json(self, cells: dict | None = None) -> dict:
         cells = self.cells if cells is None else cells
@@ -407,7 +414,7 @@ def store_text(dash: Dashboard) -> str:
     so that a change to one cell is a change to one line."""
     j = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731
     d = dash.definition()
-    lines = ["{"] + [' "%s": %s,' % (k, j(d[k])) for k in ("schema", "source", "as_of", "repos", "other_platforms", "retired")]
+    lines = ["{"] + [' "%s": %s,' % (k, j(d[k])) for k in ("schema", "source", "as_of", "repos", "pins", "other_platforms", "retired")]
     for k in ("platforms", "models", "groups", "features"):
         lines += [' "%s": [' % k, ",\n".join("  " + j(i) for i in d[k]), " ],"]
     lines.append(' "cells": {')
@@ -565,10 +572,9 @@ def one_line(text: str) -> str:
 
 
 ZWSP = "\u200b"  # a zero-width space: nothing to see, and what it stands in is no reference to GitHub
-_REF = re.compile(r"#(?=\d)|\bGH-(?=\d)|(?<!\w)@(?=[A-Za-z0-9])", re.I)
-# A link, as far as it is sure to be one: up to a blank, a bracket or a quote, where Markdown may end its target.
-# What follows is words again: `[recipe](https://example.org/run)[@someone]` has a mention after its link.
-_URL = re.compile(r"(https?://[^\s()\[\]<>\"']+)", re.I)
+# After a letter or a digit an @ is an address and GH- the end of a word. After anything else they are marks: an
+# underscore may close an emphasis there, and what follows it then begins a text of its own to GitHub.
+_REF = re.compile(r"#(?=\d)|(?<![A-Za-z0-9])GH-(?=\d)|(?<![A-Za-z0-9])@(?=[A-Za-z0-9])", re.I)
 _GITHUB = re.compile(r"\b(?:https?://(?:www\.)?|www\.)github\.com/", re.I)  # www. alone is a link to GitHub too
 
 
@@ -581,12 +587,12 @@ def public(text: str) -> str:
     own #n, links it and adds a mention to it; owner/repo#n and a link to github.com add one upstream, with every
     report; and an @name notifies its account. So a link to github.com goes through its redirect, as the
     dashboard's own links do, and a #n, a GH-n and an @name get a zero-width space after the mark, which reads the
-    same and is none of these to GitHub. That holds wherever the words put them: in brackets, in what they give as
-    code, after a backslash, or written as a character reference (the & of one is written out)."""
+    same and is none of these to GitHub. That holds wherever the words put them, with nothing spared: in brackets,
+    in what they give as code, after a backslash, written as a character reference (the & of one is written out),
+    or in a link's own target. Where a link ends is Markdown's to say and not safely guessed here: one whose target
+    has a #<digit> or an @name in it is broken at that place, which is the lesser harm."""
     t = _GITHUB.sub(LINKS + "/", one_line(text).replace("&", "&amp;").replace("<", "&lt;").replace("-->", "--&gt;"))
-    parts = _URL.split(t)  # words, a link, words, ...: a link's own # and @ are part of where it goes
-    parts[::2] = [_REF.sub(lambda m: m.group(0) + ZWSP, part) for part in parts[::2]]
-    return "".join(parts)
+    return _REF.sub(lambda m: m.group(0) + ZWSP, t)
 
 
 def evidence(change: dict, state: dict, dash: Dashboard, whole: bool = True) -> str:
@@ -613,7 +619,7 @@ def named(dash: Dashboard, l: dict) -> str:
     """A lead as a line of the report names it: its pull request or commit as a link, like every one in the section.
     (The long lists, of the leads a report drops, name each by its number, which `public` keeps from being a
     reference.)"""
-    return l["as"] if l["kind"] in ("check", "revert") else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
+    return l["as"] if l["kind"] in ("check", "revert", "pin") else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
 
 
 def signed(n: int) -> str:
@@ -669,7 +675,9 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
         # A changed check goes with the commits that changed it, and a revert with the commits that revert: the
         # next scan's commits begin after them, and another change to the same check would else be all a reader
         # is shown of it.
-        if l["kind"] in ("check", "revert"):  # every one of them: LEADS_MAX says what there is no room for, and it is named
+        if l["kind"] == "pin":  # with the commit the dashboard was read at and the one pinned
+            name = "%s@%s" % (l["ref"], ",".join(l["range"]))
+        elif l["kind"] in ("check", "revert"):  # every one of them: LEADS_MAX says what there is no room for, and it is named
             shas = ",".join(c["sha"] for c in l.get("commits", []))
             name = l["ref"] + ("@" + shas if shas else "")
         else:  # main:<entry> for one found as a commit of main (carried_leads)
@@ -1019,6 +1027,27 @@ def revert_lead(dash: Dashboard, number: int, title: str, date: str = "", commit
             "url": "", "files": [], "commits": list(commits), "cells": cells}
 
 
+def pinned(repo_dir: str, pin: dict) -> str:
+    """The commit of another repository that the framework's checkout pins at its head: what the pin's `match` finds
+    in its `file`; '' when it cannot be read there."""
+    shown = git(repo_dir, "show", "HEAD:%s" % pin["file"])
+    found = re.search(pin["match"], shown.stdout) if shown.returncode == 0 else None
+    return found.group(1) if found else ""
+
+
+def pin_lead(dash: Dashboard, key: str, old: str, new: str, date: str = "", earlier: bool = False) -> dict:
+    """A lead for every cell of the features kept in another repository, the supported ones too: the framework pins
+    another commit of it than the dashboard was read at, and what that repository got or lost in between is in no
+    commit of the framework's. `range`: the commit it was read at and the one pinned now."""
+    full, features = dash.repos[key], {f["id"] for f in dash.features if f.get("repo", "") == key}
+    return {"kind": "pin", "ref": "pin:%s" % key, "as": "the commit of %s that %s pins" % (full, dash.repos[""]),
+            "title": "%s %s, where the dashboard was read at %s" % (
+                "pinned before this scan, and no scan has read it since:" if earlier else "now", new[:10], old[:10] or "none"),
+            "date": date, "url": "%s/%s/compare/%s...%s" % (LINKS, full, old[:10], new[:10]) if old else "",
+            "files": [dash.pins[key]["file"]], "range": [old, new],
+            "cells": [cell_of(dash, k) for k in dash.keys() if k[2] in features and status(dash.cell(k)) != "na"]}
+
+
 def commit_leads(dash: Dashboard, commits: list) -> list:
     """The leads among merged commits. `merged`: a commit whose subject and files name a model and a feature of a
     cell that is not supported yet. `check`: the commits to a file that holds a feature's startup checks whose
@@ -1140,6 +1169,14 @@ def carried_leads(dash: Dashboard, state: dict, carried: dict, github: bool = Tr
             if found and found["cells"]:
                 out.append(found)
             continue
+        if name.startswith("pin:"):  # pin:<repository>@<commit it was read at>,<commit pinned>
+            key, _, shas = name[len("pin:"):].partition("@")
+            ends = shas.split(",")
+            found = kept(pin_lead(dash, key, ends[0], ends[1], "", earlier=True), keys) \
+                if key in dash.pins and len(ends) == 2 and _SHA.fullmatch(ends[1]) and (not ends[0] or _SHA.fullmatch(ends[0])) else None
+            if found and found["cells"]:
+                out.append(found)
+            continue
         # main:<entry>: found as a commit of main, in a checkout. It stays on main: GitHub gives the branch the pull
         # request itself merged into, which for one that reached main with its side branch is that branch for good,
         # and a cell that cites it there would else pass for one that has seen the commit. Any other entry takes
@@ -1194,6 +1231,9 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             if l.get("commits"):  # a check that changed, or a revert, before and again: the commits of both, the newer first
                 known.setdefault("commits", []).extend(
                     c for c in l["commits"] if c["sha"] not in {k["sha"] for k in known.get("commits", [])})
+            if l.get("range") and known.get("range"):  # a pin that moved before and again: from where the first began
+                again = pin_lead(dash, known["ref"][len("pin:"):], l["range"][0], known["range"][1], known["date"])
+                known.update({k: again[k] for k in ("title", "url", "range")})
 
     main = dash.repos[""]
     commits, partial = None, False
@@ -1216,9 +1256,41 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
                                   "that commit until a scan reads them all (`git fetch --unshallow` in the framework's checkout)."
                                   % (upto[:10], spoken(since)))
     add(commit_leads(dash, commits or []))
+    # The commit of each other repository that the framework pins, where the checkout was read: another one than
+    # the dashboard was read at is a lead for the features kept there, and the dashboard is as of the new one.
+    pins = {}
+    for key, pin in (dash.pins.items() if commits is not None else ()):
+        full, new = dash.repos[key], pinned(repo_dir, pin)
+        if new and new != dash.as_of["commits"].get(full, ""):
+            add([pin_lead(dash, key, dash.as_of["commits"].get(full, ""), new, (at or now())[:10])])
+            pins[full] = new
     if github:
         opened, read = opened_leads(dash, state, listing, pull_of)
         add(opened)
+    grown = state.pop("grown", None)
+    if grown:
+        # The rows and columns the table has got since the report was written (start): the same reading again from
+        # the time the table was read at, for their cells alone. The others were read then by the report's scan.
+        keys, since = {tuple(k) for k in grown["keys"]}, grown["as_of"]
+        whole, now_as_of, more = True, dash.as_of, []
+        dash.as_of = since
+        try:
+            older = commits_since(repo_dir, since["commits"].get(main, ""), since["commits_at"]) if commits is not None else None
+            whole, more = older is not None and not partial, commit_leads(dash, older or [])
+            if github:
+                opened, listed = opened_leads(dash, state, listing, pull_of)
+                whole, more = whole and listed, more + opened
+            else:
+                whole = False
+        finally:
+            dash.as_of = now_as_of
+        for l in more:
+            l["cells"] = [c for c in l["cells"] if (c["model"], c["platform"], c["feature"]) in keys]
+        add([l for l in more if l["cells"]])
+        if not whole:  # said once, and by this report alone: the next scan goes on from it, with those cells in it
+            state["notes"].append("The table has rows or columns that the report before did not, %d cells: what happened to them "
+                                  "between %s, when the table was read, and that report could not all be read. Their cells are the "
+                                  "table's." % (len(keys), spoken(since["pulls"])))
     add(carried_leads(dash, state, state.pop("carried", {}), github, pull_of))
     # The rows after the first are what the dashboard is kept for: their leads first, then the newest.
     first = dash.platforms[0]["id"]
@@ -1232,6 +1304,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             more, "" if more == 1 else "s", KEPT_LEADS, "was" if more == 1 else "were",
             ", ".join(l["ref"] for l in leads[KEPT_LEADS:KEPT_LEADS + 60]), " and %d more" % (more - 60) if more > 60 else ""))
     state["leads"] = [{"id": "L%d" % (n + 1), **l, **({"later": True} if n >= MAX_LEADS else {})} for n, l in enumerate(leads[:KEPT_LEADS])]
+    dash.as_of["commits"].update(pins)
     if commits is not None and not partial:
         dash.as_of["commits"][main] = head.stdout.strip()
         dash.as_of["commits_at"] = at or now()
@@ -1285,6 +1358,12 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
                                "The previous" if n == 0 else "An earlier", ", ".join(got["unknown"])))
         for key in got["seen"]:
             dash.put(key, got["cells"].get(key, []))
+        # The rows and columns the table has got since: their cells are the table's, as of when the table was read,
+        # which is before the report was. What happened to them in between is looked at as well (find_leads).
+        grown = [list(k) for k in store.keys() if k not in got["seen"]]
+        if grown and store.as_of["pulls"] < got["as_of"]["pulls"]:
+            state["grown"] = {"keys": grown, "as_of": {**copy.deepcopy(store.as_of), "commits_at": store.as_of.get(
+                "commits_at") or store.as_of["pulls"]}}
         dash.as_of = {"pulls": got["as_of"]["pulls"], "commits": {**store.as_of["commits"], **got["as_of"]["commits"]},
                       "commits_at": got["as_of"].get("commits_at") or got["as_of"]["pulls"],
                       **({"at": got["as_of"]["at"]} if got["as_of"].get("at") else {})}
@@ -1457,6 +1536,8 @@ def worklist(dash: Dashboard, state: dict) -> str:
             "; ".join("%s %s" % kv for kv in c["moved"].items()), "; to confirm on main" if c["unconfirmed"] else ""))
     for l in now_:
         lines.append("  %-4s %s: %s  %s" % (l["id"], l["kind"], l["as"], one_line(l["title"])))
+        if l["kind"] == "pin":  # what to read: what the other repository got between the two commits
+            lines.append("         compare %s  (%s)" % (l["url"].replace(LINKS, "https://github.com") or "its history", ", ".join(l["files"])))
         if l["kind"] in ("check", "revert"):  # what to read: the commits that changed the checks, else the files they are in
             commits, more = l.get("commits", []), len(l.get("commits", [])) - 5
             lines += ["         commit %s %s%s" % (c["sha"], one_line(c["subject"]), ": " + ", ".join(c["files"]) if c["files"] else "")

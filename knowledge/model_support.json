@@ -3,6 +3,7 @@
  "source": "https://github.com/At1a8/inferpilot/issues/72",
  "as_of": {"pulls": "2026-11-25T00:00:00Z", "commits": {"sgl-project/sglang": "2c07dbe76be9f2923088efbbc8af4eb2867f083a", "sgl-project/sgl-amd-mono": "900276f48d2a256e42d0002b5d08cb6f22053375"}},
  "repos": {"": "sgl-project/sglang", "mono": "sgl-project/sgl-amd-mono"},
+ "pins": {"mono": {"file": "python/pyproject_other.toml", "match": "sgl-amd-mono\\.git@([0-9a-f]{40})"}},
  "other_platforms": ["xpu", "npu", "intel", "ascend", "musa", "cpu", "mps", "metal", "apple", "tpu", "hpu", "habana"],
  "retired": [],
  "platforms": [

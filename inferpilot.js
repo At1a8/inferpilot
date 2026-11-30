@@ -1155,7 +1155,7 @@ const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_repor
   ['report_path', 'daily_report_url', 'daily_report_action']);
 const LEARN = S({ updates: arr(S({ file: str, change: str }, ['file'])), skill_status: str, pr_url: str, patch_path: str,
   notes: str }, ['updates']);
-const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy', 'skipped'] }, run_dir: str, candidates_path: str,
+const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy', 'skipped', 'blocked'] }, run_dir: str, candidates_path: str,
   counts: obj, recent: obj, notes: str, dashboard_outdated: bool }, ['lock', 'run_dir', 'candidates_path']);
 // dispatch.md §6: a task of this many GPU hours or more is long, to start apart from the queue. The estimate
 // decides it even where the dispatcher's own mark disagrees with its numbers.
@@ -3658,7 +3658,9 @@ async function runScan() {
     return finish('busy', 'Collect');
   }
   if (!col || !col.run_dir) {
-    note('Collect', 'fail', 'no candidates');
+    // With the scout's reason where it gave one: a scan that cannot tell which report is the last starts nothing
+    // (lock `blocked`), since it would go on from an older report and its own would take the newer one's place.
+    note('Collect', 'fail', (col && String(col.notes || '').trim()) || 'no candidates');
     return finish('blocked', 'Collect');
   }
   C.run_dir = col.run_dir;

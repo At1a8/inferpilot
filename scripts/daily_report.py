@@ -15,7 +15,9 @@ is longer than a GitHub issue allows.
 latest: the shared report of the latest date in InferPilot's repository (the origin of this checkout), an issue that
 carries the report's marker and was opened by an account that can write to the repository (anyone can open an issue
 there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set. What an account other
-than the owner may do there GitHub says to a token that can itself write: without one, only the owner's issues count.
+than the owner may do there GitHub says to a token that can itself write. Exit 6 when it does not say, and such an
+account's issue would be among the last reports a scan may go on from (five): which report is the last cannot be
+told, and no scan goes on from an older one in its place.
 shared: the shared reports of the latest dates, --limit of them (5), each saved under --out-dir as <date>_<issue>.md;
 it prints them, the latest first, with the file of each. A scan's model support dashboard goes on from the newest
 one that carries a dashboard which reads, and the newest report is not always that one.
@@ -49,6 +51,9 @@ ISSUE_LIMIT = 65536  # characters GitHub accepts in an issue body
 # repository is a report. GitHub's author_association says who may be such an account: the owner, a member of the
 # owner's organization, a collaborator. What the last two may do there it says when asked (writes).
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")
+# How many of the last reports a scan may go on from: the newest one, and those before it for a model support
+# dashboard where the newest carries none that reads (shared).
+LAST = 5
 # The system's own top-level directories, whatever is mounted on them (a host's /var, a container's /etc/hosts).
 SYSTEM_ROOTS = {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32", "media", "proc", "run", "sbin", "snap",
                 "sys", "usr", "var"}
@@ -210,12 +215,17 @@ def report_date(issue: dict) -> str:
     return m.group(1) if m else ""
 
 
-def writes(repo: str, issue: dict, asked: dict) -> bool:
+class Unverified(OSError):
+    """Which issue is the last report cannot be told: GitHub does not say what the account that opened one may do
+    in the repository."""
+
+
+def writes(repo: str, issue: dict, asked: dict):
     """Whether the account that opened an issue can write to the repository: only its issue is a report. The owner
     can. A member of the owner's organization may have no access to this repository, and a collaborator may have
     been let in to read or to triage: GitHub is asked what the account may do there, once for each (`asked`). It
-    answers a token that can itself write to the repository; where it does not answer, the account's issues are
-    no reports, and only the owner's count."""
+    answers a token that can itself write to the repository. None where it does not answer (the HTTP status is
+    kept under `asked[""]`): the account's issue may be a report or not."""
     login, association = (issue.get("user") or {}).get("login") or "", issue.get("author_association")
     if association == "OWNER":
         return True
@@ -228,12 +238,9 @@ def writes(repo: str, issue: dict, asked: dict) -> bool:
         except urllib.error.HTTPError as e:
             if e.code not in (401, 403, 404):
                 raise
-            asked[login] = False
-            if e.code != 404 and "" not in asked:  # said once: an account's login is never empty
-                asked[""] = False
-                print("daily_report: GitHub does not say what an account may do in %s (HTTP %d: GITHUB_TOKEN is not set, or "
-                      "its account cannot write there): of the issues marked as reports, only the owner's count"
-                      % (repo, e.code), file=sys.stderr)
+            asked[login] = False if e.code == 404 else None  # 404: no such account; else GitHub does not say
+            if e.code != 404:
+                asked[""] = e.code  # an account's login is never empty
     return asked[login]
 
 
@@ -242,22 +249,38 @@ def shared(repo: str, limit: int = 0, pages: int = 10) -> list:
     them at most, all of them when 0: the issues that carry the marker and whose author can write to the
     repository (writes), among the newest issues, a page of 100 at a time and `pages` of them at most. The issues
     come in the order they were opened in, which is not the order of the reports' dates: a report shared late sits
-    before newer ones, so the first page that holds a report is not the last word, and every page is read."""
-    items, asked = [], {}
+    before newer ones, so the first page that holds a report is not the last word, and every page is read.
+    Unverified when GitHub does not say whether an account can write whose issue would be among them: the answer
+    is not known then, and an older report given in its place would start a scan from a dashboard that a newer
+    one has moved on from. It says so to a token that can itself write to the repository."""
+    items, asked, out = [], {}, []
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
-        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "") and writes(repo, i, asked)]
+        items += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")]
         if len(batch) < 100:
             break
     items.sort(key=lambda i: (report_date(i), i.get("created_at") or ""), reverse=True)
+    for i in items:  # the latest first, and no account asked about whose issue is beyond what was asked for
+        if limit and len(out) == limit:
+            break
+        can = writes(repo, i, asked)
+        if can is None:
+            raise Unverified("GitHub does not say what %s may do in %s (HTTP %s: GITHUB_TOKEN is not set, or its account cannot "
+                             "write there), so whether its issue #%s of %s is a report cannot be told, nor which report is the "
+                             "last: read them with a token that can write to the repository (README step 1)"
+                             % ((i.get("user") or {}).get("login"), repo, asked.get(""), i.get("number"), report_date(i) or "no date"))
+        if can:
+            out.append(i)
     return [{"date": report_date(i), "number": i["number"], "url": i.get("html_url", ""), "state": i.get("state", ""),
              "created_at": i.get("created_at") or "", "age_hours": age_hours(i["created_at"]) if i.get("created_at") else None,
-             "body": i.get("body", "")} for i in (items[:limit] if limit else items)]
+             "body": i.get("body", "")} for i in out]
 
 
 def latest(repo: str, pages: int = 10) -> dict:
-    """The shared report of the latest date, {} when there is none (shared)."""
-    found = shared(repo, 1, pages)
+    """The shared report of the latest date, {} when there is none (shared). It is the first of the last reports
+    a scan may go on from, and is told only when all of them can be: Unverified otherwise, though the newest one
+    alone may be the owner's. A scan that starts on it reads the others next."""
+    found = shared(repo, LAST, pages)
     return found[0] if found else {}
 
 
@@ -285,7 +308,7 @@ def main(argv=None) -> int:
                                        "dashboard may go on from")
     sh.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
     sh.add_argument("--out-dir", required=True, help="where each is saved, as <date>_<issue>.md (RUN_DIR/shared)")
-    sh.add_argument("--limit", type=int, default=5, help="how many, of the latest dates (default: 5)")
+    sh.add_argument("--limit", type=int, default=LAST, help="how many, of the latest dates (default: %d)" % LAST)
     a = ap.parse_args(argv)
     if a.cmd == "check":
         r = check(open(a.file, encoding="utf-8").read(), this_host())
@@ -298,6 +321,9 @@ def main(argv=None) -> int:
     try:
         print(json.dumps(latest(repo) if a.cmd == "latest" else save(shared(repo, max(1, a.limit)), a.out_dir), indent=1))
         return 0
+    except Unverified as e:  # not a failure to read: what was read does not say which report is the last
+        print("daily_report: %s" % e, file=sys.stderr)
+        return 6
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         print("daily_report: %s" % e, file=sys.stderr)
         return 1

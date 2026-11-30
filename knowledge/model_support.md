@@ -120,8 +120,11 @@ needs no judgement:
    container, and the last ones shared (`daily_report.py shared`); from the repository's table for the
    first scan, and for one that finds no report with a dashboard as new as that table. A shared report
    is an issue of an account that can write to InferPilot's repository, as GitHub says of the account:
-   anyone can open an issue there, and the dashboard is kept nowhere else. One that says it was made
-   at a time that has not come is passed over. What the scan reports as changed is changed against that. A report
+   anyone can open an issue there, and the dashboard is kept nowhere else. Where GitHub does not say
+   (it answers a token that can itself write there), which report is the last cannot be told, and the
+   scan does not start. One that says it was made at a time that has not come is passed over. The
+   rows and columns the table has got since the report start from the table's cells, and for them
+   the reading below starts at the time the table was read. What the scan reports as changed is changed against that. A report
    is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
    it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
    does not say how many. And only when this checkout's table is no older than the report's: a report
@@ -143,8 +146,10 @@ needs no judgement:
    in the store) whose title names the feature, for the cells main refuses there on every platform,
    those of the models the title names or of every model when it names none; a commit on main whose
    title begins with *Revert* and names a pull request that a cell cites as merged, for those cells,
-   the one lead a supported cell gets, since nothing else reads it again; and the leads the scan
-   before did not decide, each with the cells it was carried for, also when it is found again for other
+   the one lead a supported cell gets, since nothing else reads it again; another commit of a
+   repository that main pins (`pins` in the store: the AMD monokernel's plugin) than the dashboard was
+   read at, for every cell of the features kept there, since what that repository got or lost between
+   the two is in no commit of main; and the leads the scan before did not decide, each with the cells it was carried for, also when it is found again for other
    cells, and a changed check or a revert with every commit it was found by. A cell that cites a pull
    request as open, or as merged into another branch, has not seen its commit on main: that commit is a
    lead for it. A lead found as a commit of main is carried as such (`main:`), and stays on main
@@ -181,8 +186,8 @@ needs no judgement:
    link in it, in the changes as in the tables. What comes from outside (a title, a reason) is written
    so that GitHub takes nothing in it for a reference: the report is an issue of InferPilot's
    repository, where a bare `#n` is that repository's own and an `@name` notifies its account. A `#n`,
-   a `GH-n` and an `@name` get a zero-width space after the mark, which reads the same, and a link to
-   github.com goes through the redirect like the dashboard's own.
+   a `GH-n` and an `@name` get a zero-width space after the mark, which reads the same, wherever they
+   stand, and a link to github.com goes through the redirect like the dashboard's own.
    `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
    whole.
 
@@ -195,7 +200,9 @@ and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, t
 parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its
 cells; a report written before it had it keeps the store's cells for it. One that is taken out, or
 renamed, has its old name listed under `retired`, and so has a repository's prefix (`mono`): a report
-that still has it is read without it, where a name the table never had stops the scan. After an edit by hand, `python3 scripts/model_support.py
+that still has it is read without it, where a name the table never had stops the scan. `pins` says
+where main pins the commit of another repository of the table: the file, and the pattern whose one
+group is the commit. After an edit by hand, `python3 scripts/model_support.py
 save` writes the file again as it is kept, a cell on a line.
 
 Leads are a net with holes, and the scout is not held to them. On the table as it started, the title

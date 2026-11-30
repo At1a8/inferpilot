@@ -24,6 +24,12 @@ shared report's header does not say. Another container may have scanned since th
 the same day too: the model support dashboard goes on from the previous report, and from an older one
 it would lose the cells and the leads the newer one decided.
 
+When `latest` ends with exit 6, it cannot tell whose issues are reports, and so not which report is
+the last: GitHub says what an account may do in the repository only to a `GITHUB_TOKEN` that can
+write there. Scan nothing then, since the scan would go on from an older report and its own would
+take the newer one's place: create nothing and return `lock: "blocked"`, `run_dir: ""`,
+`candidates_path: ""`, with what the script said in `notes`.
+
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
    than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger
    than 24 hours (`age_hours`), create nothing and return `lock: "skipped"`, `run_dir: ""`,
@@ -70,14 +76,16 @@ it would lose the cells and the leads the newer one decided.
    with it and the leads it leaves to you (`L1`, `L2`, ...): pull requests opened and commits merged
    since the dashboard was last read whose title names a model and a feature of a cell that is not
    supported yet, startup checks that changed, a pull request a cell cites as merged that main has
-   reverted since, and the leads the previous scan did not decide.
+   reverted since, another commit of the monokernel's plugin than main pinned before, and the leads
+   the previous scan did not decide.
    - `--previous` takes more reports after the previous one, and the dashboard goes on from the newest
      dashboard among them all, by the time each was read. A scan whose Dispatch failed leaves a
      partial report, and a report from before the dashboard has none: after
      `RUN_DIR/previous_report.md` give, in any order, the `daily_report.md` of the scans before it
      under `exp_root` and the last reports shared, which `python3
      <inferpilot_dir>/scripts/daily_report.py shared --out-dir RUN_DIR/shared` saves there
-     (`RUN_DIR/shared/*.md`). Only when none of them has a dashboard does it start from the
+     (`RUN_DIR/shared/*.md`: the same reports `latest` answered for, which is why it answers only
+     when it can for all of them). Only when none of them has a dashboard does it start from the
      repository's table, and its first line says which it started from: when that is the repository's
      table although a report has the dashboard, run it again with that report given, before you
      decide anything.
@@ -94,7 +102,10 @@ it would lose the cells and the leads the newer one decided.
      model up may bring more features than its title names, and you may set any cell it shows. A
      `revert` lead lists cells that count as supported: read for each whether main still has what
      their pull request brought (a revert may be undone again, or take back a part), set each cell
-     that changed as main has it, with `--lead <id>`, and skip the lead for those main still has.
+     that changed as main has it, with `--lead <id>`, and skip the lead for those main still has. A
+     `pin` lead lists every cell of a feature kept in another repository: read what that repository
+     got between the two commits (the lead gives GitHub's comparison of them; its API is
+     `/repos/<repo>/compare/<old>...<new>`), and decide the cells in the same way.
    - A cell you decided: `python3 <inferpilot_dir>/scripts/model_support.py set --state
      RUN_DIR/model_support.json --model "<model>" --platform <platform> --feature "<feature>" --cell
      '<its entries, apart by ;>' --why '<one line: the test, the recipe or the check that shows it>'`.
@@ -124,7 +135,7 @@ it would lose the cells and the leads the newer one decided.
 Return:
 
 ```json
-{"lock": "acquired | busy | skipped", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
+{"lock": "acquired | busy | skipped | blocked", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
  "recent": {"at": "<UTC time of the recent report>", "url": "<its issue, or empty>", "run_dir": "<or empty>"},
  "dashboard_outdated": false, "notes": "<what failed or was left out, or empty>"}
