@@ -111,7 +111,7 @@ the roles:
 | `reviewer` | Review, Reply | reads the diff and its evidence as a maintainer would, starting from the catalog of known reward hacks: shapes, dtypes, parallel layouts, graphs, fallbacks, do-no-harm, the framework's conventions, a fair benchmark; requested changes, and a test for every confirmed hack, come back as work packages; checks an issue's reply draft against the run, claim by claim, before the report; can run on another model (`review_model`) |
 | `kernel_liaison` | Kernel | turns a kernel hand-off into the back end's task, runs `command` back ends, judges the result on the back end's own verification and returns a gain as a work package |
 | `pr_engineer` | PR | changes no code: checks hygiene, lint and CI registration (gaps go back as work packages), arranges one commit per work package without changing the tree, trial-merges main to report conflicts, checks feature off on the final commit (for a change without a switch, the existing tests of the modules it touches), writes the PR body and the push command |
-| `curator` | Report | writes what the run proved into `knowledge/` (known issues, feature skills, CUDA → AMD rows, new reward hacks, method lessons, the model support dashboard a scan changed), every number traceable to the run, and proposes it as a pull request to InferPilot's repository |
+| `curator` | Report | writes what the run proved into `knowledge/` (known issues, feature skills, CUDA → AMD rows, new reward hacks, method lessons), every number traceable to the run, and proposes it as a pull request to InferPilot's repository |
 
 ## Setup
 
@@ -711,8 +711,9 @@ report is there already (the director runs it at the end of a scan whose Dispatc
 previous report's (else from `knowledge/model_support.json`), gives each pull request a cell cites the
 state GitHub has now, and lists the leads a reader has to decide; `set` records a cell with what
 shows it and `skip` a lead that changes none, and a lead left undecided goes with the report to the
-next scan; `render` writes the dashboard into the daily report, and `save` back to `knowledge/` for
-the curator's pull request. It posts nothing.
+next scan; `render` writes the dashboard into the daily report, where it is kept: no scan writes
+`knowledge/model_support.json`, its definition and the table the first scan starts from (`save` writes
+that file again as it is kept, after an edit by hand). It posts nothing.
 `scripts/propose_knowledge.py` turns the curator's changes under `knowledge/` into a pull request
 from `inferpilot/knowledge/<run>` to main, built on the current main in a throwaway worktree, and then
 restores `knowledge/` in the checkout, so later runs read only merged knowledge.

@@ -3639,7 +3639,8 @@ async function runScan() {
   C.run_dir = col.run_dir;
   C.candidates_path = col.candidates_path;
   // The model support dashboard as this scan leaves it (scripts/model_support.py): the scout brings it up to date
-  // there, the dispatcher has it written into the daily report, and the curator proposes it for the repository.
+  // there, and the dispatcher has it written into the daily report, where it is kept: the next scan goes on from
+  // that report, and no scan writes the repository's table.
   C.model_support_path = `${col.run_dir}/model_support.json`;
   note('Collect', 'pass', JSON.stringify(col.counts || {}));
   if (stopHere('Collect')) return finish('stopped', 'Collect');

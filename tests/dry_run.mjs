@@ -5160,15 +5160,19 @@ const scenarios = [
     const r = await run({ mode: 'scan', framework_dir: '' });
     // The scout makes it in the run directory it creates; whoever comes after is told where it is.
     check(!('model_support_path' in r.calls.find((c) => c.key === 'scout:collect').ins), 'the scout is given no path: no run directory exists yet');
-    for (const key of ['dispatcher:dispatch', 'director:report', 'curator:learn']) {
+    for (const key of ['dispatcher:dispatch', 'director:report']) {
       const c = r.calls.find((x) => x.key === key);
       check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
     }
     for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
-      ['director', 'model_support.py render'], ['curator', 'model_support.py save']]) {
+      ['director', 'model_support.py render']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
     }
+    // The daily report is where the dashboard is kept: no scan writes the repository's table, so the curator, the
+    // one role that changes knowledge/, has no part in it and proposes no pull request for it.
+    check(!readFileSync(path.join(INFERPILOT, 'roles', 'curator.md'), 'utf8').includes('model_support'),
+      'roles/curator.md has a part in the dashboard: a scan would write the repository\'s table, and propose it');
     const phaseOf = (run_) => run_.result.phases.find((p) => p.phase === 'Dispatch') || {};
     check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) changed'), `the run's record: ${phaseOf(r).summary}`);
     // Since what, section 5 says: a scan whose previous report had no dashboard counts against the repository's table.
@@ -5184,7 +5188,7 @@ const scenarios = [
         && String(phaseOf(none).summary).endsWith('model support dashboard: 0 cell(s) changed'),
       `a dashboard that did not move (${changes}) is not news: ${none.result.next.say} | ${phaseOf(none).summary}`);
     }
-    // A scan whose Dispatch failed still has the dashboard the scout made: the report and the curator are told.
+    // A scan whose Dispatch failed still has the dashboard the scout made: the report is told.
     const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
     check(failed.result.status === 'blocked' && failed.calls.find((c) => c.key === 'director:report').ins.model_support_path === at
       && !('matrix_changes' in failed.result), `a failed Dispatch counted nothing: ${JSON.stringify(failed.result.matrix_changes)}`);

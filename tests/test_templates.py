@@ -158,9 +158,9 @@ class ScanTemplatesTest(unittest.TestCase):
 
     def test_every_daily_report_carries_the_model_support_dashboard(self):
         """Section 5 of the daily report is the model support dashboard, a block scripts/model_support.py fills and
-        the next scan reads back. The scout brings it up to date, the dispatcher has it written into the report, the
-        director writes it again where the check finds none, and the curator saves it: each with commands and flags
-        the script takes."""
+        the next scan reads back. The scout brings it up to date, the dispatcher has it written into the report, and
+        the director writes it again where the check finds none: each with commands and flags the script takes. The
+        report is where it is kept: no role writes the repository's table."""
         template = (ROOT / "templates" / "daily_report.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"^## (.+)$", template, re.M)[-3:], ["4. Suggested tasks", "5. Model support dashboard", "Notes"])
         section = template.split("## 5. Model support dashboard", 1)[1].split("\n## ", 1)[0]
@@ -173,8 +173,7 @@ class ScanTemplatesTest(unittest.TestCase):
         self.assertIn("`since`", line)
         self.assertNotIn("changed since the previous report (", line)
         flags = argparse_flags(ROOT / "scripts" / "model_support.py")
-        for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("refresh", "render")), ("director", ("render",)),
-                          ("curator", ("save",))):
+        for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("refresh", "render")), ("director", ("render",))):
             text = " ".join((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8").split())
             given = re.findall(r"`([^`]*scripts/model_support\.py [^`]*)`", text)
             for command in run:
@@ -182,6 +181,13 @@ class ScanTemplatesTest(unittest.TestCase):
                                 "roles/%s.md does not give the %s command" % (role, command))
             for g in given:
                 self.assertLessEqual(set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", g)), flags, "roles/%s.md: %s" % (role, g))
+        # A change to the table shows in that day's report and nowhere else: `save` is for an edit by hand, no role
+        # is given it, and the curator, who alone changes knowledge/, opens no pull request for the table.
+        for role in sorted(p.stem for p in (ROOT / "roles").glob("*.md")):
+            self.assertNotRegex((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8"), r"model_support\.py\s+save",
+                                "roles/%s.md writes the repository's table" % role)
+        self.assertNotIn("model_support", (ROOT / "roles" / "curator.md").read_text(encoding="utf-8"),
+                         "the curator has a part in the dashboard: it would propose the table as a pull request")
         scout = " ".join((ROOT / "roles" / "scout.md").read_text(encoding="utf-8").split())
         self.assertIn("refresh --previous RUN_DIR/previous_report.md --repo-dir <main> --out RUN_DIR/model_support.json", scout)
         dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
@@ -223,6 +229,7 @@ class ScanTemplatesTest(unittest.TestCase):
                       model_support.REFUSED + ":", model_support.NA + ":", "Empty:", model_support.NEW + ":"):
             self.assertIn(entry, legend)
         self.assertIn("a scan is given %d." % model_support.MAX_LEADS, " ".join(doc.split()), "the leads a scan is given")
+        self.assertIn("A dashboard keeps %d from scan to scan" % model_support.KEPT_LEADS, " ".join(doc.split()), "the leads it keeps")
 
 
 class WeeklyReleaseTest(unittest.TestCase):

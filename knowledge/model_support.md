@@ -104,37 +104,44 @@ Rules:
 
 ## 4. How a scan keeps it
 
-The table is kept in `model_support.json` next to this file, and each daily report carries it whole
-(section 5). `scripts/model_support.py` does what needs no judgement:
+The table is kept in the daily reports: each carries it whole (section 5), and the next scan goes on
+from the newest. A change to it shows in that day's report and nowhere else. `model_support.json` next
+to this file is its definition (the rows, the columns and the words that name them) and the table as it
+started: no scan writes it, and no pull request is opened for it. `scripts/model_support.py` does what
+needs no judgement:
 
-1. **Start** (`refresh`). From the dashboard of the previous report, or from the repository's when no
-   report carries one that is newer. What the scan reports as changed is changed against that.
+1. **Start** (`refresh`). From the dashboard of the previous report; from the repository's table for the
+   first scan, and for one that finds no report with a dashboard as new as that table. What the scan
+   reports as changed is changed against that.
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
-   combination. What a merge was taken to mean is the scout's to confirm on main; until then the report
-   says *not confirmed on main*.
+   combination. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
+   report whose scan did not says *not confirmed on main*, once: the next scan goes on from the cell as
+   it is, and keeps no list of merges to confirm.
 3. **Leads** (`refresh`). What only a reader can decide: pull requests opened, and commits merged on
    main, since the dashboard was last read, whose title names a model and a feature of a cell that is
    not supported yet (a commit's files count too, when its title names one of the two); a commit to a
    file that holds a feature's startup checks (`checks` in the store) whose title names the feature and
    no model, for the cells main refuses there; and the leads the scan before did not decide. A title
    tagged for a platform without a row (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the
-   first come first, then the newest; a scan is given 40.
+   first come first, then the newest; a scan is given 40. A dashboard keeps 120 from scan to scan, as
+   many as a report has room for: those beyond are dropped, the last in that order, and the report
+   names them. When GitHub does not list every pull request opened since the dashboard was read, the
+   dashboard keeps the time it was read at, and the next scan lists them again.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`). A
-   lead that is neither is not lost: the report carries it, and the next scan lists it again while a
-   cell of its is still open.
+   lead is decided cell by cell: a cell set with the lead's pull request is decided, and the lead with
+   the last of the cells it lists, unless the scout says the lead is decided whole. What is not decided
+   is not lost: the report carries the lead with the cells still to decide, and the next scan lists it
+   again while one of them is still open.
 5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
    changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
    counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
    changed. `scripts/daily_report.py check` does not let a report be shared without a dashboard that
    reads back whole.
-6. **Repository** (`save`). When cells changed, the curator writes the scan's dashboard to
-   `model_support.json` and proposes it with its other changes; a merged one is where a scan starts when
-   no report is at hand.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
