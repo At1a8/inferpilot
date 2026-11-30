@@ -25,6 +25,20 @@ generations. Hardware tables for kernel work belong to the kernel back end.
   in the checkout — keep them out of commits.
 - A GPU memory fault kills the server and writes `gpucore.<pid>.gpu` dumps (tens of GB each) into the
   working directory.
+- The AITER attention backend hands kernels int32 KV indices. A Triton kernel that multiplies a slot by
+  the pool's stride widens the index first (`.to(tl.int64)`): in int32 the product wraps once the pool
+  holds 2^31 elements (about 2.1M tokens at 4 KV heads of dimension 256), and the kernel then reads far
+  outside the pool: a GPU memory fault, not a wrong number (sglang `3cf39c1822`;
+  `../feature_skills/eagle4`).
+
+## Speculative decoding
+
+- EAGLE verify commits the argmax for sampled requests too, unless
+  `--speculative-use-rejection-sampling` is on (`_verify_uses_greedy` in `speculative/eagle_utils.py`:
+  HIP has no sampling-verify kernels), and that flag needs top-k 1: a draft tree always verifies
+  greedily here. A request at temperature 1 on such a server is close to greedy: of 4 runs of one
+  prompt 2 gave the greedy text, where the server without speculation gave 4 different ones (sglang
+  `3cf39c1822`, Qwen3.8-27B under tree verify).
 
 ## Host memory
 

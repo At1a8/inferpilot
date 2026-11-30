@@ -74,3 +74,14 @@ skills:
     platforms: [rocm-gfx950]
   depends_on: [vllm-project/vllm#49406, vllm-project/vllm#55257]
   validation_status: validated     # G2, G5 on the PR head; G1 parity on an earlier revision
+- id: eagle4
+  file: eagle4/SKILL.md
+  tags: [eagle4, eagle-4, eagle-harness, sglang#45750, sglang#53922, vllm#63028, speculative decoding, draft tree, tree verify, tree verification, cost model, speculative plugin, plugin hooks, out-of-tree plugin, verify width, split-kv verify, accept length]
+  match:
+    framework: sglang
+    framework_ref: 9390a7f42b
+    feature: eagle4_speculative_decoding
+    model_arch: [qwen3_5]          # Qwen3.8-27B (hybrid: GDN and attention layers) with the EAGLE-Corp/Qwen3.8-27B-EAGLE4 draft, through the eagle-harness plugin
+    platforms: [rocm-gfx950]
+  depends_on: [sgl-project/sglang#45750, vllm-project/vllm#63028]
+  validation_status: validated     # G0, G1, G2, G5 on a604cf6dff, gsm8k and speed again on the PR head; G3, G4 not run

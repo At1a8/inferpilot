@@ -72,6 +72,15 @@ CPU/GPU race — that single result rules out a whole family of hypotheses.
 4. Explain the mechanism before fixing. A fix that "makes it go away" without a mechanism is a
    timing change, not a fix.
 
+A token that flips in some runs under concurrency and not in others: make it repeat before explaining
+it. With chunked prefill the order in which the prompts arrive decides how they are packed into chunks,
+and the packing moves the bf16 numbers a near-tie turns on. Send the first request alone and the others
+a few tens of milliseconds apart, in a fixed order: the flip then happens every time or never. Put the
+same orders to the baseline and read its logprob gap at that position: where the baseline's gap reaches
+zero under some order, the flip is the baseline's (`known_issues.md` KI-007), whatever commit a
+bisection of its rate names. One such position took 221 concurrent trials (8 flips) and a bisection
+over three commits before 24 fixed orders on the baseline settled it (`feature_skills/eagle4`).
+
 ## 6. Fix and lock it in
 
 Add the regression test that would have caught it (unit test, or a validation case sized to trigger it),

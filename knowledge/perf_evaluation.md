@@ -70,6 +70,11 @@ outputs never triggered it.
   is set before the first trace and never changed after results are seen: no case dropped because the
   change loses there, no shape added because it wins there. A workload that must change restarts the
   evaluation and says why.
+- **Read the prompts before timing them.** A public copy of a benchmark set can be masked: SPEED-Bench's
+  public files replace 494 of its 880 conversations with one placeholder sentence, so a round robin
+  over its categories sent that sentence as 9 or 10 of 22 prompts, and the way one near-tie went in it
+  moved a concurrency-1 pass between 269 and 281 tok/s. Count the distinct prompts; time the ones with
+  text, or the full set fetched with the benchmark's own tool, and say which (`feature_skills/eagle4`).
 - **Check the path before trusting a number.** Compare the intended and the effective configuration of
   every arm — attention, MoE and GEMM backends, graph capture, torch.compile, quantization, and any
   fallback or "disabling" warning in the log. A run that silently left the intended path measures a

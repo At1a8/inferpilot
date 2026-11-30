@@ -20,6 +20,11 @@ send what is missing back as work packages, so the branch that is pushed is the 
 - [ ] The smallest diff: code CUDA also runs changes only by addition, behind the switch or a
       module-level platform constant (sglang: `_is_hip = is_hip()` at import); no refactor, rename,
       reformatting or moved code; no check repeated where an earlier one holds; no unused helper.
+- [ ] For a port, the smallest diff is found by measuring: read what the source's consumer overrides or
+      calls, and drop a hook the target already covers; switch each optional fast path off alone, and
+      keep it only for a gain on the target. EAGLE-4's engine hooks went from 33 files, +2125 / −152 to
+      19 files, +998 / −84 at the same speeds: three fast paths bought nothing there, a second prefix
+      kernel too little, and six hooks were no-ops on main or never used (`feature_skills/eagle4`).
 - [ ] Nothing private: `scripts/leak_scan.py` finds no local path, host name, internal site or `root`
       identity in the diff, the commits or the description (a path upstream already carries is public;
       `--allow` passes what else is, with its reason in the ledger).

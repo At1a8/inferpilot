@@ -113,3 +113,42 @@ DeepSeek-V4.1 on ROCm uses `layers/attention/deepseek_v4_backend_hip_radix.py`:
   `is_deepseek_v4` holds for V4.1.
 - Compressed KV and indexer pools are addressed by full-token slot (`slot = loc // ratio`); one full page
   maps to a fixed number of indexer pages per ratio.
+
+## 8. Speculative decoding: where a registered algorithm plugs in
+
+Checked at main `3cf39c1822` (2026-11-28) while bringing EAGLE-4's plugin to ROCm
+(`../../feature_skills/eagle4`), and again at `04b4556998` (2026-11-30).
+
+- **Algorithms.** The built-ins are the `SpeculativeAlgorithm` enum (`speculative/spec_info.py`). An
+  out-of-tree one registers a worker factory with `SpeculativeAlgorithm.register(name,
+  supports_overlap=..., spec_class=...)` and is a `CustomSpecAlgo` (`speculative/spec_registry.py`),
+  whose predicates the engine branches on: `is_eagle()`, `is_eagle3()` (the target then captures the
+  draft's aux hidden states), `has_draft_kv()`, `need_topk()` and `carries_draft_hidden_states()` (what
+  the overlap relay and PD disaggregation carry; False unless overridden), `handle_server_args()`,
+  `create_worker()`. A package is loaded through the `sglang.srt.plugins` entry-point group
+  (`plugins/`).
+- **Worker and verify.** `EAGLEWorkerV2` with its `EagleDraftWorker` (`speculative/eagle_worker_v2.py`).
+  The verify step is `run_eagle_verify` (`speculative/eagle_worker_common.py`): the target forward in
+  TARGET_VERIFY mode, the sampling planned by the runner (`sampling_pipeline.plan_verify`), acceptance,
+  the accepted path's KV and hidden-state rows moved to the front, the linear-attention states
+  committed (`commit_mamba_states_after_verify`).
+- **Graphs.** `DecodeCudaGraphRunner` (`model_executor/runner/decode_cuda_graph_runner.py`) captures one
+  graph per batch size at one static width (`captured_req_width`) and mode, keyed by `ShapeKey` (size,
+  LoRA variant, attention variant, logits variant); a step of another width runs eagerly.
+- **Verify attention** (MHA models; MLA has paths of its own). Triton backend: a chain (`topk == 1`)
+  takes `verify_splitkv_fwd` on CUDA and gfx95x, or the grouped-head kernel; a tree takes
+  `extend_attention_fwd` under the custom mask, which walks the prefix serially per request and head.
+  AITER backend: a chain takes `unified_attention` where the unified path is in use, and everything
+  else the same Triton extend kernel.
+- **Hybrid models.** The GDN backend (`layers/attention/linear/gdn_backend.py`) runs the verify conv and
+  recurrence and writes a state snapshot per verify token; after acceptance
+  `HybridLinearAttnBackend.update_mamba_state_after_mtp_verify` scatters the accepted step's state
+  (`scatter_mamba_states_after_mtp_verify`). ReplaySSM pools take another path. Since #42388 (main
+  `bc557abe8d`) so does a chain (top-k 1) on the Triton verify kernel, on CUDA and ROCm: the pool keeps
+  `(u, k, g)` tuples in place of the snapshots and the engine replays the accepted state from them
+  (`_linear_lossless_verify_enabled` in `mem_cache/kv_cache_configurator.py`); a tree, ragged verify
+  and unified memory keep the snapshots.
+- **Row headroom.** `get_req_to_token_row_width` is the context plus `get_decode_ahead()` plus a page;
+  for a speculative server that is twice one step's write, `max(num_steps * topk, num_draft_tokens)`
+  at page size 1 (`mem_cache/allocation_sizing.py`).
+- **Refusing a request.** `Scheduler._reject_bad_request(req, message)` answers 400 and keeps serving.

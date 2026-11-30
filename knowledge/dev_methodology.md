@@ -65,6 +65,12 @@ practice. Artifacts live in the run's working directory; the templates are in `.
   switch, acceptance criteria per gate, explicit non-goals and unsupported combinations.
 - **Artifact:** `feature_spec.md`.
 - **Gate:** every acceptance criterion is measurable with a named suite and threshold.
+- **Traps:** a source that is not open source. EAGLE-4's plugin and draft weights come under a
+  source-available license: the port then gives the framework only what an open-source source carries
+  (the engine hooks of the framework's own pull request and of the plugin's fork of the framework),
+  the plugin stays out of the framework's tree and of the image, and a change to the plugin stays with
+  the task's owner. Read the license with the source, and say in the spec where each ported part comes
+  from (`feature_skills/eagle4`).
 
 ### 2. Recon — map the source design onto the target code
 

@@ -98,3 +98,47 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 - **Workaround:** run files one per process and judge a change only by failures the untouched worktree
   does not have.
 - **Status:** open as of 2026-11-14.
+
+## KI-007 — Qwen3.8-27B / ROCm: a greedy token at a near-tie follows how chunked prefill packs concurrent prompts
+
+- **Stack:** sglang `main` `3cf39c1822` (2026-11-28) under the EAGLE-4 hooks of sglang #53922 with no
+  speculative algorithm set (an untouched main was not run); Qwen3.8-27B bf16, TP1, gfx950, AITER
+  attention, `--chunked-prefill-size 8192`, `--mamba-ssm-dtype bfloat16`,
+  `SGLANG_ROCM_GDN_ONLINE_MXFP4=0`.
+- **Symptom:** six prompts of 3.8k to 11k tokens sent at once, greedy, 256 new tokens. Against one run
+  of the same build, the server repeats a row token for token in 75 of 240 rows (40 trials); every
+  other row first leaves it at a position where that run's top two logprobs were within 0.13, one bf16
+  step of the logits. At one such position (output token 48 of the 11k prompt; 0.46 between the two
+  logits in float32) the gap the server reports goes from 0.000 to 0.375 over 24 arrival orders of the
+  six requests, and under one of them it emits the other token.
+- **Reproduction:** fix the order of arrival (the first request alone, the others 50 ms apart). The
+  order decides which prompts share a prefill chunk, and one order gives the same tokens and logprobs
+  every time (3 of 3, on two orders). `feature_skills/eagle4/scripts/probe_order.py` and
+  `probe_orders.py`; the tables are in `feature_skills/eagle4/references/results.md` §6.
+- **Excluded:** speculation (none set). Not isolated: whether the chunk boundaries (the recurrent state
+  is kept in bf16 between chunks) or the batch composition of each prefill chunk moves the logits. Not
+  tried: `--mamba-ssm-dtype float32`, a chunk larger than the prompts.
+- **Meaning:** a token that differs on long prompts under concurrency, at a position within a few bf16
+  steps of a tie, is the baseline's unless the same arrival orders show the baseline holding. With
+  speculation on, one such row failed an fp32 comparison in 8 of 221 trials and was bisected to a
+  commit that had only moved which order lands on the tie.
+- **Status:** expected behaviour of bf16 numerics that depend on batch composition, as KI-003.
+
+## KI-008 — sglang main on gfx950: the GDN projections of Qwen3.5 / Qwen3.8 are quantized to MXFP4 online by default
+
+- **Stack:** as KI-007 (sglang `3cf39c1822`, Qwen3.8-27B from its bf16 checkpoint, TP1, gfx950,
+  `SGLANG_USE_AITER=1`). `SGLANG_ROCM_GDN_ONLINE_MXFP4` defaults to true (sglang #43839): the GDN
+  `in_proj_qkvz` and `out_proj` are quantized to MXFP4 after loading.
+- **Symptom:** at the default, the server without speculation gives other greedy tokens at concurrency
+  8 than at concurrency 1 on 20 of 20 prompts (256 new tokens), on 13 of them from a position that was
+  no near-tie; its logprobs are about 0.09 from an fp32 reference on average, against 0.009 with the
+  variable at 0, and its argmax is not fp32's at about 8% of positions. gsm8k (5 shots, 1314 questions,
+  greedy) scores 0.953 at the default and 0.961 at 0, one run each; with EAGLE-4 on, 0.951 to 0.957
+  (6 runs) and 0.960 to 0.963 (3 runs).
+- **Reproduction:** the same launch with and without `SGLANG_ROCM_GDN_ONLINE_MXFP4=0`; no feature is
+  involved.
+- **Workaround:** set it to 0 for any comparison of tokens or logprobs. G2 runs at the default on both
+  arms, where the 0.8 points are the baseline's too.
+- **Status:** by design: a speed optimization that is on by default, worth 4% to 11% on this model
+  (`feature_skills/eagle4/references/results.md` §2). Listed because the first token comparisons of a
+  port were read as the port's bug.
