@@ -38,6 +38,12 @@ Notes per gate:
   another speed-up (`feature_skills/pard2`). G2's data sets are no place for the comparison: other
   prompts give another number (6.65 on PARD-2's gsm8k test, 5-shot), which G2 records as its engagement
   number and does not judge.
+- **Batch the accuracy client to what the server admits.** With `--max-running-requests 1` (or any
+  small limit), the harness's default gsm8k batch queues hundreds of requests on the server; sglang
+  answers a request only once it runs, and evalscope's OpenAI client gives up after 600 s, so the queue's
+  tail goes unanswered and there is no score. Run both arms with `BATCH` at the server's limit
+  (`templates/harness/accuracy.sh` reads it): the score is the same, the timeouts are gone (sglang
+  #53652: 1319/1319 answered on each arm at batch 1).
 - **gsm8k first.** gsm8k (1319) runs before every other gate, and a blocking failure ends the round: an
   hour of long-context runs on a build that already fails accuracy is wasted. Other data sets run last,
   one after another, only when the goal or the matrix asks. No gate has a fixed time cap: every limit
