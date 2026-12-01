@@ -237,19 +237,45 @@ def report_date(issue: dict) -> str:
     return m.group(1) if m else ""
 
 
-# A report's header says when its scan started, in the first cell of its table: | 2026-11-30 09:17:06 | ... |
-# To the second, as RUN_DIR's name has it: two scans of a day are told apart by it. A report from before the
-# scans stopped looking back gave a window there, which ended with that time: | 2026-11-23 → 2026-11-30 09:17 | ... |
-SCANNED = re.compile(r"^\|\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:Z| ?UTC)?\s*\|", re.M)
-WINDOW_END = re.compile(r"→\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(?![:\d])")
+# A report's header is a table under its heading whose first column says when its scan started:
+#     | Scanned (UTC) | Image | Sources |
+#     |---|---|---|
+#     | 2026-11-30 09:17:06 | ... |
+# To the second, as RUN_DIR's name has it: two scans of a day are told apart by it. A report from before the scans
+# stopped looking back had a window in that place, which ended with that time, to the minute in the oldest ones:
+#     | Window (UTC) | Image | Sources | Previous report |
+#     |---|---|---|---|
+#     | 2026-11-23 → 2026-11-30 09:17 | ... |
+# The time is that cell and nothing else: a time elsewhere in the header, in a note on the image or in a comment,
+# is not the scan's.
+SCANNED = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:Z| ?UTC)?")
+WINDOW_END = re.compile(r"[^→]*→\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(?:Z| ?UTC)?")
+STARTS = {"Scanned (UTC)": SCANNED, "Window (UTC)": WINDOW_END}  # the first column's name: what its cell is
+
+
+def row(line: str) -> list | None:
+    """The cells of a line that is a table's row, None for any other line."""
+    line = line.strip()
+    return [c.strip() for c in line[1:-1].split("|")] if len(line) > 1 and line[0] == "|" == line[-1] else None
+
+
+def header_cell(body: str) -> tuple:
+    """(the name of the first column of a report's header, the first cell of its first row): the table above the
+    first section whose first column is named as one that gives the scan's start. ('', '') where there is none."""
+    head = re.split(r"^## ", body, maxsplit=1, flags=re.M)[0].splitlines()[:40]
+    for n in range(len(head) - 2):
+        names, rule, first = row(head[n]), row(head[n + 1]), row(head[n + 2])
+        if names and names[0] in STARTS and rule and all(re.fullmatch(r":?-+:?", c) for c in rule) and first:
+            return names[0], first[0]
+    return "", ""
 
 
 def scan_time(body: str, date: str = "", now: dt.datetime | None = None) -> str:
     """When the scan of a report started (2026-11-30T09:17:06Z), as its header says it (above the first section), to
     the second, or to the minute in a report from before it said the second; '' when the header does not say, or
     says a time that cannot be it: of another day than the report's `date`, or one that has not come yet."""
-    head = "\n".join(re.split(r"^## ", body, maxsplit=1, flags=re.M)[0].splitlines()[:40])
-    m = SCANNED.search(head) or WINDOW_END.search(head)
+    name, cell = header_cell(body)
+    m = STARTS[name].fullmatch(cell) if name else None
     if not m or (date and m.group(1) != date):
         return ""
     try:
@@ -266,9 +292,10 @@ def writes(repo: str, issue: dict, asked: dict) -> bool:
     In an organization's, a member may have no access to this repository, and a collaborator may have been let in
     to read or to triage: GitHub is asked what the account may do there, once for each. It answers a token that
     can itself write to the repository. Where it does not answer, the account is not known to write, and its issue
-    is no report: that is said once, on stderr, and stops nothing. `asked` keeps the answers: each account's under
-    ("account", <login>), apart from whose repository it is ("owner") and whether that was said ("said"),
-    whatever an account is called."""
+    is not counted: that is said once, on stderr, and the reading goes on. `asked` keeps the answers: each
+    account's under ("account", <login>), apart from whose repository it is ("owner") and whether that was said
+    ("said": what a caller that writes on the strength of this look has to know, share_daily_report.py), whatever
+    an account is called."""
     login, association = (issue.get("user") or {}).get("login") or "", issue.get("author_association")
     if association == "OWNER":
         return True

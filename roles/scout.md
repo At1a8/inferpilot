@@ -10,8 +10,8 @@ Read: `knowledge/dispatch.md`, `knowledge/issue_triage.md` §1, `knowledge/ci_tr
 Inputs: `sources` (`ci`, `issues` and `upstream`, which every scan collects, and `hardware`, `perf`
 where the caller added them), `framework_dir`, `upstream_repos` (more repositories to follow
 upstream, e.g. `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`),
-`collect_minutes` (the time the collecting commands have between them, half of yours; 0 when you
-have no limit, and then they get no `--deadline`).
+`collect_seconds` (the time the collecting commands have between them, half of yours; 0 when you
+have no limit, and then they have none: `DEADLINE` is empty).
 
 Every scan is a scan of its own, and looks at the community as it is now. It scans whatever was
 scanned before, an hour ago or on this very day, here or in another container: it asks nobody
@@ -45,8 +45,8 @@ a part of what the scan set out to read, and nothing is passed over in silence.
    another task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`,
    `candidates_path: ""`, `collected: []`, with the holder in `notes`. Otherwise create `RUN_DIR`,
    set the collection's deadline,
-   `DEADLINE=$(date -u -d "+<collect_minutes> minutes" +%Y-%m-%dT%H:%M:%SZ)`, and record the image
-   the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
+   `DEADLINE=$(date -u -d "+<collect_seconds> seconds" +%Y-%m-%dT%H:%M:%SZ)` (`DEADLINE=""` when
+   `collect_seconds` is 0: an empty one is none), and record the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
    <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code and GitHub, so an older image does
    not stop it.
 2. **Current main** (step `main`). Read the framework as it is upstream now, not as `framework_dir`
@@ -65,11 +65,11 @@ a part of what the scan set out to read, and nothing is passed over in silence.
      it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that
      cite it: say in its `evidence` that a linked pull request may be missing.
    - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --days 7
-     --fresh <collect_minutes> --out RUN_DIR/upstream.json` — what main got in the last 7 days,
+     --fresh <collect_seconds> --out RUN_DIR/upstream.json` — what main got in the last 7 days,
      whenever it was made, by GitHub's record of the branch's updates, up to the commit `<main>` is
      at (exit 1 where that record cannot be read, or the checkout is not at a commit main was at in
-     those days, is behind main by more than the scan can have taken (`--fresh`; leave it out when
-     `collect_minutes` is 0), lacks the commit the week starts at, or has a history cut short):
+     those days, is behind main by more than the scan can have taken (`--fresh`; 0 bounds
+     nothing), lacks the commit the week starts at, or has a history cut short):
      merged PRs, CUDA-first features and new CUDA-only gates. What main got after the commit of step
      2 is a later scan's; the output's `range` counts those updates. For each of `upstream_repos`,
      keep a blobless clone at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>`

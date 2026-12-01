@@ -5535,14 +5535,17 @@ const scenarios = [
     'roles/scout.md does not have a scan collect all it set out to, or end with the error');
     // The steps share one deadline, which leaves the scout time to answer: a step that gave out after its retries,
     // each attempt with half an hour of its own, could else outlast the scout, and the scan would end with neither
-    // the step nor the reason. The run gives it half of the scout's time, in whole minutes (0: no limit).
-    const gave = (await run({ mode: 'scan', framework_dir: '' })).calls.find((c) => c.key === 'scout:collect').ins.collect_minutes;
-    const quick = (await run({ mode: 'scan', framework_dir: '', agent_timeout_ms: 40 * 60000 })).calls.find((c) => c.key === 'scout:collect').ins.collect_minutes;
-    const free = (await run({ mode: 'scan', framework_dir: '', agent_timeout_ms: 0 })).calls.find((c) => c.key === 'scout:collect').ins.collect_minutes;
-    check(gave === 90 && quick === 20 && free === 0, `the collecting commands have half of the scout's time between them: ${[gave, quick, free]}`);
-    check(scout.includes('`collect_minutes` (the time the collecting commands have between them, half of yours; 0 when you have no limit, and then '
-      + 'they get no `--deadline`)')
-      && scout.includes('set the collection\'s deadline, `DEADLINE=$(date -u -d "+<collect_minutes> minutes" +%Y-%m-%dT%H:%M:%SZ)`')
+    // the step nor the reason. The run gives it half of the scout's time, in seconds (0: no limit): in minutes, a
+    // scout with one minute would be told that the collection has all of it.
+    const budget = async (ms) => (await run({ mode: 'scan', framework_dir: '', ...(ms === undefined ? {} : { agent_timeout_ms: ms }) }))
+      .calls.find((c) => c.key === 'scout:collect').ins;
+    const gave = [await budget(), await budget(40 * 60000), await budget(60000), await budget(1500), await budget(0)];
+    check(eqList(gave.map((ins) => ins.collect_seconds), [5400, 1200, 30, 1, 0]) && !gave.some((ins) => 'collect_minutes' in ins),
+      `the collecting commands have half of the scout's time between them: ${gave.map((ins) => ins.collect_seconds)}`);
+    check(scout.includes('`collect_seconds` (the time the collecting commands have between them, half of yours; 0 when you have no limit, and then '
+      + 'they have none: `DEADLINE` is empty)')
+      && scout.includes('set the collection\'s deadline, `DEADLINE=$(date -u -d "+<collect_seconds> seconds" +%Y-%m-%dT%H:%M:%SZ)` (`DEADLINE=""` '
+        + 'when `collect_seconds` is 0: an empty one is none)')
       && scout.includes('`DEADLINE` is one time for all of them, set once when the scan starts (step 1): no attempt is begun at it or runs past it'),
     'roles/scout.md does not give the collecting commands one deadline that leaves it time to answer');
     check(scout.includes('"collected": ["<each step that ended well: ci, issues, upstream, dashboard, and hardware, perf where asked>"]')
@@ -5558,10 +5561,10 @@ const scenarios = [
     check(scout.includes('check_framework_skills.py --framework-dir <main> --out RUN_DIR/skills.json --report'),
       'roles/scout.md runs the skills audit as a check, whose finding would end the scan');
     // The upstream changes are those of the last 7 days: what main got in them, whenever it was made.
-    check(scout.includes('scan_upstream.py --repo-dir <main> --days 7 --fresh <collect_minutes> --out RUN_DIR/upstream.json')
+    check(scout.includes('scan_upstream.py --repo-dir <main> --days 7 --fresh <collect_seconds> --out RUN_DIR/upstream.json')
       && scout.includes('what main got in the last 7 days, whenever it was made, by GitHub\'s record of the branch\'s updates, up to the commit '
         + '`<main>` is at')
-      && scout.includes('is behind main by more than the scan can have taken (`--fresh`; leave it out when `collect_minutes` is 0)')
+      && scout.includes('is behind main by more than the scan can have taken (`--fresh`; 0 bounds nothing)')
       && !scout.includes('--since') && !scout.includes('--previous'),
     'roles/scout.md does not have the upstream scan take what main got in the last 7 days');
     check(role.includes('`scan` with `share_daily_report` false: share nothing. Either the scan could not collect all it set out to (`stopped_at` is '

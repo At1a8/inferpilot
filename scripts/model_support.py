@@ -891,8 +891,9 @@ def cited(dash: Dashboard, kinds=("open", "draft", "closed")) -> list:
 
 def refresh_pulls(dash: Dashboard, state: dict, fetch=None) -> bool:
     """The state GitHub has now for every pull request cited as open, draft or closed. False when GitHub could not be
-    read for all of them: the rest keep the state they had. The states are read first and given to the cells
-    together (apply_pulls)."""
+    read for all of them: the rest keep the state they had. One GitHub says is not there (404, 410) is not read
+    either, and its cells keep a state nobody has read; the others are read on. The states are read first and
+    given to the cells together (apply_pulls)."""
     todo, fetch, got, read = cited(dash), fetch or get_pull, {}, True
     for n, (repo_key, number) in enumerate(todo):
         full = dash.repos[repo_key]
@@ -900,7 +901,12 @@ def refresh_pulls(dash: Dashboard, state: dict, fetch=None) -> bool:
             pull = fetch(full, number)
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):
-                state["notes"].append("`%s#%d` is not on GitHub any more (HTTP %d): its cells keep it as it was." % (full, number, e.code))
+                # Not a state to give its cells, and not one that was read: the dashboard is not whole with it. The
+                # table cites a pull request that is not there, which is the table's to correct.
+                state["notes"].append("`%s#%d` is not on GitHub (HTTP %d): its cells keep it as the table has it, which nobody "
+                                      "has read. Correct the table where it cites it (knowledge/model_support.json)."
+                                      % (full, number, e.code))
+                read = False
                 continue
             state["notes"].append("GitHub could not be read (HTTP %d) for %d of the %d pull requests the dashboard cites as not "
                                   "merged: their cells show them as of %s." % (e.code, len(todo) - n, len(todo),

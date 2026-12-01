@@ -45,10 +45,12 @@ By hand, a human does only what --dry-run says. It writes nothing, checks the re
 the issues, and says what the command would do (`would`: the issue it would open, or the one whose text it would
 replace), or what leaves the issues as they are: exists, newer, exit 8, exit 1. It only reads: a token that
 cannot write is enough for it, and none where GitHub answers without one, which it does for a few requests an
-hour. In an organization's repository
-GitHub says what a member or a collaborator may do only to a token whose account can write there; without that
-answer the dry run cannot tell which issues are reports, and says so (exit 1) instead of naming an issue to open
-or to replace. Standard library only.
+hour.
+
+In an organization's repository GitHub says what a member or a collaborator may do only to a token whose account
+can write there. Without that answer the script cannot tell which issues are reports, and the day's may be one it
+did not count: it says so and decides nothing on such a look, the dry run (exit 1) naming no issue to open or to
+replace, and the command that shares (exit 2) writing nothing. Standard library only.
 """
 from __future__ import annotations
 
@@ -317,15 +319,21 @@ def main(argv=None) -> int:
                     "for the look at the issues, and so for --dry-run")
         print("share_daily_report: cannot read the reports shared in %s (%s)%s; %s" % (repo, e, unsigned, later), file=sys.stderr)
         return 1
-    # What a dry run says is what somebody may then do by hand, or leave undone. Where GitHub did not say what a
-    # member or a collaborator may do in the repository, their issues were not counted (daily_report.writes): the
-    # day's report may be one of them. An issue named on such a look, as the one to replace, as the one that has
-    # this report already or a later scan's, may be the wrong one, and a new issue a second one. Nothing is said.
-    if a.dry_run and asked.get("said"):
-        print("share_daily_report: which issues of %s are reports cannot be told: GitHub does not say what a member or a "
-              "collaborator may do there without a GITHUB_TOKEN whose account can write to it (README step 1). Write "
-              "nothing by hand on this answer; with such a token: %s --dry-run" % (repo, again), file=sys.stderr)
-        return 1
+    # Where GitHub did not say what a member or a collaborator may do in the repository, their issues were not
+    # counted (daily_report.writes): the day's report may be one of them. An issue found on such a look, as the one
+    # to replace, as the one that has this report already or a later scan's, may be the wrong one, and a new issue
+    # a second one for the day. Nothing is decided on it: a dry run says nothing that somebody would then do by
+    # hand, and the command that shares writes nothing, whatever its token may write.
+    if asked.get("said"):
+        told = ("which issues of %s are reports cannot be told: GitHub does not say what a member or a collaborator may do "
+                "there without a GITHUB_TOKEN whose account can write to it (README step 1)" % repo)
+        if a.dry_run:
+            print("share_daily_report: %s. Write nothing by hand on this answer; with such a token: %s --dry-run"
+                  % (told, again), file=sys.stderr)
+            return 1
+        print("share_daily_report: not shared; %s, and that day's report may be an issue of one of them. Nothing was "
+              "written; with such a token: %s" % (told, again), file=sys.stderr)
+        return 2
     replace = None  # the issue this report takes the place of: that day's, where a scan of the day shared one before
     if shared.get("date") == date:
         if not isinstance(shared.get("number"), int):  # nothing to write to

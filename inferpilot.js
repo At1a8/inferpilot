@@ -3833,9 +3833,11 @@ async function runScan() {
   const sources = [...DAILY_SOURCES, ...EXTRA_SOURCES.filter((s) => named(A.sources).includes(s))];
   // The steps that collect are run again when they fail (scripts/retry.py), each attempt with a time of its own:
   // together they could outlast the scout's time to answer, which would end the scan without the step that gave
-  // out or the reason. They share one deadline, half of the scout's time on (0: it has no limit, and they have
-  // none): the other half is the scout's, for what it decides itself and for its answer.
-  const col = await call('scout', 'collect', inputs({ sources, collect_minutes: minutes(timeoutFor('scout', 'collect') / 2),
+  // out or the reason. They share one deadline, half of the scout's time on: the other half is the scout's, for
+  // what it decides itself and for its answer. In seconds, as the deadline is told (a second at least; minutes
+  // would give a scout with one minute all of it); 0 where the scout has no limit, and they have none.
+  const limit = timeoutFor('scout', 'collect');
+  const col = await call('scout', 'collect', inputs({ sources, collect_seconds: limit > 0 ? Math.max(1, Math.floor(limit / 2000)) : 0,
     upstream_repos: Array.isArray(A.upstream_repos) ? A.upstream_repos : [] }), COLLECT);
   if (col && col.lock === 'busy') {
     note('Collect', 'busy', `another InferPilot task holds this machine${col.notes ? `: ${col.notes}` : ''}`);

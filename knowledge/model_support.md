@@ -130,8 +130,10 @@ judgement:
    commit has it. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
    report whose scan did not says *not confirmed on main*. A pull request that closes beside one that
    still covers its cell leaves the cell (§3): the report says that it closed. Where GitHub cannot be
-   read for one of them, `refresh` writes what it has and ends with exit 4: the scan runs it again
-   (`scripts/retry.py`), and writes no report on a dashboard that was not read whole.
+   read for one of them, or says that one is not there (the table then cites a pull request that
+   does not exist, which is the table's to correct), `refresh` writes what it has and ends with
+   exit 4: the scan runs it again (`scripts/retry.py`), and writes no report on a dashboard that was
+   not read whole.
 3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the table was
    read, still open or merged since into any branch, and commits merged on main since, whose title
    names a model and a feature of a cell that is not supported yet (a commit's files count too, when
@@ -147,15 +149,18 @@ judgement:
    request as open, or as merged into another branch, has not seen its commit on main: that commit is a
    lead for it. A lead found as a commit of main stays on main whatever base GitHub gives its pull
    request; one that GitHub's listing gave as merged, which does not say into what, takes the base
-   GitHub gives it. The commits are those since the commit the table was read up to, and where a
-   checkout lacks that one, those since the time it was read; a shallow checkout that lacks it has
-   not every commit since, and the dashboard says so. A title tagged for a platform without a row
+   GitHub gives it. The commits are those since the commit the table was read up to. A checkout that
+   does not go back to that commit (a shallow clone, another branch, a commit before it) is read
+   since the time instead, by the commits' dates, which does not give every commit merged since:
+   the dashboard says so, and is not read whole. A title tagged for a platform without a row
    (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a
    scan is given 40. A dashboard keeps 120, as many as a report has room for: those beyond are
    dropped, the last in that order, and the report names them. Every scan finds them all again, since
    it starts from the table: when there are more than a scan decides, it is time to bring the table
-   up to date. When GitHub does not list every pull request opened since the table was read,
-   `refresh` ends with exit 4, like a pull request it could not read.
+   up to date. When GitHub does not list every pull request opened since the table was read, or
+   does not give one of those that are leads (its listing does not say which branch a pull request
+   is for), or the checkout was not read whole, `refresh` ends with exit 4, like a pull request it
+   could not read.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`).

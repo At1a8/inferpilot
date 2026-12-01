@@ -590,8 +590,8 @@ class DailyReportTest(unittest.TestCase):
         with mock.patch.object(daily_report, "get", get):
             self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose", "colleague"]))
         # GitHub answers a token that can itself write there. Without one it does not say: the account is not known
-        # to write, its issue is no report, and that is said once. It stops nothing: whether a scan's report is then
-        # to be scanned again is the user's to judge.
+        # to write, its issue is not counted, and that is said once. The reading goes on; what is decided on such a
+        # look is the caller's (`said`: the script that shares decides nothing on it).
         for status in (401, 403):
             get, asked = self.github(twice + [self.issue(5, "2026-11-19", author="COLLABORATOR", login="admin"), self.issue(4, "2026-11-18")], may, status)
             with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()) as err:
@@ -964,6 +964,33 @@ class DailyReportTest(unittest.TestCase):
                           (header % "2026-11-23 10:00", "not come yet"), (header % "2026-11-22", "no time"),
                           (header % "2026-11-22 25:00", "no time of a day"), ("no header", "no window")):
             self.assertEqual(daily_report.scan_time(text, "2026-11-23", now), "", why)
+        # The time is the first cell under the column that is named for it, and nothing else in the header: where
+        # that cell does not give it, a time in a note on the image, in a comment or in another table is not the
+        # scan's, and a report that passed for one with it could take the place of a later scan's.
+        note = "`image` (newest daily: `newer`, 2026-11-21 → 2026-11-22 23:30)"
+        for text, why in (
+                ("| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| today | %s | ci |\n" % note, "an arrow and a time in the image's cell"),
+                ("| Scanned (UTC) | Image |\n|---|---|\n| 2026-11-22 | 2026-11-22 23:00:50 |\n", "a time in another cell"),
+                ("<!-- 2026-11-15 → 2026-11-22 23:00 -->\n\n" + scanned % "today", "an arrow and a time in a comment"),
+                ("| Window (UTC) | Image |\n|---|---|\n| the week | 2026-11-15 → 2026-11-22 23:00 |\n", "a window in another cell"),
+                ("| Window (UTC) | Image |\n|---|---|\n| 2026-11-15 → 2026-11-22 23:00 and on | `image` |\n", "more in the cell than the window"),
+                ("| Window (UTC) | Image |\n|---|---|\n| 2026-11-22 23:00:50 | `image` |\n", "a window's column with no window"),
+                ("| Scanned (UTC) | Image |\n|---|---|\n| 2026-11-15 → 2026-11-22 23:00 | `image` |\n", "a window under the scan's column"),
+                ("| When | Image |\n|---|---|\n| 2026-11-22 23:00:50 | `image` |\n", "a table of another name"),
+                ("| Scanned (UTC) | Image |\n| 2026-11-22 23:00:50 | `image` |\n", "rows that are no table"),
+                ("| Scanned (UTC) | Image |\n| a | b |\n| 2026-11-22 23:00:50 | `image` |\n", "rows without the rule that makes them a table"),
+                ("# InferPilot daily report 2026-11-22\n\n## 1. CI on main\n\n" + scanned % "2026-11-22 23:00:50", "a table of that name below the header"),
+                ("| Scanned (UTC) | Image |\n|---|---|\n\n| 2026-11-22 23:00:50 | `image` |\n", "a row apart from the table"),
+                ("| 2026-11-22 23:00:50 | `image` |\n", "a row without its table"),
+                ("Scanned (UTC): 2026-11-15 → 2026-11-22 23:00\n", "a line that is no table")):
+            self.assertEqual(daily_report.scan_time(text, "2026-11-22", now), "", why)
+        # (the table as a scan writes it, under the heading and the template's comment, with whatever it puts beside the time)
+        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        filled = template.replace("<the scan's start, YYYY-MM-DD HH:MM:SS>", "2026-11-22 23:00:50")
+        self.assertEqual(daily_report.header_cell(filled), ("Scanned (UTC)", "2026-11-22 23:00:50"))
+        self.assertEqual(daily_report.scan_time(filled, "2026-11-22", now), "2026-11-22T23:00:50Z")
+        self.assertEqual(daily_report.scan_time("| Scanned (UTC) | Image |\n| :--- | ---: |\n|  2026-11-22 23:00:50  | %s |\n" % note, "2026-11-22", now),
+                         "2026-11-22T23:00:50Z")
         replaced = {**self.issue(8, "2026-11-22", created="T08:00:00Z"), "body": body}
         with mock.patch.object(daily_report, "get", return_value=[replaced]), mock.patch.object(daily_report, "age_hours") as age:
             got = daily_report.latest("At1a8/inferpilot")
@@ -1243,7 +1270,9 @@ class ShareDailyReportTest(unittest.TestCase):
         # This report does not say when its scan started, or says a time that cannot be it: it could take the place of
         # a later scan's, and is not shared (daily_report.py check, exit 9). Nothing is looked up, and nothing written.
         for what, body in (("no header", self.BARE), ("another day's time", self.started("2026-11-24 01:00:00")),
-                           ("to the day only", self.started("2026-11-23"))):
+                           ("to the day only", self.started("2026-11-23")),
+                           ("a time elsewhere in the header", self.started("soon").replace("| `img` |", "| `img` (2026-11-22 → 2026-11-23 08:00) |")),
+                           ("a time in a line that is no table", self.BARE.replace("`2be81e0ddc`\n\n", "`2be81e0ddc`\n\nScanned 2026-11-22 → 2026-11-23 08:00\n\n", 1))):
             for flags in ((), ("--dry-run",)):
                 rc, out, err, posted = self.share(body=body, shared={**day, "body": self.started("2026-11-23 09:30:00", "of a later scan\n")}, flags=list(flags))
                 self.assertEqual((rc, out, posted, self.updated, self.reads), (9, "", [], [], []), what)
@@ -1476,8 +1505,13 @@ class ShareDailyReportTest(unittest.TestCase):
                 self.assertIn("which issues of At1a8/inferpilot are reports cannot be told", err)
                 self.assertRegex(err, r"Write nothing by hand on this answer; with such a token: python3 .*daily_report\.md "
                                       r"--repo At1a8/inferpilot --dry-run\n$")
-        # The command that shares is not kept from it: its token's account is asked what it may do before a new issue.
-        self.assertEqual(self.share(unsaid=True)[0], 0)
+                # Nor does the command that shares decide anything on such a look, whatever its token may write: the
+                # issue it would open could be the day's second, and the one it would replace the wrong one.
+                rc, out, err, posted = self.share(shared=found, token="t", unsaid=True)
+                self.assertEqual((rc, out, posted, self.updated, self.reads), (2, "", [], [], []), found)
+                self.assertIn("not shared; which issues of At1a8/inferpilot are reports cannot be told", err)
+                self.assertRegex(err, r"that day's report may be an issue of one of them\. Nothing was written; with such a token: "
+                                      r"python3 .*daily_report\.md --repo At1a8/inferpilot\n$")
         # What it says to replace is what the command would write to: it takes the look the command takes at the
         # issue just before it writes. The reports were looked through a moment ago, and the issue may have the
         # report of a later scan since, say what this report says, or be no report of the day any more.
@@ -1952,16 +1986,22 @@ class ModelSupportTest(unittest.TestCase):
         self.assertFalse(model_support.refresh_pulls(dash, state, self.github({13: self.pull(13, "closed"), 14: down, 20: self.pull(20)})))
         self.assertEqual((self.text(dash, "kimi_amd_pd"), state["log"]), ("draft #20", []), "the pull requests after the failure are not read")
         self.assertIn("for 3 of the 4 pull requests the dashboard cites as not merged", state["notes"][0])
+        # A pull request the table cites that GitHub says is not there: the others are read on, and its cell keeps
+        # what the table has, which nobody has read. The dashboard is not whole with it, and says which one it is.
         dash, state = model_support.start(self.tiny())
-        self.assertTrue(model_support.refresh_pulls(dash, state, self.github({20: self.pull(20), 21: self.pull(21), 14: self.pull(14, base="miles")})))
+        there = {20: self.pull(20), 21: self.pull(21), 14: self.pull(14, base="miles")}
+        self.assertFalse(model_support.refresh_pulls(dash, state, self.github(there)))
         self.assertEqual((self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_nvidia_sp")), ("open #20", "✗; closed #13"))
-        self.assertIn("`o/fw#13` is not on GitHub any more", state["notes"][0], "a pull request that is gone does not stop the others")
+        self.assertEqual(state["notes"], ["`o/fw#13` is not on GitHub (HTTP 404): its cells keep it as the table has it, which nobody has "
+                                          "read. Correct the table where it cites it (knowledge/model_support.json)."],
+                         "a pull request that is not there does not stop the others, and is not passed over")
         # The time the dashboard was read moves on only when everything was read.
         listing = lambda url, retries=0: []  # noqa: E731
-        with mock.patch.object(model_support, "get_pull", self.github({})), mock.patch.object(model_support.gh, "request", listing), \
-                mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
-            dash, state = model_support.refresh(self.tiny())
-            self.assertEqual(dash.as_of["pulls"], "2026-11-30T07:00:00Z")
+        for given, read in (({**there, 13: self.pull(13, "closed")}, True), (there, False), ({}, False)):
+            with mock.patch.object(model_support, "get_pull", self.github(given)), mock.patch.object(model_support.gh, "request", listing), \
+                    mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
+                dash, state = model_support.refresh(self.tiny())
+            self.assertEqual(dash.as_of["pulls"], "2026-11-30T07:00:00Z" if read else "2026-11-25T00:00:00Z", sorted(given))
         asked = []
         with mock.patch.object(model_support, "get_pull", self.github({13: down})), \
                 mock.patch.object(model_support.gh, "request", lambda url, retries=0: asked.append(url) or []):
@@ -3119,6 +3159,10 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("model_support: NOT COMPLETE: GitHub could not be read for all the dashboard needs; what it has is in ", err)
         self.assertIn("GitHub could not be read (", err, "with what the dashboard says is missing")
         self.assertIn("model support dashboard: from the repository's table", out, "what it has is written and listed all the same")
+        # a pull request a cell cites is not on GitHub: nobody has read the state its cell shows
+        rc, state, out, err = run(self.github({n: p for n, p in pulls.items() if n != 13}), whole)
+        self.assertEqual(rc, 4)
+        self.assertIn("`o/fw#13` is not on GitHub (HTTP 404): its cells keep it as the table has it, which nobody has read", err)
         # the pull requests opened since cannot be listed, or not all of them
         for listed in (mock.Mock(side_effect=down), lambda repo, since, fetch=None: ([], False)):
             self.assertEqual(run(self.github(pulls), listed)[0], 4)
@@ -5275,11 +5319,11 @@ class RetryTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             self.assertEqual((retry.main(["--name", "ci", "--timeout", "30", "--", *quick]), retry.main(["--name", "ci", "--timeout", "0", "--", *quick])), (0, 0))
 
-    # a step that starts a process of its own, which outlives it by a minute unless it is stopped, and says which:
-    # then it hangs, or fails, as it is told
+    # a step that starts two processes of its own, one of them in a session of its own (as setsid or nohup starts
+    # one), which outlive it by a minute unless they are stopped, and says which: then it hangs, or fails, as it is told
     CHILD = ("import subprocess, sys, time; from pathlib import Path; "
-             "kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-             "Path(sys.argv[1]).write_text('%d %d' % (__import__('os').getpid(), kid.pid)); "
+             "kids = [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=apart) for apart in (False, True)]; "
+             "Path(sys.argv[1]).write_text('%d %d %d' % (__import__('os').getpid(), kids[0].pid, kids[1].pid)); "
              "time.sleep(60) if sys.argv[2] == 'hang' else sys.exit(3)")
 
     @staticmethod
@@ -5298,27 +5342,28 @@ class RetryTest(unittest.TestCase):
 
     def test_a_step_that_did_not_end_well_leaves_nothing_running(self):
         """A fetch that is stopped, or that fails, may have started processes of its own, which would hold a lock or
-        write to the checkout beside the next attempt. Each attempt is a process group, and what is stopped is the
-        group; and when this script is stopped itself, its command goes with it."""
-        for how, timeout in (("hang", "0.5"), ("fail", "30")):
+        write to the checkout beside the next attempt. What is stopped is the attempt, every process of it: its
+        process group, and what left the group for a session of its own, found by the tag it inherited. And when
+        this script is stopped itself, its command goes with it."""
+        for how, timeout in (("hang", "2"), ("fail", "30")):
             with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()), mock.patch.object(retry, "rest"):
                 pids = Path(tmp) / "pids"
                 rc = retry.main(["--name", "main", "--retries", "0", "--timeout", timeout, "--", sys.executable, "-c", self.CHILD, str(pids), how])
-                step, child = (int(n) for n in pids.read_text().split())
+                step, child, apart = (int(n) for n in pids.read_text().split())
             self.assertEqual(rc, 124 if how == "hang" else 3)
-            self.assertEqual(self.gone([step, child]), [], "a step that did %s leaves its own child running" % how)
+            self.assertEqual(self.gone([step, child, apart]), [], "a step that did %s leaves a process of its own running" % how)
         # The script itself is told to stop while its step runs: the step and its child do not run on without it.
         with tempfile.TemporaryDirectory() as tmp:
             pids = Path(tmp) / "pids"
             script = subprocess.Popen([sys.executable, str(SCRIPTS / "retry.py"), "--name", "main", "--", sys.executable, "-c", self.CHILD, str(pids), "hang"],
                                       stderr=subprocess.DEVNULL)
             end = time.monotonic() + 10
-            while time.monotonic() < end and not (pids.exists() and len(pids.read_text().split()) == 2):
+            while time.monotonic() < end and not (pids.exists() and len(pids.read_text().split()) == 3):
                 time.sleep(0.05)
-            step, child = (int(n) for n in pids.read_text().split())
+            step, child, apart = (int(n) for n in pids.read_text().split())
             script.terminate()
             self.assertEqual(script.wait(timeout=10), 128 + signal.SIGTERM)
-            self.assertEqual(self.gone([step, child]), [])
+            self.assertEqual(self.gone([step, child, apart]), [])
         # Killed outright, the script stops nothing itself: the attempt's leader, which looks every half second
         # whether the script is still there, ends the attempt, itself with it.
         with tempfile.TemporaryDirectory() as tmp:
@@ -5326,14 +5371,46 @@ class RetryTest(unittest.TestCase):
             script = subprocess.Popen([sys.executable, str(SCRIPTS / "retry.py"), "--name", "main", "--", sys.executable, "-c", self.CHILD, str(pids), "hang"],
                                       stderr=subprocess.DEVNULL)
             end = time.monotonic() + 10
-            while time.monotonic() < end and not (pids.exists() and len(pids.read_text().split()) == 2):
+            while time.monotonic() < end and not (pids.exists() and len(pids.read_text().split()) == 3):
                 time.sleep(0.05)
-            step, child = (int(n) for n in pids.read_text().split())
+            step, child, apart = (int(n) for n in pids.read_text().split())
             leader = int(Path("/proc/%d/stat" % step).read_text().rsplit(")", 1)[1].split()[1])
             self.assertNotEqual(leader, script.pid, "the command runs under the attempt's leader")
             script.kill()
             self.assertEqual(script.wait(timeout=10), -signal.SIGKILL)
-            self.assertEqual(self.gone([leader, step, child]), [])
+            self.assertEqual(self.gone([leader, step, child, apart]), [])
+        # (the tag is each attempt's own: what another attempt, or another script, runs is not stopped with it)
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**os.environ, retry.TAG: "another"})
+        try:
+            retry.sweep("this-one")
+            time.sleep(0.2)
+            self.assertIsNone(other.poll())
+            self.assertEqual(retry.tagged("another"), [other.pid])
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_the_time_left_is_read_once_for_an_attempt(self):
+        """The deadline may pass between the look that lets an attempt begin and the one that gives it its limit:
+        read twice, the time left would be none the second time, which is what no deadline looks like, and the
+        attempt would have all the time of its own. It is read once, and that is the attempt's limit."""
+        real = retry.dt.datetime
+        start = real(2026, 12, 1, 6, 0, 0, tzinfo=retry.dt.timezone.utc)
+        looks = []
+
+        class Clock:
+            strptime = staticmethod(real.strptime)
+
+            @staticmethod
+            def now(tz=None):  # ten seconds before the deadline at the first look, past it at every later one
+                looks.append(1)
+                return start if len(looks) == 1 else start + retry.dt.timedelta(seconds=60)
+
+        ran = []
+        with mock.patch.object(retry.dt, "datetime", Clock), mock.patch.object(retry, "run", lambda command, timeout=0: ran.append(timeout) or (0, [])), \
+                redirect_stderr(io.StringIO()):
+            rc = retry.main(["--name", "ci", "--timeout", "1800", "--deadline", "2026-12-01T06:00:10Z", "--", "true"])
+        self.assertEqual((rc, ran), (0, [10.0]), "the attempt has the ten seconds that were left when it was let begin")
 
     def test_the_steps_of_a_collection_share_one_deadline(self):
         """Whoever runs the steps has a time of its own to answer in, and a step that gave out is to be said within
@@ -5374,8 +5451,9 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(lines[0], "issues: attempt 1 failed (exit 4: GitHub gave a part of it, try 1); retry 1 of 3 in 20 s")
         self.assertRegex(lines[-1], r"^issues: not collected after 1 retry \(exit 4: GitHub gave a part of it, try 2\); "
                                     r"out of time: the collection's deadline, \S+, has passed$")
-        # (far enough off, it changes nothing)
+        # (far enough off, it changes nothing; and an empty one is none, as a scout without a limit gives it)
         self.assertEqual(self.step(3, "--deadline", at(3600))[:2], (0, 3))
+        self.assertEqual(self.step(3, "--deadline", "")[:2], (0, 3))
         self.assertEqual(self.step(9, "--deadline", at(3600))[2][-1],
                          "issues: not collected after 3 retries (exit 4: GitHub gave a part of it, try 4)")
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -6112,10 +6190,13 @@ class ScanUpstreamTest(unittest.TestCase):
                              "what main got in the last seven days: the two commits it was moved forward to, and yesterday's")
             self.assertRegex(got["range"], r"^the last 7 days: what main of o/fw got after %s, where it was before its first update since "
                                            r"\d{4}-\d{2}-\d{2}T[\d:]+Z, up to %s, where it has been since %s$" % (start[:12], head[:12], ago(1)))
-            self.assertEqual(asked, [("/repos/o/fw/activity", {"ref": "refs/heads/main", "time_period": "week", "per_page": 100})])
+            # (a longer period than the days: GitHub counts back from when it answers, which is later than the days
+            # were counted, and a week read for seven days would lack what main got in their first moments)
+            self.assertEqual(asked, [("/repos/o/fw/activity", {"ref": "refs/heads/main", "time_period": "month", "per_page": 100})])
             # (an update before those days is not of them, whatever commit it names; and the days asked for are the days read)
             self.assertEqual(scan(repo, week, "--days", "2")[0]["commits_scanned"], 1, "after main as it was two days ago: yesterday's alone")
-            for days, period in ((1, "day"), (2, "week"), (8, "month"), (31, "quarter"), (91, "year")):
+            for days, period in ((1, "week"), (6, "week"), (7, "month"), (29, "month"), (30, "quarter"), (89, "quarter"), (90, "year"),
+                                 (364, "year")):
                 self.assertEqual(scan(repo, [([], False)], "--days", str(days))[2][0][1]["time_period"], period, days)
             # What is listed is what the checkout has: it is a branch's changes only where the checkout is that
             # branch, at a commit the record has the branch at after one of those updates. Asked for a branch that
@@ -6140,32 +6221,34 @@ class ScanUpstreamTest(unittest.TestCase):
             self.assertTrue(behind["range"].endswith(", up to %s, where it has been since %s (1 later update of the branch is not in this "
                                                      "checkout, the first of %s)" % (moved[:12], ago(3), ago(1))), behind["range"])
             self.assertIn("1 later update of the branch is not in this checkout", said, "said where whoever runs it reads it, too")
-            # A scan fetched main when it started, and collects for so many minutes at most (--fresh): a checkout that
+            # A scan fetched main when it started, and collects for so many seconds at most (--fresh): a checkout that
             # lacks an update from longer ago is not main as the scan has to read it, and what it has is no answer.
-            got, said, asked = scan(repo, week, "--days", "7", "--fresh", "90", want=1)
+            got, said, asked = scan(repo, week, "--days", "7", "--fresh", "5400", want=1)
             self.assertIsNone(got)
             self.assertIn("the checkout is at %s, where main of o/fw was until %s: it lacks 1 later update of the branch, the first from more "
-                          "than 90 minutes ago (--fresh). Fetch origin, and check out main as it is now" % (moved[:12], ago(1)), said)
+                          "than 5400 seconds ago (--fresh). Fetch origin, and check out main as it is now" % (moved[:12], ago(1)), said)
             # (what main got since the scan fetched it, minutes ago, is a later scan's: it is counted, and the scan goes on)
             minutes = lambda n: (now - datetime.timedelta(minutes=n)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
             newer = git(repo, "commit-tree", "%s^{tree}" % head, "-p", head, "-m", "[Fix] merged a moment ago (#6)")
             just = [([{**update(0, head, newer), "timestamp": minutes(20)}] + week[0][0], False)]
             git(repo, "checkout", "-q", "main")
-            got, said, asked = scan(repo, just, "--days", "7", "--fresh", "90")
+            got, said, asked = scan(repo, just, "--days", "7", "--fresh", "5400")
             self.assertEqual(got["commits_scanned"], 3)
             self.assertIn("(1 later update of the branch is not in this checkout, the first of %s)" % minutes(20), got["range"])
-            self.assertIn("first from more than 10 minutes ago (--fresh)", scan(repo, just, "--days", "7", "--fresh", "10", want=1)[1])
+            self.assertIn("first from more than 600 seconds ago (--fresh)", scan(repo, just, "--days", "7", "--fresh", "600", want=1)[1])
             # (how far behind it is, is by the first update it lacks, not by the newest)
             newest = git(repo, "commit-tree", "%s^{tree}" % head, "-p", newer, "-m", "[Fix] merged just now (#7)")
             two = [([{**update(0, newer, newest), "timestamp": minutes(5)}, {**update(0, head, newer), "timestamp": minutes(200)}] + week[0][0], False)]
-            self.assertIn("it lacks 2 later updates of the branch, the first from more than 90 minutes ago (--fresh)",
-                          scan(repo, two, "--days", "7", "--fresh", "90", want=1)[1])
+            self.assertIn("it lacks 2 later updates of the branch, the first from more than 5400 seconds ago (--fresh)",
+                          scan(repo, two, "--days", "7", "--fresh", "5400", want=1)[1])
             self.assertIn("(2 later updates of the branch are not in this checkout, the first of %s)" % minutes(200),
-                          scan(repo, two, "--days", "7", "--fresh", "240")[0]["range"])
+                          scan(repo, two, "--days", "7", "--fresh", "14400")[0]["range"])
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):  # (it goes with --days, and is a number of minutes)
-                scan(repo, week, "--since", ago(7), "--fresh", "90")
+                scan(repo, week, "--since", ago(7), "--fresh", "5400")
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                scan(repo, week, "--days", "7", "--fresh", "0")
+                scan(repo, week, "--days", "7", "--fresh", "-1")
+            # (0 bounds nothing, as a scan without a limit of its own gives it)
+            self.assertIn("(2 later updates of the branch are not in this checkout", scan(repo, two, "--days", "7", "--fresh", "0")[0]["range"])
             # (and a checkout that is main as it is lacks nothing, however little it may)
             self.assertEqual(scan(repo, week, "--days", "7", "--fresh", "1")[0]["commits_scanned"], 3)
             # Nothing reached main in those days: nothing to list, which is an answer.
@@ -6196,7 +6279,10 @@ class ScanUpstreamTest(unittest.TestCase):
                     got, said, asked = scan(repo, updates, "--days", "7", want=1)
                 self.assertIsNone(got, why)
                 self.assertIn(why, said)
-            self.assertIn("--days 400 is more", scan(repo, week, "--days", "400", want=1)[1])
+            for days in ("365", "400"):  # (no period is longer than a year)
+                got, said, asked = scan(repo, week, "--days", days, want=1)
+                self.assertEqual((got, asked), (None, []))
+                self.assertIn("--days %s is too many" % days, said)
             # A clone cut short has not every commit of a range, and nothing says which it lacks: also where it has
             # the commit the days start at, since a merge in between may be cut off behind it. It is not read at all.
             for depth, updates in (("1", week), ("3", [([update(1, moved, head)], False)])):
