@@ -1,0 +1,280 @@
+# Model support dashboard — which sglang features each roadmap model supports
+
+One row per model and platform, one column per feature, and in each cell what sglang's main and its pull
+requests show for that model with that feature. Read this in `mode=scan`: the scout brings the dashboard
+up to date (Collect), the dispatcher puts it in the daily report (Dispatch), and the next scan, in any
+container, goes on from that report. It started as InferPilot's issue #72.
+
+It is the first order of the matrix in `composability.md`: **each feature on its own**. A cell is one
+model with one feature, independent of every other cell (DeepSeek-V4.1-Flash + PCP), and says nothing of
+that feature running together with another one. Combinations (Qwen3.8 + PCP + PD) come later.
+
+**Nothing is run for it.** A cell says what the code and its pull requests show, not that the
+combination passed on a machine: it is not yet *available* as `composability.md` §3 defines it, which
+takes a passing run on that platform.
+
+## 1. Rows
+
+A model has a row when it is either:
+
+- one of the SOTA models of the quarter's AMD roadmap issue, section *New SOTA Models and performance*
+  (2026 Q4, sgl-project/sglang#46462: Muse Spark Open, DeepSeek-V4.1, MiniMax-M3.1, Kimi-K3.1, Qwen3.8
+  Flash, GLM-5.3 and GLM-5.3-Flash); or
+- a SOTA model released within the last 6 months. Rows for the models this rule adds are still to come.
+
+GLM-5.3 and GLM-5.3-Flash are one entry of that roadmap and one row here, GLM-5.3-Flash, the one sglang
+puts more of its work into; GLM-5.3 shares GLM-5.2's architecture and code path. The rows were checked
+as Muse Spark Open 816B-A42B, DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Kimi-K3.1-Pro, Qwen3.8-Flash-Next
+(its hosted variant is served as `qwen3.8-flash`) and GLM-5.3-Flash (`checked_as` in the store).
+
+Each model has a row per platform. The first is sglang main on NVIDIA (CUDA), where these features land
+first; `↳ AMD` is ROCm on MI35x (gfx950, the platform `rocm-gfx950` of the feature skills). A CUDA
+result is not evidence for an AMD row (`composability.md` §3): its cell cites what ROCm takes, an AMD
+pull request, a test under `test/registered/amd/`, an AMD section of the cookbook, or code a startup
+check accepts on HIP.
+
+## 2. Columns
+
+The columns come from the SGLang 1.0 Release Tracker (sgl-project/sglang#50045), section *What SGLang
+offers*, starting with its *Production serving* list:
+
+| *Production serving* in the tracker | Columns |
+|---|---|
+| Aggregated and prefill-decode (PD) disaggregated serving | Aggregated, PD |
+| Parallelism support: TP, DP, EP, PP, DCP, PCP, and SP | TP, DP (DP attention, `--attn-dp-size`), EP, PP, DCP, PCP, SP |
+| HiCache, Linker, and HiSparse | HiCache, Linker, HiSparse |
+| Unified memory | Unified memory |
+
+and from eight more that sglang switches on one by one and that differ from model to model, found in
+its server arguments (`python/sglang/srt/arg_groups/fields/`), its guides
+(`docs/docs/advanced_features/`), the tracker, the AMD roadmap and the general roadmap
+(sgl-project/sglang#42473):
+
+| Where it comes from | Columns |
+|---|---|
+| *Speculative decoding*, in the tracker's *Performance* list and in the general roadmap; the AMD roadmap's goal of SD / DSpark / DFLASH / MTP for all major models | MTP (the checkpoint's own draft layer), DSpark, DFlash |
+| *CUDA graph support, including breakable and full-graph capture*, in the tracker | Prefill CUDA graph (`--cuda-graph-backend-prefill breakable`) |
+| Encoder-prefill-decode disaggregation (`docs/docs/advanced_features/epd_disaggregation.mdx`), a third serving mode next to aggregated and PD | EPD (`--encoder-only`, `--language-only`) |
+| *Quantization*, in the general roadmap's support matrix; *Quantization and Quark* in the AMD roadmap | FP4 weights (MXFP4 or NVFP4 experts) |
+| *Multi-LoRA Serving* in the general roadmap | LoRA (`--enable-lora`) |
+| *Monokernel/Megakernel*, in the AMD roadmap's focus | AMD monokernel (`--enable-amd-monokernel`), which the plugin sgl-project/sgl-amd-mono serves; it does not apply to an NVIDIA row |
+
+Reviewed in the same sources and left out for now:
+
+- **Built on another column, or on for every model.** KV cache sharding (on a PD prefill worker); DWDP
+  (it sets DP attention and EP, and Kimi-K3's runs on a PD prefill worker); overlap scheduling, on by
+  default for every model, and two-batch and single-batch overlap, which run with EP's all-to-all
+  backends.
+- **A dimension of its own.** The precision of the KV cache (`--kv-cache-dtype`): it needs a column per
+  dtype, and several models fix their own.
+- **Backends and variants of a column.** MoRI under EP and under PD; the KV stores behind HiCache and
+  the Linker (Mooncake, UMBP), and LMCache; adaptive, N-gram and parallel speculation; elastic EP and
+  EPLB.
+- **Not searched.** The NVIDIA megakernel and its plugins.
+- **Operations rather than serving features.** Multi-node distributed inference, fast engine recovery,
+  weight updates for RL, the PD KV checksum, tracing.
+- **API features of a model, not serving features.** Multimodal input, tool-call and reasoning parsers,
+  structured output.
+
+## 3. Cells
+
+A cell holds entries, the older first, one per line in the report:
+
+| Entry | Meaning | Counted as |
+|---|---|---|
+| `#n` | a merged pull request that is about this combination: it names the feature and the model, or the architecture the model shares (DeepSeek-V4 for V4.1), or it added the test or the measured recipe which runs it | supported |
+| `(#n)` | the combination is reachable through this merged pull request's code and passes the startup checks, but no test or measured recipe runs it for this model | reachable |
+| `open #n`, `draft #n` | a pull request that is not merged and says it brings the combination; `into <branch>` names its base when that is not main | in a pull request |
+| `merged #n into <branch>` | such a pull request, merged into a branch that is not main: main does not have it | in a pull request |
+| `closed #n` | such a pull request, closed without merging; listed only where nothing merged or open covers the cell | nothing found |
+| `mono#n`, `mono@<sha>` | a pull request of sgl-project/sgl-amd-mono, or a commit of it that had none, which the commit of the plugin that main pins has; with the states above. One that merged in the plugin is `merged mono#n into <branch>` until a reader finds it in the pinned commit | as above |
+| ✗ | main refuses the combination at startup, or the model's cookbook page says it is not available there. With an open pull request beside it, the cell counts as in a pull request | refused |
+| – | does not apply | not counted |
+| empty | nothing found either way | nothing found |
+
+Rules:
+
+- ✗ and a pull request merged on main cannot both hold: main does not refuse what it has. Read main and
+  write the one that holds.
+- Where the code and a pull request's words differ, the code on main decides.
+- A pull request's state (open, draft, closed, merged, its base) is GitHub's, on the day the dashboard
+  was read. Only `#n` against `(#n)` is a reader's judgement. One exception: a pull request that merged
+  into another branch and reached main with it keeps that branch as its base on GitHub. Where a scan
+  found its commit on main (a lead), the scout may write it as on main.
+- Change a cell only for evidence that can be named: a pull request, a test, a recipe, the check that
+  refuses it. A cell nobody looked at stays as it was.
+
+## 4. How a scan keeps it
+
+The table is kept in the daily reports: each carries it whole (section 5), and the next scan goes on
+from the newest. A change to it shows in that day's report and nowhere else. `model_support.json` next
+to this file is its definition (the rows, the columns and the words that name them) and the table as it
+started: no scan writes it, and no pull request is opened for it. `scripts/model_support.py` does what
+needs no judgement:
+
+1. **Start** (`refresh`). From the dashboard of the previous report, the newer of this container's last
+   scan and the last report shared. Where that report carries none that reads (a scan whose Dispatch
+   failed leaves a partial report), from the newest dashboard among the reports the scout gives after
+   it, by the time its scan made it (a scan that could not read GitHub leaves the time of its pull
+   requests where it was, and decides cells all the same): those of the scans before it in this
+   container, and the last ones shared (`daily_report.py shared`); from the repository's table for the
+   first scan, and for one that finds no report with a dashboard as new as that table. A shared report
+   is an issue of an account that can write to InferPilot's repository: the owner, every collaborator
+   of a repository a person owns, and in an organization's those GitHub says may write. Anyone can
+   open an issue there, and the dashboard is kept nowhere else. The scout reads the shared reports
+   once, when the scan starts. Where they cannot be read, the scan goes on with the reports of its own
+   container; where GitHub does not say what an account may do (it answers a token that can itself
+   write there), a member's or a collaborator's issue is not counted. Neither stops a scan: whether
+   its report is to be scanned again is the user's to judge, and a scan run again updates it. One
+   that says it was made at a time that has not come is passed over. The rows and columns the table has
+   got since the report start from the table's cells, and for them the reading below starts at the
+   time the table was read; where that cannot be read whole, the report carries them, and the next
+   scan reads again. What the scan reports as changed is changed against that. A report
+   is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
+   it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
+   does not say how many. And only when this checkout's table is no older than the report's: a report
+   with a row, a column or a pull request of a repository that the table neither defines nor has
+   retired was written with a newer table, and `refresh` stops and says to update the checkout, since
+   the scan would share a smaller dashboard in its place.
+2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
+   the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
+   that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
+   combination. A cell takes the states of all its pull requests at once. A pull request of the
+   monokernel's plugin that merges is not thereby in the commit main pins: it becomes `merged mono#n
+   into <branch>`, which counts as in a pull request, and the scout writes `mono#n` when the pinned
+   commit has it. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
+   report whose scan did not says *not confirmed on main*, once: the next scan goes on from the cell as
+   it is, and keeps no list of merges to confirm. A pull request that closes beside one that still
+   covers its cell leaves the cell (§3): that day's report says that it closed, and it is followed no
+   further.
+3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the dashboard was
+   last read, still open or merged since into any branch, and commits merged on main since, whose title
+   names a model and a feature of a cell that is not supported yet (a commit's files count too, when
+   its title names one of the two); a commit to a file that holds a feature's startup checks (`checks`
+   in the store) whose title names the feature, for the cells main refuses there on every platform,
+   those of the models the title names or of every model when it names none; a commit on main whose
+   title begins with *Revert* and names a pull request that a cell cites as merged, for those cells,
+   the one lead a supported cell gets, since nothing else reads it again; another commit of a
+   repository that main pins (`pins` in the store: the AMD monokernel's plugin) than the dashboard was
+   read at, for every cell of the features kept there, since what that repository got or lost between
+   the two is in no commit of main (each step of the pin is kept until the lead is decided, and a pin
+   that cannot be read where the table says it is, is said); and the leads the scan before did not
+   decide, each with the cells it was carried for, also when it is found again for other
+   cells, and a changed check or a revert with every commit it was found by. A cell that cites a pull
+   request as open, or as merged into another branch, has not seen its commit on main: that commit is a
+   lead for it. A lead found as a commit of main is carried as such (`main:`), and stays on main
+   whatever base GitHub gives its pull request; one that GitHub's listing gave as merged, which does
+   not say into what, takes the base GitHub gives it. The commits are those since the commit the dashboard was read up to, and where a
+   checkout lacks that one, those since the time it was read (a scan without a checkout reads the pull
+   requests and no commit, and the dashboard keeps both times); a shallow checkout that lacks it has
+   not every commit since: the dashboard says so, and stays as of that commit until a scan with the
+   history reads them all. A title tagged for a platform without a row
+   (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a scan is
+   given 40. A dashboard keeps 120 from scan to scan, as many as a report has room for: those beyond
+   are dropped, the last in that order, and the report names them. When GitHub does not list every pull
+   request opened since the dashboard was read, the dashboard keeps the time it was read at, and the
+   next scan lists them again.
+4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
+   its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
+   characters at most, which the report gives as it is), a lead that changes none with why (`skip`).
+   A number GitHub has no pull request for is not written into a cell, and the commands take the
+   scan's dashboard one at a time, so that none overwrites what another decided. A
+   lead is decided cell by cell: a cell set with the lead's pull request is decided, and so is one set
+   for a lead the scout names (a changed check and a revert have no pull request a cell could cite),
+   and the lead with the last of the cells it lists. Only `skip` decides a lead whole. What is not
+   decided is not lost: the report carries the lead with the cells still to decide, and the next scan
+   lists it again while one of them is still open.
+5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
+   changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
+   counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
+   takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
+   changed, up to 25,000 while the tables leave room for that: with more cells changed than fit, they
+   are given with their pull requests alone, then by name, then by their number, the tables staying
+   whole. The tables grow with the pull requests the cells cite; `render` prints what the section takes,
+   and the report's other sections have the rest. The leads it carries take 6,000 characters at most;
+   those there is no room for are named and dropped, like those beyond the 120. Every pull request is a
+   link in it, in the changes as in the tables. What comes from outside (a title, a reason) is written
+   so that GitHub takes nothing in it for a reference: the report is an issue of InferPilot's
+   repository, where a bare `#n` is that repository's own and an `@name` notifies its account. A `#n`,
+   a `GH-n` and an `@name` get a zero-width space after the mark, which reads the same, wherever they
+   stand, and a link to github.com goes through the redirect like the dashboard's own.
+   `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
+   whole.
+
+The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
+words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
+`keywords` of a platform after the first, and `other_platforms`, the title tags of platforms without a
+row. Each is words as a title or a path writes them, in any case; a space stands for `-`, `_`, a space
+or nothing, a trailing `*` takes the letters and digits that follow (`kimi k3*` matches Kimi-K3.1
+and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, the size a title gives a
+parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its
+cells; a report written before it had it keeps the store's cells for it. One that is taken out, or
+renamed, has its old name listed under `retired`, and so has a repository's prefix (`mono`): a report
+that still has it is read without it, where a name the table never had stops the scan. `pins` says
+where main pins the commit of another repository of the table: the file, and the pattern whose one
+group is the commit. After an edit by hand, `python3 scripts/model_support.py
+save` writes the file again as it is kept, a cell on a line.
+
+Leads are a net with holes, and the scout is not held to them. On the table as it started, the title
+of every pull request that was not merged names its cell (23 of 23). Of the 126 cells that cite a
+merged pull request of sglang, the title names 59 and the files of its commit 27 more; the other 40 are
+cells of a model's day-0 pull request beyond the ones its title names (TP, EP), and of tests and
+recipes whose title names no feature. A lead's cells are where to start reading: a pull request that
+brings a model up may bring more features than its title says, and any cell may be set for evidence
+that can be named.
+
+## 5. Why a cell is ✗, as the table started
+
+Read from sglang main at `2c07dbe76b` (2026-11-25); paths are under `python/sglang/srt/`. A scan that
+changes one of these cells gives the reason in its report.
+
+- **PP**, DeepSeek-V4.1: `validate_deepseek_v41_features` in `arg_groups/deepseek_v4_hook.py` refuses
+  pipeline parallelism.
+- **PCP on AMD**, every row: `handle_context_parallelism` in `arg_groups/parallel_hook.py` takes prefill
+  CP on HIP for `DeepseekV4ForCausalLM` only, and `validate_deepseek_v4_cp` then excludes DeepSeek-V4.1
+  by name.
+- **SP**: `SP_SUPPORTED_ARCHITECTURES` in `layers/layernorm_sp.py` has Muse Spark, Kimi-K3 and K3.1,
+  GLM-5.3-Flash, Qwen4-Exp and Qwen3, and not DeepSeek-V4.1 or MiniMax-M3.1. On AMD, Muse Spark's SP
+  needs SM100 kernels (its cookbook page).
+- **Linker**, Qwen3.8-Flash-Next: `mem_cache/hybrid_cache/linker_pool_assembler.py` takes a
+  full-attention pool beside recurrent state only when it is plain MLA or DSA, and Qwen4-Exp's is QSA.
+- **HiSparse**: `validate_hisparse` in `arg_groups/hisparse_hook.py` takes DSA models, DeepSeek-V4 and
+  MiniMax-M3 only, so neither Muse Spark nor Qwen3.8-Flash-Next; DeepSeek-V4.1 is refused by
+  `validate_deepseek_v41_features`.
+- **Unified memory**: `_kv_layer_decls` in `mem_cache/kv_cache_configurator.py` takes hybrid Mamba or
+  sliding-window models only and excludes DeepSeek-V4, so not DeepSeek-V4.1 or MiniMax-M3.1. Qwen4-Exp
+  is refused by its model override, GLM-5.3-Flash for its pooled indexer keys (`index_kpool` is 4).
+- **DCP**, GLM-5.3-Flash: `docs/docs/advanced_features/dcp.mdx` excludes `index_kpool > 1`.
+- **MTP and DFlash**: DeepSeek-V4.1 takes DSpark only (`validate_deepseek_v41_features`). MiniMax-M3.1
+  (NVFP4) takes DSpark or DFlash only, and DFlash on Blackwell only
+  (`arg_groups/model_overrides/minimax_m3.py`).
+- **EPD**: the list of architectures in `handle_encoder_disaggregation`
+  (`arg_groups/pd_disaggregation_hook.py`) has neither DeepSeek-V4.1 nor Qwen4-Exp.
+
+Notes on single cells, of the same day:
+
+- **Kimi-K3.1 on AMD.** Its PD over MoRI between DCP roles was merged into a day-0 branch and reached
+  main with the pull request its cell cites. Main's MI355X nightly runs the TP8 point only: DCP together
+  with DFLASH needs a draft backend that ROCm does not have. With `--enable-layernorm-sp`, main accepts
+  the flag on MI355X and then hangs under concurrent prefill, which the open pull request in the SP cell
+  reports and fixes.
+- **DeepSeek-V4.1 HiCache on AMD.** Its cookbook page does not offer HiCache on MI355X: "hierarchical
+  cache has not been validated on ROCm for this model yet".
+- **LoRA.** No row model had a merged LoRA pull request of its own, and three of the four open ones
+  target the `sglang-miles` branches, not main.
+- **AMD monokernel.** sglang installs the plugin at a pinned commit, which registers a spec for all six
+  models. sglang's own cookbook or nightly runs it for Muse Spark Open, DeepSeek-V4.1, Kimi-K3.1 and
+  Qwen3.8-Flash-Next; for MiniMax-M3.1 and GLM-5.3-Flash only the plugin's tests do.
+- **Two feature skills are cells of this table**, `dsv41-prefill-cp` (PCP on DeepSeek-V4.1-Flash) and
+  `hisparse-v2` (HiSparse V2 on DeepSeek-V4.1), both on `rocm-gfx950`. Both were validated on a branch
+  that main does not have, so both cells are ✗, with the open and the closed pull request of those
+  branches.
+
+## 6. Not settled
+
+- **Platform.** One table per AMD platform (MI30x, MI35x, MI45x)? The AMD rows are MI35x today.
+- **Runs.** A cell turns *available* (`composability.md` §3) only with a passing run on that platform:
+  of main, a release or a pull request's head, and judged by which gates? The dashboard records no run
+  yet, nor do finished InferPilot runs update it.
+- **Rows.** One per checkpoint, or one per family with the checkpoint in the cell's evidence?
+- **Combinations.** The second order of work (`composability.md` §1).

@@ -207,6 +207,18 @@ same ones.
   current image: one runtime for both trees isolates the framework change. An old commit may not import
   on a new image (sglang v0.5.18 on transformers 5.19: `ValueError: 'qwen3_asr' is already used by a
   Transformers config`); then only main is tested, and the report says so.
+- **"Works at batch 1" can be a broadcast hiding the bug.** Copying a 1-row result into a buffer
+  padded to more rows succeeds silently; 2 rows up to the padding raise. sglang #53652: on ROCm with
+  AITER off, the native FP8 quant fallbacks copied an M-row result into the 17-row buffer
+  `apply_fp8_linear` asks for, so M=1 passed and M=2..16 failed, not only at decode graph capture but
+  in eager decode with 2..16 running requests and on 2..16-token extends. Test the boundary rows
+  (1, 2, padding-1, padding, padding+1) and short prompts before calling the batch-1 configuration a
+  working control.
+- **Read which graph sizes main captured before comparing with the report.** sglang main caps the
+  decode graph batch sizes at `--max-running-requests` (seen on main 7716b0de, 2026-11): the reporter's
+  `--cuda-graph-max-bs-decode 2 --max-running-requests 1`, which crashed at capture on v0.5.21, captures
+  bs [1] only on main and starts; raising `--max-running-requests` to 2 brought the capture crash back.
+  The capture log line names the sizes.
 - **A GPU fault can leave the server up with a hung scheduler.** The gate needs a per-request timeout
   and a scan of the server log for fault lines, not only a liveness check.
 - **The same gfx architecture is not the same kernel.** aiter keys its tuned MoE kernels on the gfx name

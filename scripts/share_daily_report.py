@@ -4,12 +4,16 @@
     python3 scripts/share_daily_report.py RUN_DIR/daily_report.md
     python3 scripts/share_daily_report.py RUN_DIR/daily_report.md --dry-run
 
-The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4 and 5
-come back as they are) and what is posted. It must carry the report's marker and its date in the heading: the
-issue is titled "InferPilot daily report <date>" with the whole file as its body, which is how the next scan,
-in any container, finds it (daily_report.py latest). When the latest shared report is already that day's,
+The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4, 5 and 7
+come back as they are: 7 for a report without its model support dashboard) and what is posted. It must carry the
+report's marker and its date in the heading: the issue is titled "InferPilot daily report <date>" with the whole
+file as its body, which is how the next scan, in any container, finds it (daily_report.py latest), and goes on
+from its model support dashboard. When the latest shared report is already that day's,
 nothing is posted and its URL is printed with the action "exists"; one of a later day leaves this older report
-unposted (exit 1), since the next scan continues from the latest. It reads and posts with GITHUB_TOKEN, the
+unposted (exit 1), since the next scan continues from the latest. An issue is a report only when the account
+that opened it can write to the repository: one of any other account, titled and marked like a report, is not
+taken for that day's. So the script opens no issue with an account that cannot write there (exit 2): the next
+scan would not go on from it, nor would this script find it again. It reads and posts with GITHUB_TOKEN, the
 token every GitHub script of InferPilot uses, which opens issues here with Issues: read and write on this
 repository (README step 1). Without the token, or with one that cannot open issues (exit 2), or on any other
 failure (exit 1), nothing is posted and the report stays a file for a human to share. A post GitHub did not
@@ -41,6 +45,13 @@ def post(repo: str, title: str, body: str, token: str) -> dict:
                                           "Authorization": "Bearer " + token})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
+
+
+def can_write(repo: str) -> bool:
+    """Whether the account of GITHUB_TOKEN can write to the repository, as GitHub says of the repository when it
+    is read with the token. An issue such an account opens is a report (daily_report.WRITERS): GitHub lets any
+    account open one in a public repository, and one of an account that cannot write is none."""
+    return (daily_report.get("/repos/%s" % repo).get("permissions") or {}).get("push") is True
 
 
 def reconcile(repo: str, date: str, title: str, failure: str, later: str) -> int:
@@ -105,6 +116,18 @@ def main(argv=None) -> int:
     if not token:
         print("share_daily_report: GITHUB_TOKEN is not set; %s" % later, file=sys.stderr)
         return 2
+    # A new issue is a report only when its account can write to the repository. Asked before anything is opened:
+    # an issue no scan takes for a report would be opened again by the next scan of the day, and by this script
+    # after a post GitHub did not answer.
+    try:
+        if not can_write(repo):
+            print("share_daily_report: not shared; the account of GITHUB_TOKEN cannot write to %s, and only an issue of an "
+                  "account that can is a report to the next scan (README step 1). Have someone who can %s"
+                  % (repo, later), file=sys.stderr)
+            return 2
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError) as e:
+        print("share_daily_report: cannot read %s with GITHUB_TOKEN (%s); %s" % (repo, e, later), file=sys.stderr)
+        return 2 if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403) else 1
     try:
         issue = post(repo, title, body, token)
         print(json.dumps({"action": "created", "url": issue.get("html_url", ""), "number": issue.get("number"), "title": title}))

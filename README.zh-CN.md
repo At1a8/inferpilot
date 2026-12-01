@@ -16,7 +16,7 @@ InferPilot 为什么存在、与既定设计如何对应，见 [`docs/design.md`
 | `issue` | 一个 AMD 用户 issue | Setup → Triage → Reproduce → Diagnose（已有修复 PR 且通过验证时跳过）→ Implement → (Kernel) → Verify → Performance（只改测试、文档或 CI 文件的修复跳过）→ Review → PR → (Spinoff) → Reply → Report | 修复 PR，或一个结论（已分诊、未复现、main 上已修复、已定位）；总会附一份回复草稿，并在结束时按运行结果重写 |
 | `ci` | 一个变红的 AMD CI job 或 Failure Tracker 簇 | Setup → Classify → Bisect（已有修复 PR 且通过验证时跳过）→ Implement → (Kernel) → Verify → Performance（跳过的条件同 issue）→ Review → PR → (Spinoff) → Report | 修复 PR；偶发 / 基础设施失败、或本机配不出那条 lane 的环境时移交出去；main 在那条 lane 自己的镜像上通过时不用修 |
 | `perf` | 针对某个模型和固定负载的系统级性能目标 | Setup → Profile → Plan → Implement → (Kernel) → Verify → Performance → Review → PR → (Spinoff) → Report | 带实测收益的 PR，或放弃改动；kernel 级的工作交给 kernel 后端 |
-| `scan` | 无——框架当天的状态：main 上的 AMD CI、开放的 AMD 用户 issue、AMD 需要跟进的上游改动（平台门控和 host 同步线索按需附带） | Collect → Dispatch → Report | 日报（作为 issue 分享到 InferPilot 仓库，否则是一个由你来分享的文件），附排好序的任务和启动每个任务的定义 |
+| `scan` | 无——框架当天的状态：main 上的 AMD CI、开放的 AMD 用户 issue、AMD 需要跟进的上游改动、model support dashboard（平台门控和 host 同步线索按需附带） | Collect → Dispatch → Report | 日报（作为 issue 分享到 InferPilot 仓库，否则是一个由你来分享的文件），附排好序的任务和启动每个任务的定义，以及 model support dashboard 和其中发生的变化 |
 
 括号中的阶段只在适用时运行：有 kernel hand-off 且 `kernel_backend` 不是 `none` 时才跑 Kernel。issue 或 CI failure 的修复改了 server 会运行的代码时，Performance 要测它（G5：不比 base 慢）；只改测试、文档或 CI 文件的修复跳过这一步，除非问题本身就是性能问题（被分诊为 `performance` 的 issue，或某个测试因它测出的数值而失败的 CI failure）：这时无论修复改了什么，掉下去的数值都必须回来。报告者的代码失败、而 main 通过的 issue，结论是*已在 main 上修复*；设置 `bisect_fixed` 时，会先跑一个 Bisect 阶段找出修复它的提交。issue 或 CI failure 已经有人提了修复 PR 且还开着时，跳过 Diagnose 或 Bisect：运行去验证那个 PR，并给它起草一条评论。那个 PR 的代码只有在你点名（`apply_prs`）之后才会在本机运行，任务里没说时运行会先问。那个 PR 没通过验证时，评论里会写明，运行接着走 Diagnose 或 Bisect，自己修这个 failure。运行中发现了不属于本任务的问题时才跑 Spinoff：没有本次改动的 base 提交上也出现的失败，或者某个角色在工作中遇到的线索（读到的代码里的 bug、本身就坏掉的测试或镜像）。对每个在 base 上出现的失败，找出跟踪它的上游 issue，或起草一个 issue 由你提交。线索列出来并附上复现方法；设置 `confirm_leads` 时，先把每条线索放到 base 提交上确认，能复现的再起草 issue。
 
@@ -47,8 +47,8 @@ kernel 级的工作——调优 InferPilot 为某个特性写的 kernel，或者
 |---|---|---|
 | `intake` | Intake | 把一句话的需求或不完整的定义整理成任务定义：判断模式，用只读检查补全字段，把采用的默认值记为假设；缺任务依据、模型或负载，或者某项信息要付出代价才能拿到时，提问而不是猜；拒绝 InferPilot 不做的事 |
 | `director` | Setup、Spec、Report | 创建运行目录和任务自己的分支，固定 commit、镜像和 GPU 并跑基线；写出验收标准可测量的特性说明（feature spec）；为每种结局写最终报告，并写明人接下来该做什么 |
-| `scout` | Collect | 用下文的脚本收集候选任务 |
-| `dispatcher` | Dispatch | 确定每个候选任务的差距类型、难度级别、CUDA 依赖及其在 AMD 上的起点、工作量和优先级，并排序成队列 |
+| `scout` | Collect | 用下文的脚本收集候选任务；把 model support dashboard 更新到最新：逐条阅读它的线索（新开或刚合入的 PR、改动过的启动检查），并判定对应的格子 |
+| `dispatcher` | Dispatch | 确定每个候选任务的差距类型、难度级别、CUDA 依赖及其在 AMD 上的起点、工作量和优先级，并排序成队列；写日报，并让脚本把 model support dashboard 写进去 |
 | `analyst` | Recon | 把特性涉及的每个子系统映射到目标框架中的文件、函数和挂载点，并列表说明源设计的哪些假设在 AMD 上成立；只读不写 |
 | `architect` | Design、Plan | 把 recon 或 profile 的结果拆成可以单独测试的工作包，附上不变量、显存预算、同步方式、启动时的拒绝条件和测试计划；标出必须由人审阅的设计；把每个性能机会分配给 InferPilot、kernel 后端或 Hyperloom |
 | `issue_triager` | Triage、Reproduce、Spinoff、Reply | 根据 issue、评论和关联 PR 确定优先级和处理方式；起草回复；写出作为该 issue 门禁的复现步骤；为运行中发现的、不属于本任务的每个问题找出上游 issue 或起草一个，并列出线索（设置 `confirm_leads` 时先在 base 提交上确认）；结束时按运行结果重写回复 |
@@ -190,7 +190,11 @@ cd /workspace/inferpilot && IS_SANDBOX=1 claude --dangerously-skip-permissions
 use /workspace/inferpilot/inferpilot.js with mode=scan, inferpilot_dir=/workspace/inferpilot
 ```
 
-scan 不改任何代码。它写出框架当天的日报，覆盖上一份日报以来（没有时为最近 7 天）的情况：main 上的 AMD CI（每个失败的 job、从何时开始失败、日志里说了什么）、按 P0、P1、P2 分好的开放 AMD 用户 issue，以及 AMD 需要跟进的上游改动。它把其中的任务排好序写进 `exp/scan_<time>/task_queue.md`，每项附可以启动它的任务定义（同一档里工作量小的在前；占用 GPU 6 小时及以上的标为 long，不按队列顺序，单独给它一台机器和足够的时间），并把去掉本机信息的日报写进 `exp/scan_<time>/daily_report.md`，并用 `GITHUB_TOKEN` 作为 issue 分享到 InferPilot 仓库（第 1 步；token 不能往那里写时，这个文件由你来分享）。一天一份日报就够了：已有不到 24 小时的日报时，scan 会先问你要不要重扫（回答 `rescan`）；`upstream_repos` 可以加上要跟进的其他仓库，比如 vLLM。要接手一个任务，并在复现之后停下来确认环境，就给出它的字段：
+scan 不改任何代码。它写出框架当天的日报，覆盖上一份日报以来（没有时为最近 7 天）的情况：main 上的 AMD CI（每个失败的 job、从何时开始失败、日志里说了什么）、按 P0、P1、P2 分好的开放 AMD 用户 issue，以及 AMD 需要跟进的上游改动。它把其中的任务排好序写进 `exp/scan_<time>/task_queue.md`，每项附可以启动它的任务定义（同一档里工作量小的在前；占用 GPU 6 小时及以上的标为 long，不按队列顺序，单独给它一台机器和足够的时间），并把去掉本机信息的日报写进 `exp/scan_<time>/daily_report.md`，并用 `GITHUB_TOKEN` 作为 issue 分享到 InferPilot 仓库（第 1 步；token 不能往那里写时，这个文件由你来分享）。一天一份日报就够了：已有不到 24 小时的日报时，scan 会先问你要不要重扫（回答 `rescan`）；`upstream_repos` 可以加上要跟进的其他仓库，比如 vLLM。
+
+每份日报里还带着 **model support dashboard**（[`knowledge/model_support.md`](knowledge/model_support.md)）：路线图上的每个模型在 NVIDIA 和 AMD 上各支持哪些 sglang 特性，每个特性单独看，依据是 sglang 的 main 和它的 PR（已合入且带有实际跑它的测试或配方的 PR、仅仅走得通的代码、仍开着的 PR、main 在启动时拒绝的组合），并附上每个平台的计数，以及相对上一份日报发生变化的格子。它不为此运行任何东西。scan 会把 dashboard 引用的每个 PR 更新为 GitHub 上现在的状态，scout 再去读可能改变某个格子的内容：上一份日报以来新开或合入、且提到其中某个模型和特性的 PR，以及改动过的启动检查。下一次 scan 不管在哪个容器里，都从上一份日报里的 dashboard 接着做。
+
+要接手一个任务，并在复现之后停下来确认环境，就给出它的字段：
 
 ```
 use /workspace/inferpilot/inferpilot.js with mode=issue, task=https://github.com/sgl-project/sglang/issues/41299,
@@ -262,9 +266,9 @@ tail -f exp/scan.log    # Ctrl-C 只是退出查看，运行会继续
 | `handoffs.json`、`known_issues.json`、`run_state.json` | report 时的 kernel 交接记录和基线自带的失败；从 Verify 续跑时据此恢复。`run_state.json` 记录这次运行的 Verify 是否没有结果就结束：只有这样的运行才能从 Verify 续跑。它还记录这次运行里超时的调用（`timed_out_calls`），以及这次运行的进程是否带有 runner 的标记（`run_tagged`）：有调用超时、又没有标记的运行不能续跑 |
 | `component_issue.md` | 根因在框架之外的 AMD 组件（aiter、MoRI、ROCm、PyTorch 的 ROCm 版）时，给那个组件的仓库起草的 issue（由你来提） |
 | `knowledge_pr.md`、`knowledge.patch` | curator 向 InferPilot 仓库提的 PR 的描述，以及它的改动；`scripts/propose_knowledge.py --patch` 之后可以在任何 checkout 里把它提出来 |
-| `daily_report.md`、`task_queue.md` | scan 的日报，已作为 issue 分享，或由你来分享（见下文）；带本机细节的排好序的任务，每项附可以启动它的任务定义，旁边是各个来源找到的内容（`<source>.json`） |
+| `daily_report.md`、`task_queue.md`、`model_support.json` | scan 的日报，已作为 issue 分享，或由你来分享（见下文）；带本机细节的排好序的任务，每项附可以启动它的任务定义，旁边是各个来源找到的内容（`<source>.json`）；这次 scan 结束时的 model support dashboard，连同它列出的线索和每条线索的结论 |
 
-scan 的 `daily_report.md` 就是为分享而写的，`scripts/daily_report.py check` 已经确认它不含本机信息。`GITHUB_TOKEN` 能写这个仓库时（第 1 步），director 会把它作为标题为 `InferPilot daily report <date>` 的 issue 分享到 InferPilot 仓库（当天的已经在那里时除外），结果里会给出它的链接。没有这样的 token、而当天的日报还不在那里时，在 GitHub 上 InferPilot 仓库里新建一个 issue，用这个标题，把整个文件粘贴进去；或者设好 token 后运行 `python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md`。Dispatch 失败的 scan 什么都不分享：它留下的日报可能不完整。文件第一行是一个隐藏标记，下一次 scan 不管在哪个容器里，都能靠它在那里找到这份日报，并标出之后的变化。
+scan 的 `daily_report.md` 就是为分享而写的，`scripts/daily_report.py check` 已经确认它不含本机信息、并且带着 model support dashboard。`GITHUB_TOKEN` 能写这个仓库时（第 1 步），director 会把它作为标题为 `InferPilot daily report <date>` 的 issue 分享到 InferPilot 仓库（当天的已经在那里时除外），结果里会给出它的链接。没有这样的 token、而当天的日报还不在那里时，设好 token 后运行 `python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md`；或者在 GitHub 上 InferPilot 仓库里新建一个 issue，用这个标题，把整个文件粘贴进去。director 没有分享的日报，要先过一遍检查：脚本自己会做，手工分享时检查没通过就不要发。Dispatch 失败的 scan 什么都不分享：它留下的日报可能不完整。文件第一行是一个隐藏标记，下一次 scan 不管在哪个容器里，都能靠它在那里找到这份日报，并标出之后的变化。
 
 push 之前，先读完每一行改动，再按 `validation_report.md` 中 *Before pushing* 一节亲自重跑 PR 的测试和测量：这一节会先占住机器并确认所有 GPU 空闲，按各自的 commit 重新建出两边的代码树，检查每条命令导入的是哪份代码，并按运行时的方式测量，因为到那时运行已经释放了机器，也删掉了它的基线 worktree。新 PR 的描述在 checklist 下面有一行 `Developed with the [InferPilot](https://github.com/At1a8/inferpilot) AI agent; reviewed and measured by AMD engineers.`，说的就是你做了这些；给已有 PR 写的验证评论没有这一行。你的结果和描述里的数字相差超出正常波动时，把描述里的换成你的。没重跑过的 PR 不要 push，这一行也要一字不改：在 GitHub 上搜索时就是靠它找出所有 InferPilot 的 PR。
 
@@ -389,11 +393,11 @@ python3 scripts/run_lock.py release --force   # 那个运行已经中断时，�
 | `scripts/gpu_status.py` | 按 HIP 编号列出 GPU（也就是 `HIP_VISIBLE_DEVICES` 用的编号，即 KFD 节点的顺序，rocm-smi 的 Device 编号可能与之不同），以及每张卡的 VRAM% 和 GPU%（与 rocm-smi 显示的一致）、任何容器里在卡上占用显存的进程；只要有卡在用（任一项达到 5%），`--check all` 就失败，除 scan 外的每种模式在开始时和每次性能测量前都会运行它 |
 | `scripts/leak_scan.py` | 一个分支会把这台机器的哪些信息公开出去（上游代码里没有出现过的本地路径、主机名、内部站点、`root` 提交），检查范围是每个提交新增的行（后来的提交删掉的也算，推送会把历史一起公开）、提交信息和 PR 描述；PR engineer 交出分支前会运行它 |
 
-`scripts/restore_owner.sh`（POSIX sh）把 root 在容器里写到宿主机挂载目录中的文件还给属主（`/workspace` 里的不用还）；每个 agent 在 git 写操作之后都会运行它（[`knowledge/env_hygiene.md`](knowledge/env_hygiene.md)）。`scripts/check_framework_skills.py --framework-dir <dir>` 拿 skill 索引和框架 checkout 对照：索引里提到但已经不存在的 skill，以及索引还没收录的新 skill（scout 每次 scan 都会运行它）。`scripts/find_skill.py "<query>"` 按匹配程度列出标签、id 或特性名出现在请求或任务标题里的 feature skill（intake 和 director 会运行它）。`scripts/latest_image.py [--variant rocm10-mi30x]` 输出最新的每日 sglang 镜像（`run_docker.sh` 从它启动；director 拿运行所用的镜像和它比较）。`scripts/run_lock.py` 保证一台机器同时只跑一个 InferPilot 任务（`acquire`、`release`、`status`）。`scripts/daily_report.py check` 检查日报能否公开（没有密钥、本地路径、主机名或内部站点）、每个 PR 和 issue 是否除了编号还写了标题、是否放得进一个 issue；`latest` 找出在 InferPilot 仓库里分享过的最新一份日报，下一次 scan 不管在哪个容器里，都从它接着扫。两者都只读。`scripts/share_daily_report.py` 用 `GITHUB_TOKEN` 把通过检查的日报作为 issue 分享到 InferPilot 仓库，以日报的日期为标题，当天的日报已经在那里时不再重复发（Dispatch 成功的 scan 结束时，director 运行它）。`scripts/propose_knowledge.py` 把 curator 在 `knowledge/` 下的改动，放在一个临时 worktree 里基于当前的 main 做成从 `inferpilot/knowledge/<run>` 到 main 的 PR，然后把 checkout 里的 `knowledge/` 恢复原样，这样之后的运行只会读到合并过的知识。`scripts/weekly_report.py` 收集周报（`templates/weekly_release.md`）要统计的内容：一个时间范围里 InferPilot 合入、关闭或仍开着的 PR，范围默认从 7 天前的 00:00 到现在（UTC+8），也可以用 `--since` 和 `--until` 指定，范围起止时的 main 和两者之间的改动，以及来自 InferPilot 工作的 sglang PR。它只读。
+`scripts/restore_owner.sh`（POSIX sh）把 root 在容器里写到宿主机挂载目录中的文件还给属主（`/workspace` 里的不用还）；每个 agent 在 git 写操作之后都会运行它（[`knowledge/env_hygiene.md`](knowledge/env_hygiene.md)）。`scripts/check_framework_skills.py --framework-dir <dir>` 拿 skill 索引和框架 checkout 对照：索引里提到但已经不存在的 skill，以及索引还没收录的新 skill（scout 每次 scan 都会运行它）。`scripts/find_skill.py "<query>"` 按匹配程度列出标签、id 或特性名出现在请求或任务标题里的 feature skill（intake 和 director 会运行它）。`scripts/latest_image.py [--variant rocm10-mi30x]` 输出最新的每日 sglang 镜像（`run_docker.sh` 从它启动；director 拿运行所用的镜像和它比较）。`scripts/run_lock.py` 保证一台机器同时只跑一个 InferPilot 任务（`acquire`、`release`、`status`）。`scripts/daily_report.py check` 检查日报能否公开（没有密钥、本地路径、主机名或内部站点）、每个 PR 和 issue 是否除了编号还写了标题、是否带着 model support dashboard、是否放得进一个 issue；`latest` 找出在 InferPilot 仓库里分享过的最新一份日报，下一次 scan 不管在哪个容器里，都从它接着扫；`shared` 把最近几份存成文件，最新一份里没有 dashboard 时，dashboard 从它们接着走。只有能写这个仓库的账号开的 issue 才算日报：任何人都能在那里开 issue。三者都不往 GitHub 发东西。`scripts/share_daily_report.py` 用 `GITHUB_TOKEN` 把通过检查的日报作为 issue 分享到 InferPilot 仓库，以日报的日期为标题，当天的日报已经在那里时不再重复发（Dispatch 成功的 scan 结束时，director 运行它）。`scripts/model_support.py` 维护 model support dashboard：`refresh` 让 scan 从上一份日报里的 dashboard 开始（没有时从 `knowledge/model_support.json` 开始），把格子引用的每个 PR 更新为 GitHub 上现在的状态，并列出需要有人阅读后判定的线索；`set` 记录一个格子和它的依据，`skip` 记录一条不改变任何格子的线索，没有结论的线索会随日报带到下一次 scan；`render` 把 dashboard 写进日报，它就保存在日报里：scan 不会去写 `knowledge/model_support.json`，那里只有它的定义和第一次 scan 开始用的那张表（手工改过这个文件之后，`save` 把它重新写成保存时的格式）。它不往任何地方发东西。`scripts/propose_knowledge.py` 把 curator 在 `knowledge/` 下的改动，放在一个临时 worktree 里基于当前的 main 做成从 `inferpilot/knowledge/<run>` 到 main 的 PR，然后把 checkout 里的 `knowledge/` 恢复原样，这样之后的运行只会读到合并过的知识。`scripts/weekly_report.py` 收集周报（`templates/weekly_release.md`）要统计的内容：一个时间范围里 InferPilot 合入、关闭或仍开着的 PR，范围默认从 7 天前的 00:00 到现在（UTC+8），也可以用 `--since` 和 `--until` 指定，范围起止时的 main 和两者之间的改动，以及来自 InferPilot 工作的 sglang PR。它只读。
 
 ## 测试
 
-提交前运行 `tests/run_all.sh`：离线、不需要 GPU，十秒左右跑完（需要 Python 3.10+ 和 Node.js 20+；装了 shellcheck 就用上）。CI 在 GitHub 的机器上运行同样的测试（[`.github/workflows/tests.yml`](.github/workflows/tests.yml)），在 pull request 页面上每个部分各一项检查：`changes`（这个 pull request 涉及哪些任务组，摘要里写明每个文件的原因）、基础测试的五个步骤、每个任务组一项（改动没涉及时显示为 skipped）、在 Python 3.10 和 Node.js 20 上完整运行一遍 `tests/run_all.sh`，以及 `tests-finish`：所有实际运行的 job 都通过时才变绿。推到 main、每天夜里和手动触发时，每个组都跑。
+提交前运行 `tests/run_all.sh`：离线、不需要 GPU，一两分钟跑完（需要 Python 3.10+ 和 Node.js 20+；装了 shellcheck 就用上）。CI 在 GitHub 的机器上运行同样的测试（[`.github/workflows/tests.yml`](.github/workflows/tests.yml)），各部分并行，在 pull request 页面上每个部分各一项检查：`changes`（这个 pull request 涉及哪些任务组，摘要里写明每个文件的原因）、基础测试的五个步骤、每个任务组一项（改动没涉及时显示为 skipped）、在 Python 3.10 和 Node.js 20 上分几个部分完整运行一遍 `tests/run_all.sh`，以及 `tests-finish`：所有实际运行的 job 都通过时才变绿。耗时长的单元测试（基础测试的，以及部分任务组的）再拆成分片，每个分片各一项检查，名字末尾是它的份额：`basic: unit tests (2/3)`。推到 main、每天夜里和手动触发时，每个组都跑。
 
 基础测试每次改动都跑：每个脚本的语法、shellcheck、runner、两个 backend 的对照，以及下表中保持各部分一致的检查。任务组（`feature`、`issue`、`ci`、`perf`、`scan`、`kernel`）加上该任务的 dry-run 场景和它所用脚本的单元测试，只在改动涉及该任务时才跑：该任务会执行的 `inferpilot.js` 代码、它调用的角色，或这些角色读的文件（[`tests/groups.json`](tests/groups.json)）。改动所有任务共用的部分（`runtime/`、dry run 和它的 fixtures、CI、`inferpilot.js` 主流程执行的代码）时，每个组都跑。
 
@@ -401,6 +405,8 @@ python3 scripts/run_lock.py release --force   # 那个运行已经中断时，�
 tests/run_all.sh                                  # 基础测试和每个组；失败时会说明是哪一步、怎么失败的
 tests/run_all.sh --changed                        # 基础测试和你自 origin/main 以来的改动涉及的组，并说明原因
 tests/run_all.sh --group perf,kernel              # 基础测试和这几个组
+tests/run_all.sh --changed --step dry-run,unit    # 只跑其中这几个步骤，可选的有 syntax、shellcheck、runner、backends、dry-run、unit
+tests/run_all.sh --step unit --shard 2/3          # 只跑单元测试三个分片里的第二片，CI 的一项检查跑的就是这样一片
 node tests/dry_run.mjs --only scan,roles          # 只跑名字以 scan: 和 roles: 开头的 dry-run 场景
 ```
 
@@ -411,7 +417,7 @@ node tests/dry_run.mjs --only scan,roles          # 只跑名字以 scan: 和 ro
 | workflow 与角色：进入的每个阶段都在 `meta.phases` 里；每种模式的路线就是它实际走的路线，也是两份 README 列出的路线；回答必须有的每个字段都写在对应角色的 PHASE 一节里 | `tests/dry_run.mjs` |
 | 代码与文档：setup、`run_docker.sh` 和 runner 读的每个变量都写在 README 里，其他脚本在自己开头写明；README 和 `AGENTS.md` 给出的每个参数都存在 | `tests/test_docs.py` |
 | 公开仓库：没有 token 或密钥、内部主机名、私有网段地址、真实的 home 或存储目录，也没有本机及同集群机器的名字 | `tests/test_hygiene.py` |
-| 测试划分：每个 dry-run 场景和单元测试都属于基础测试或某个组，CI 里每个组都有一项检查 | `tests/test_groups.py` |
+| 测试划分：每个 dry-run 场景和单元测试都属于基础测试或某个组，CI 里每个组都有一项检查；单元测试的各个分片合起来就是全部测试，每个测试只在其中一片里，CI 分几个部分运行的 `tests/run_all.sh` 合起来就是它的全部 | `tests/test_groups.py` |
 
 要让合并等测试通过：在仓库的 Settings → Branches 给 `main` 添加分支保护规则（或在 Settings → Rules 里建 ruleset），打开 *Require status checks to pass before merging*，加上 `tests-finish`；它在某个 pull request 上运行过之后才会出现在可选列表里。
 
@@ -432,6 +438,7 @@ inferpilot/
 │   ├── guardrails.md        # 安全约束与社区行为准则
 │   ├── reward_hacks.md      # 让数字变好却违背其本意的改动：怎么识别、用什么堵住
 │   ├── dispatch.md, issue_triage.md, ci_triage.md, system_perf.md, composability.md, kernel_backends.md
+│   ├── model_support.md, model_support.json   # model support dashboard：每个模型支持哪些特性
 │   ├── frameworks/sglang/feature_dev_map.md, platforms/rocm.md, known_issues.md
 │   ├── frameworks/sglang/skills.md, platforms/rocm_skills.md   # sglang 自带 skill 的索引 + ROCm 说明
 │   ├── kernels/aklr/skills.md, playbook.md   # AKLR 自带文档的索引；kernel 收益何时落到 AKLR

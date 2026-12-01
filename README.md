@@ -19,7 +19,7 @@ Why it exists and how it maps onto the agreed design: [`docs/design.md`](docs/de
 | `issue` | an AMD user issue | Setup → Triage → Reproduce → Diagnose (skipped for an existing fix PR that passes) → Implement → (Kernel) → Verify → Performance (skipped for a fix to tests, documentation or CI files alone) → Review → PR → (Spinoff) → Reply → Report | fix PR, or a conclusion (triaged, not reproduced, fixed on main, diagnosed); always a reply draft, rewritten from how the run ended |
 | `ci` | a red AMD CI job or Failure Tracker cluster | Setup → Classify → Bisect (skipped for an existing fix PR that passes) → Implement → (Kernel) → Verify → Performance (skipped as for an issue) → Review → PR → (Spinoff) → Report | fix PR; a handover for flaky/infrastructure failures, or for a lane this machine cannot be; nothing to fix when main passes on the lane's own image |
 | `perf` | a system-level performance goal for a model and a fixed workload | Setup → Profile → Plan → Implement → (Kernel) → Verify → Performance → Review → PR → (Spinoff) → Report | PR with a measured win, or the change dropped; kernel-level items go to the kernel back end |
-| `scan` | none — the day's state of the framework: the AMD CI on main, open AMD user issues, upstream changes AMD needs to follow (platform gates and host-sync leads on request) | Collect → Dispatch → Report | the daily report, shared as an issue in InferPilot's repository (else a file for you to share), with the ranked tasks and the definition that starts each |
+| `scan` | none — the day's state of the framework: the AMD CI on main, open AMD user issues, upstream changes AMD needs to follow, the model support dashboard (platform gates and host-sync leads on request) | Collect → Dispatch → Report | the daily report, shared as an issue in InferPilot's repository (else a file for you to share), with the ranked tasks and the definition that starts each, and the model support dashboard with what changed in it |
 
 Phases in parentheses run only when they apply: Kernel when there is a kernel hand-off and
 `kernel_backend` is not `none`. Performance measures the fix of an issue or of a CI failure when it
@@ -97,8 +97,8 @@ the roles:
 |---|---|---|
 | `intake` | Intake | turns a request in plain words, or a definition with gaps, into the task definition: decides the mode, fills fields with read-only checks, records defaults as assumptions, asks instead of guessing (a missing source of truth, model or workload, anything that would cost something to obtain), rejects what InferPilot does not do |
 | `director` | Setup, Spec, Report | creates the run directory and the task's branch, pins commit, image and GPUs and runs the baseline; writes the feature spec with measurable acceptance criteria; writes the final report for every outcome, with the next step for a human |
-| `scout` | Collect | gathers candidate tasks with the scripts below |
-| `dispatcher` | Dispatch | sets each candidate's gap type, level, CUDA dependencies with their AMD starting points, effort and priority, and ranks them into a queue |
+| `scout` | Collect | gathers candidate tasks with the scripts below; brings the model support dashboard up to date: reads each lead for it, a new or merged pull request or a changed startup check, and decides its cells |
+| `dispatcher` | Dispatch | sets each candidate's gap type, level, CUDA dependencies with their AMD starting points, effort and priority, and ranks them into a queue; writes the daily report, and has the model support dashboard written into it |
 | `analyst` | Recon | maps every subsystem a feature needs to a file, function and hook in the target framework, and tables which assumptions of the source design hold on AMD; reads only |
 | `architect` | Design, Plan | turns the recon or the profile into work packages that can each be tested alone, with invariants, memory budget, synchronization, startup rejections and a test plan; flags designs a human must review; assigns each performance opportunity to InferPilot, the kernel back end or Hyperloom |
 | `issue_triager` | Triage, Reproduce, Spinoff, Reply | sets the priority and the action from the issue, its comments and linked PRs; drafts the reply; writes the reproduction that becomes the issue's gate; finds the upstream issue for each problem a run found that is not its own, or drafts one, and lists the leads (checked on the base commit with `confirm_leads`); at the end rewrites the reply from what the run showed |
@@ -359,7 +359,19 @@ from the queue, on a machine and with time of its own), and writes the report, w
 `exp/scan_<time>/daily_report.md`, which it
 shares as an issue in InferPilot's repository with `GITHUB_TOKEN` (step 1; when the token cannot write
 there, the file is yours to share). One report a day is enough: when one is less than 24 hours old, the scan asks before it starts again
-(answer `rescan`), and `upstream_repos` adds repositories to follow, such as vLLM. To take one task,
+(answer `rescan`), and `upstream_repos` adds repositories to follow, such as vLLM.
+
+Every daily report also carries the **model support dashboard**
+([`knowledge/model_support.md`](knowledge/model_support.md)): which sglang features each roadmap model
+supports, each feature on its own, on NVIDIA and on AMD, as sglang's main and its pull requests show
+(a merged pull request with the test or recipe that runs it, code that is only reachable, a pull request
+still open, a combination main refuses at startup), with each platform's counts and the cells that
+changed since the previous report. Nothing is run for it. A scan gives each pull request the dashboard
+cites the state GitHub has now, and the scout reads what may change a cell: pull requests opened or
+merged since the previous report that name one of its models and features, and startup checks that
+changed. The next scan, in any container, goes on from the dashboard of the report before it.
+
+To take one task,
 stopping after the reproduction to confirm the environment, name its fields:
 
 ```
@@ -488,14 +500,15 @@ the container with its status. A run directory holds:
 | `handoffs.json`, `known_issues.json`, `run_state.json` | the kernel hand-offs and the failures the baseline shares, as the report had them, which a run resumed from Verify restores. `run_state.json` says whether the run's Verify ended without a result: only such a run is resumed from Verify. It names the calls of the run that timed out as well (`timed_out_calls`) and says whether the run's processes carry the runner's tag (`run_tagged`): after a call that timed out, a run without the tag is not resumed |
 | `component_issue.md` | an issue drafted for the AMD component a root cause is in (aiter, MoRI, ROCm, the ROCm build of PyTorch), for you to file in its repository |
 | `knowledge_pr.md`, `knowledge.patch` | the description of the curator's pull request to InferPilot's repository, and its change, which `scripts/propose_knowledge.py --patch` proposes later from any checkout |
-| `daily_report.md`, `task_queue.md` | a scan's daily report, shared as an issue or for you to share (below); the ranked tasks with local detail, each with the definition that starts it, next to what each source found (`<source>.json`) |
+| `daily_report.md`, `task_queue.md`, `model_support.json` | a scan's daily report, shared as an issue or for you to share (below); the ranked tasks with local detail, each with the definition that starts it, next to what each source found (`<source>.json`); the model support dashboard as the scan leaves it, with the leads it listed and what was decided for each |
 
 A scan's `daily_report.md` is written to be shared, and `scripts/daily_report.py check` has made sure
-it names nothing about this machine. With a `GITHUB_TOKEN` that can write there (step 1) the director
+it names nothing about this machine and carries its model support dashboard. With a `GITHUB_TOKEN` that can write there (step 1) the director
 shares it as an issue in InferPilot's repository titled `InferPilot daily report <date>`, unless that day's
-is there already, and the result names it. Without one, and when that day's is not there yet, open a new
-issue there on GitHub, give it that title and paste the whole file, or run
-`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set. A scan
+is there already, and the result names it. Without one, and when that day's is not there yet, run
+`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or open a new
+issue there on GitHub, give it that title and paste the whole file. Run the check on it first when the
+director did not share it: the script does, and by hand no report goes out before it passes. A scan
 whose Dispatch failed shares nothing: the report it left may be partial. Its first line, a hidden marker, lets the next scan, in any container, find it
 there and mark what changed since.
 
@@ -691,11 +704,20 @@ in a request or task title, best match first (the intake and the director run it
 (`run_docker.sh` starts from it; the director compares a run's image with it). `scripts/run_lock.py`
 keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/daily_report.py check`
 tells whether a daily report can be made public (no secret, local path, hostname or internal site), names every
-pull request and issue by its title as well as its number, and fits in an issue; `latest` finds the
-newest report shared in InferPilot's repository, which the next scan, in any container, continues from.
-Both only read. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
+pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; `latest` finds the
+newest report shared in InferPilot's repository, which the next scan, in any container, continues from,
+and `shared` saves the last few as files, for the dashboard to go on from where the newest has none.
+Only an issue opened by an account that can write to the repository counts as a report: anyone can
+open an issue there. None of them posts. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
 InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, unless that day's
 report is there already (the director runs it at the end of a scan whose Dispatch passed).
+`scripts/model_support.py` keeps the model support dashboard: `refresh` starts a scan's from the
+previous report's (else from `knowledge/model_support.json`), gives each pull request a cell cites the
+state GitHub has now, and lists the leads a reader has to decide; `set` records a cell with what
+shows it and `skip` a lead that changes none, and a lead left undecided goes with the report to the
+next scan; `render` writes the dashboard into the daily report, where it is kept: no scan writes
+`knowledge/model_support.json`, its definition and the table the first scan starts from (`save` writes
+that file again as it is kept, after an edit by hand). It posts nothing.
 `scripts/propose_knowledge.py` turns the curator's changes under `knowledge/` into a pull request
 from `inferpilot/knowledge/<run>` to main, built on the current main in a throwaway worktree, and then
 restores `knowledge/` in the checkout, so later runs read only merged knowledge.
@@ -706,13 +728,15 @@ and the sglang pull requests from InferPilot's work. It only reads.
 
 ## Tests
 
-Before you push, run `tests/run_all.sh`: offline, without a GPU, in about ten seconds (Python 3.10+ and
+Before you push, run `tests/run_all.sh`: offline, without a GPU, in a minute or two (Python 3.10+ and
 Node.js 20+; shellcheck when installed). CI runs the same on GitHub's runners
-([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), one check per part on a pull request's page:
-`changes` (the task groups the pull request reaches, with each file's reason in its summary), basic's five
-steps, one per task group (skipped when the change does not reach it), the whole of `tests/run_all.sh` on
-Python 3.10 and Node.js 20, and `tests-finish`, green when every job that ran passed. A push to main, every
-night and on demand run every group.
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)), its parts side by side, one check per part
+on a pull request's page: `changes` (the task groups the pull request reaches, with each file's reason in
+its summary), basic's five steps, one per task group (skipped when the change does not reach it), the whole
+of `tests/run_all.sh` on Python 3.10 and Node.js 20, in parts, and `tests-finish`, green when every job that
+ran passed. Unit tests that take long, basic's and some groups', are split once more into shards, a check
+each, named for its share: `basic: unit tests (2/3)`. A push to main, every night and on demand run every
+group.
 
 Basic runs for every change: the syntax of every script, shellcheck, the runner, the two backends side by
 side, and the checks below that keep the parts in step. A task group (`feature`, `issue`, `ci`, `perf`,
@@ -725,6 +749,8 @@ its fixtures, CI, code the main flow of `inferpilot.js` runs) runs every group.
 tests/run_all.sh                                  # basic and every group; it says which step failed, and how
 tests/run_all.sh --changed                        # basic and the groups your changes since origin/main reach, and why
 tests/run_all.sh --group perf,kernel              # basic and these groups
+tests/run_all.sh --changed --step dry-run,unit    # only these steps of it: syntax, shellcheck, runner, backends, dry-run, unit
+tests/run_all.sh --step unit --shard 2/3          # of the unit tests the second of three parts, as one of CI's checks runs
 node tests/dry_run.mjs --only scan,roles          # only the dry-run scenarios named scan: and roles:
 ```
 
@@ -735,7 +761,7 @@ node tests/dry_run.mjs --only scan,roles          # only the dry-run scenarios n
 | workflow and roles: every phase entered is in `meta.phases`; each mode's route is what it walks and what the READMEs list; every field an answer must have is named in its role's PHASE section | `tests/dry_run.mjs` |
 | code and docs: every variable that setup, `run_docker.sh` and the runner read is in the READMEs, and other scripts name theirs; every flag the READMEs and `AGENTS.md` give exists | `tests/test_docs.py` |
 | the public repository: no token or key, internal host, private address, real home or storage directory, or the name of this machine or its siblings | `tests/test_hygiene.py` |
-| the split: every dry-run scenario and unit test is in basic or a group, and CI has a check per group | `tests/test_groups.py` |
+| the split: every dry-run scenario and unit test is in basic or a group, and CI has a check per group; the shards of the unit tests are all of them, each test in one, and the parts CI runs `tests/run_all.sh` in are all of it | `tests/test_groups.py` |
 
 To make merging wait for the tests, add a branch protection rule for `main` in the repository's Settings →
 Branches (or a ruleset in Settings → Rules), turn on *Require status checks to pass before merging* and add
@@ -758,6 +784,7 @@ inferpilot/
 │   ├── guardrails.md        # safety constraints and community conduct
 │   ├── reward_hacks.md      # changes that move a number while breaking what it meant: tell, killed by
 │   ├── dispatch.md, issue_triage.md, ci_triage.md, system_perf.md, composability.md, kernel_backends.md
+│   ├── model_support.md, model_support.json   # the model support dashboard: which features each model supports
 │   ├── frameworks/sglang/feature_dev_map.md, platforms/rocm.md, known_issues.md
 │   ├── frameworks/sglang/skills.md, platforms/rocm_skills.md   # sglang's own skills: index + ROCm notes
 │   ├── kernels/aklr/skills.md, playbook.md   # AKLR's own docs (index); when a kernel gain lands in AKLR

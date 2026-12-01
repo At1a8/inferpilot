@@ -4,9 +4,11 @@
 <!-- mode=scan artifact, shared as an issue titled "InferPilot daily report <YYYY-MM-DD>", the date of the
      heading above, in InferPilot's repository (scripts/share_daily_report.py, or a human without its
      token); the first line lets later scans find the shared copy there. Public: nothing about the
-     machine, its paths or internal sources. `scripts/daily_report.py check` verifies that, the titles and
-     the length: an issue holds 65,536 characters, so aim for about 40,000. Every row links to its
-     evidence; *new* marks what the previous report did not have. Times are UTC. -->
+     machine, its paths or internal sources. `scripts/daily_report.py check` verifies that, the titles,
+     the model support dashboard and the length: an issue holds 65,536 characters, of which the dashboard
+     takes about 15,000 and some 500 more for each cell that changed, seldom more than 25,000 (`render`
+     prints it), so aim for about 40,000 without it. Every row links to its evidence; *new* marks what the previous report did not
+     have. Times are UTC. -->
 
 | Window (UTC) | Image | Sources | Previous report |
 |---|---|---|---|
@@ -20,6 +22,7 @@
 - **CI on main:** <n> AMD jobs failing, <k> of them *new*, <r> resolved; <the one that blocks most>.
 - **User issues:** <p0> P0 and <p1> P1; <u> have no reply, <a> auto-close within 7 days.
 - **Upstream:** <m> changes AMD needs to follow (<f> CUDA-first features, <g> new CUDA-only gates, <d> new models).
+- **Model support:** <n> cells of the dashboard changed since <the previous report, or what `render` prints as `since`> (section 5); AMD has <a> cells supported and <b> in a pull request, NVIDIA <c> and <e>; <the change that matters most to AMD, or none>.
 - **Start with:** <rank 1 task>, because <why>.
 
 ## 1. CI on main
@@ -90,6 +93,18 @@ Closed since the previous report: <issues, or none>.
 ```
 
 </details>
+
+## 5. Model support dashboard
+
+<!-- inferpilot:model-support-dashboard -->
+<!-- Not written by hand. `python3 <inferpilot_dir>/scripts/model_support.py render --state
+     RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` puts the dashboard here, in place of this
+     block: which sglang features each roadmap model supports on NVIDIA and on AMD
+     (knowledge/model_support.md), what changed since the dashboard this scan started from (the previous
+     report's, else the repository's) with each platform's counts, and the tables, which the next scan
+     reads back and goes on from. It prints `changed`, `since` and `counts` for the Summary's line. A
+     report without it is not shared (`scripts/daily_report.py check`, exit 7). -->
+<!-- /inferpilot:model-support-dashboard -->
 
 ## Notes
 

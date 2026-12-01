@@ -6104,6 +6104,20 @@ const scenarios = [
     });
     check((late.result.next.user || []).some((u) => u.includes('may still share') && u.includes(`${RUN}/daily_report.md`)),
       `a director that timed out may still share the report: the user waits for it first: ${JSON.stringify(late.result.next.user)}`);
+    // Whoever shares it by hand must be able to write to the repository: anyone can open an issue there, and the
+    // next scan takes one for a report, and for the dashboard it goes on from, only when its account can write.
+    for (const scan of [late, r]) {
+      const told = (scan.result.next.user || []).filter((u) => u.includes(`${RUN}/daily_report.md`));
+      check(told.length === 1 && told[0].includes('with an account that can write to InferPilot\'s repository (an issue of any other account is no '
+        + 'report to the next scan), once python3 '),
+      `the user is told whose issue is a report: ${JSON.stringify(told)}`);
+      // Nothing says that a report the director did not share may go out: one whose dashboard is missing must not
+      // go around the check by being shared by hand.
+      check(told.length === 1 && told[0].includes(`once python3 ${INFERPILOT}/scripts/daily_report.py check ${RUN}/daily_report.md passes (no report `
+        + 'goes out without its model support dashboard; exit 7 says how it gets one), as a new issue there, unless that day\'s is there already; '
+        + `python3 ${INFERPILOT}/scripts/share_daily_report.py ${RUN}/daily_report.md does all of it`),
+      `the user is told to check the report before sharing it by hand: ${JSON.stringify(told)}`);
+    }
   }],
   ['scan: the effort and long mark the dispatcher gives each task reach the tasks to start', async () => {
     const def = (n) => ({ mode: 'issue', task: `https://github.com/sgl-project/sglang/issues/${n}` });
@@ -6131,6 +6145,122 @@ const scenarios = [
     check(!/is long|are long/.test(plain.result.next.say) && plain.result.next.start.every((s) => s.long === null)
       && /has no effort estimate/.test(plain.result.next.say), `a queue without estimates says so, not that its tasks are short: ${plain.result.next.say}`);
     check((plain.calls.find((x) => x.key === 'director:report').ins.long_corrected || []).length === 0, 'nothing to correct, nothing told');
+  }],
+  ['scan: the model support dashboard goes with every scan: the roles are told where it is, and the user how far it moved', async () => {
+    const at = `${RUN}/model_support.json`;
+    const dispatch = (changes) => ({ 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`,
+      top: [{ rank: 1, task: 'a crash', priority: 'P1', source: 'issues', task_def: { mode: 'issue', task: 'https://github.com/sgl-project/sglang/issues/1' } }],
+      ...(changes === undefined ? {} : { matrix_changes: changes }) }) });
+    const r = await run({ mode: 'scan', framework_dir: '' });
+    // The scout makes it in the run directory it creates; whoever comes after is told where it is.
+    check(!('model_support_path' in r.calls.find((c) => c.key === 'scout:collect').ins), 'the scout is given no path: no run directory exists yet');
+    for (const key of ['dispatcher:dispatch', 'director:report']) {
+      const c = r.calls.find((x) => x.key === key);
+      check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
+    }
+    for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
+      ['director', 'model_support.py render'],
+      // the reports a dashboard goes on from where the previous one has none: those shared, saved as files
+      ['scout', 'daily_report.py shared --out-dir "$(mktemp -d)"'], ['scout', 'move the shared reports you saved into it as `RUN_DIR/shared/`'],
+      ['dispatcher', 'which the scout saved when it started (`RUN_DIR/shared/*.md`)'],
+      // what the scan could not read of the shared reports, or did not count, is said: in the scout's notes, and in the report's
+      ['scout', 'Say there as well what it writes on stderr when it does answer'],
+      ['dispatcher', 'What it says of the shared reports (they could not be read, or one was left out'],
+      ['dispatcher', 'goes into the report\'s Notes'],
+      ['scout', 'whose account can write there'], ['director', 'whose account cannot write to the repository']]) {
+      const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
+      check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
+    }
+    // The daily report is where the dashboard is kept: no scan writes the repository's table, so the curator, the
+    // one role that changes knowledge/, has no part in it and proposes no pull request for it.
+    check(!readFileSync(path.join(INFERPILOT, 'roles', 'curator.md'), 'utf8').includes('model_support'),
+      'roles/curator.md has a part in the dashboard: a scan would write the repository\'s table, and propose it');
+    const phaseOf = (run_) => run_.result.phases.find((p) => p.phase === 'Dispatch') || {};
+    check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) changed'), `the run's record: ${phaseOf(r).summary}`);
+    // Since what, section 5 says: a scan whose previous report had no dashboard counts against the repository's table.
+    check(r.result.matrix_changes === 2
+      && r.result.next.say.includes(' The model support dashboard changed in 2 cells (section 5 of the daily report).')
+      && !r.result.next.say.includes('since the previous report'),
+    `the user is told that the dashboard moved: ${r.result.next.say}`);
+    const one = await run({ mode: 'scan', framework_dir: '' }, dispatch(1));
+    check(one.result.next.say.includes('changed in 1 cell (section 5'), `one cell is one cell: ${one.result.next.say}`);
+    for (const changes of [0, undefined]) {
+      const none = await run({ mode: 'scan', framework_dir: '' }, dispatch(changes));
+      check(none.result.status === 'queued' && none.result.matrix_changes === 0 && !none.result.next.say.includes('model support dashboard')
+        && String(phaseOf(none).summary).endsWith('model support dashboard: 0 cell(s) changed'),
+      `a dashboard that did not move (${changes}) is not news: ${none.result.next.say} | ${phaseOf(none).summary}`);
+    }
+    // A checkout whose table is older than the one the last report was written with makes no dashboard (refresh
+    // stops): the queue stands, and the report, which has none, is shared by nobody, the user included.
+    const outdated = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`,
+      top: [{ rank: 1, task: 'a crash', priority: 'P1', source: 'issues', task_def: { mode: 'issue', task: 'https://github.com/sgl-project/sglang/issues/1' } }],
+      matrix_changes: 0, dashboard_outdated: true }) });
+    const told = outdated.calls.find((c) => c.key === 'director:report').ins;
+    check(outdated.result.status === 'queued' && told.share_daily_report === false && told.dashboard_outdated === true,
+      `the director of a scan without a dashboard shares nothing: ${JSON.stringify([told.share_daily_report, told.dashboard_outdated])}`);
+    check(String(phaseOf(outdated).summary).includes('not made, this checkout\'s table is older than the last report\'s')
+      && outdated.result.next.say.includes('has no model support dashboard and was not shared'),
+      `the run says why: ${phaseOf(outdated).summary} | ${outdated.result.next.say}`);
+    const left = outdated.result.next.user || [];
+    check(left.some((u) => u.includes(`git -C ${INFERPILOT} pull`) && u.includes('is not to be shared'))
+      && !left.some((u) => /share .*daily_report\.md with an account/.test(u)),
+      `the user is told to update the checkout, not to share the report by hand: ${JSON.stringify(left)}`);
+    check(r.calls.find((c) => c.key === 'director:report').ins.dashboard_outdated === false
+      && r.calls.find((c) => c.key === 'director:report').ins.share_daily_report === true, 'and any other scan shares its report');
+    // It is the scout that reads the report first. What it says of its collection reaches the dispatcher, which
+    // makes the dashboard where the scout left none; and where the scout's own stopped for a checkout that is too
+    // old, no dashboard is shared, whatever the dispatcher returns.
+    const scoutOf = (more) => ({ 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`,
+      counts: { ci: 1 }, ...more }) });
+    const noted = await run({ mode: 'scan', framework_dir: '' }, scoutOf({ notes: ' refresh failed: main could not be checked out ' }));
+    const given = noted.calls.find((c) => c.key === 'dispatcher:dispatch').ins;
+    check(given.scout_notes === 'refresh failed: main could not be checked out' && given.dashboard_outdated === false,
+      `the dispatcher is told what the scout said: ${JSON.stringify([given.scout_notes, given.dashboard_outdated])}`);
+    const silent = (await run({ mode: 'scan', framework_dir: '' }, scoutOf({}))).calls.find((c) => c.key === 'dispatcher:dispatch').ins;
+    check(!silent.scout_notes && silent.dashboard_outdated === false,
+      `a scout that said nothing: no notes, and the dashboard is to be made: ${JSON.stringify([silent.scout_notes, silent.dashboard_outdated])}`);
+    const scoutSaid = await run({ mode: 'scan', framework_dir: '' }, { ...scoutOf({ dashboard_outdated: true, notes: 'Update the InferPilot checkout' }),
+      ...dispatch(0) });
+    const after = scoutSaid.calls.find((c) => c.key === 'director:report').ins;
+    check(scoutSaid.calls.find((c) => c.key === 'dispatcher:dispatch').ins.dashboard_outdated === true
+      && scoutSaid.result.dashboard_outdated === true && after.share_daily_report === false && after.dashboard_outdated === true
+      && scoutSaid.result.next.say.includes('has no model support dashboard and was not shared'),
+      `the scout's word stands, though the dispatcher did not repeat it: ${JSON.stringify([after.share_daily_report, after.dashboard_outdated])}`);
+    check(String((scoutSaid.result.phases.find((p) => p.phase === 'Collect') || {}).summary).includes('model support dashboard: not made'),
+      'the run\'s record says at Collect that no dashboard was made');
+    // Also for a scan whose Dispatch then fails: its director is not told that a dashboard is there to write.
+    const both = await run({ mode: 'scan', framework_dir: '' }, { ...scoutOf({ dashboard_outdated: true }), 'dispatcher:dispatch': () => null });
+    const last = both.calls.find((c) => c.key === 'director:report').ins;
+    check(both.result.status === 'blocked' && last.dashboard_outdated === true && last.share_daily_report === false,
+      `a scan without a dashboard whose Dispatch failed: ${JSON.stringify([both.result.status, last.dashboard_outdated, last.share_daily_report])}`);
+    const scoutDoc = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
+    // A scan is not stopped because the shared reports could not be read, or because it cannot be told whose issue
+    // is the last report: it goes on with what it has, and whether its report is to be scanned again is the user's
+    // to judge. The scout has no word for not starting on that account.
+    const lockOf = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]).properties.lock;
+    check(lockOf.enum.join() === 'acquired,busy,skipped' && !scoutDoc.includes('blocked') && !scoutDoc.includes('scan nothing')
+      && scoutDoc.includes('the scan goes on with the reports under `exp_root` alone'),
+    `a scan goes on without the shared reports: ${lockOf.enum}`);
+    const answer = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]);
+    check(answer.properties.dashboard_outdated && answer.properties.dashboard_outdated.type === 'boolean' && answer.properties.notes,
+      `the scout's answer has a place for it: ${Object.keys(answer.properties)}`);
+    const directorDoc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
+    const dispatcherDoc = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
+    check(directorDoc.includes('`scan` with `dashboard_outdated` true') && directorDoc.includes('share nothing, and do not write one into it')
+      && dispatcherDoc.includes('return `dashboard_outdated: true`') && dispatcherDoc.includes('"dashboard_outdated": false')
+      && dispatcherDoc.includes('Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outdated`.')
+      && dispatcherDoc.includes('When your `dashboard_outdated` is true') && scoutDoc.includes('return `dashboard_outdated: true`, and say so in `notes`')
+      && scoutDoc.includes('"dashboard_outdated": false, "notes":'),
+      'the roles do not say what a scan does whose checkout is too old for the dashboard');
+    // A scan whose Dispatch failed still has the dashboard the scout made: the report is told.
+    const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
+    check(failed.result.status === 'blocked' && failed.calls.find((c) => c.key === 'director:report').ins.model_support_path === at
+      && !('matrix_changes' in failed.result), `a failed Dispatch counted nothing: ${JSON.stringify(failed.result.matrix_changes)}`);
+    const src = readFileSync(SCRIPT, 'utf8');
+    const meta = src.slice(0, src.indexOf('\n};'));
+    check(/mode=scan writes the day\\'s report[^.]*model support dashboard/.test(meta)
+      && /title: 'Collect', detail: '[^']*model support dashboard/.test(meta) && /title: 'Dispatch', detail: '[^']*model support dashboard/.test(meta),
+    'the tool description and the two scan phases Claude Code shows name the dashboard');
   }],
   ['scan: a report from the last 24 hours makes the run ask first; rescan=true scans again', async () => {
     const recent = (ins) => (ins.rescan

@@ -59,14 +59,18 @@ Where that stands, from sglang's history and issues (October 2026):
 | new hardware | platform gates to re-audit on a new gfx architecture (e.g. gfx1250) |
 | performance | system-level end-to-end analysis and optimization |
 
-`mode=scan` collects all of them (`scripts/scan_*.py`, `scripts/audit_*.py`) and ranks the queue.
+`mode=scan` collects all of them (`scripts/scan_*.py`, `scripts/audit_*.py`) and ranks the queue. Every
+scan also brings the model support dashboard up to date (`scripts/model_support.py`,
+`knowledge/model_support.md`): which sglang features each roadmap model supports, each feature on its
+own, on NVIDIA and on AMD, as main and its pull requests show. Its daily report carries the dashboard
+with what changed in it, and the next scan goes on from there.
 
 ## 4. Modules → InferPilot
 
 | Design module | InferPilot |
 |---|---|
 | task intake: a request in plain words becomes a task definition every phase can start from; missing information comes back as questions | `intake` (define), `templates/task_definition.md`; `inferpilot.js` checks every definition against what its mode needs |
-| upstream code scan, ecosystem matrix (feature × model × platform: available / unavailable) | `scout` (collect), `scripts/scan_upstream.py`, `knowledge/composability.md` §3 |
+| upstream code scan, ecosystem matrix (feature × model × platform: available / unavailable) | `scout` (collect), `scripts/scan_upstream.py`, `knowledge/composability.md` §3; the matrix as the code and its pull requests show it, each feature on its own, is the model support dashboard: `scripts/model_support.py`, `knowledge/model_support.md`, `knowledge/model_support.json` |
 | dispatch: gap type, CUDA dependencies and AMD counterparts, effort, priority by customer workload | `dispatcher`, `knowledge/dispatch.md` |
 | analysis: upstream design, do its assumptions hold on ROCm | `analyst` (recon: code map + assumption table) |
 | implementation (framework / kernel / communication), isolated, feature off = untouched; kernels to the kernel workflow | `architect` + `implementer` (worktree per task), `test_engineer`; kernel hand-offs through `kernel_liaison` to the selected back end (`kernel_backend`: none, geak, command; `knowledge/kernel_backends.md`) |
@@ -226,9 +230,11 @@ CI pass rate, review rounds).
 Implemented: the orchestration with five modes and pluggable kernel back ends (none, geak as an outside program, command), an
 intake from plain-words requests, 17 roles, the migrated knowledge base and templates, the framework's own skills referenced in place with
 ROCm notes,
-the task-collection and audit scripts, InferPilot's own runner for use outside Claude Code (Claude and
+the task-collection and audit scripts, the model support dashboard that every scan keeps and its daily
+report carries, InferPilot's own runner for use outside Claude Code (Claude and
 Cursor CLI backends), a dry run of every control path on it, offline unit
-tests. Not yet: shared server control and A/B runners (the director writes a launch script per run), a
-persistent ecosystem-matrix store, queue → run automation, resume from phases other than Implement
-(feature) and Verify (feature, perf), framework maps for vLLM and ATOM, and validation of the workflow itself on a real port against the
-hand-driven HiSparse V2 run.
+tests. Not yet: shared server control and A/B runners (the director writes a launch script per run),
+cells of the ecosystem matrix shown by a run (the dashboard holds what the code and its pull requests
+show, one feature at a time) and its combinations, queue → run automation, resume from phases other than
+Implement (feature) and Verify (feature, perf), framework maps for vLLM and ATOM, and validation of the
+workflow itself on a real port against the hand-driven HiSparse V2 run.
