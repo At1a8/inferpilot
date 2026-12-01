@@ -158,7 +158,7 @@ extra items of its feature classes (§1.4).
 | Engineering | required | required | required | required | when the change goes upstream |
 | Requirement | — | when a requester reported it: the reporter confirms the fix | — | when a requester asked for it | required; the requirement owner signs off |
 
-A scan changes no code; its daily report has its own checks (`scripts/daily_report.py check`).
+A scan changes no code; its scan log has its own checks (`scripts/scan_log.py check`).
 
 A failure that is itself one of accuracy or of performance is measured whatever its fix changes,
 also where the table says "none" for a fix to tests alone: the score or the number that fell comes

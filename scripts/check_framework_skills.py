@@ -7,9 +7,12 @@ repository; roles read them from the task worktree. This reports the drift:
   missing    skills the index table names that the checkout does not have
   unindexed  skills the checkout has that the index never mentions
 
-    python3 scripts/check_framework_skills.py --framework-dir /path/to/sglang [--out drift.json] [--md]
+    python3 scripts/check_framework_skills.py --framework-dir /path/to/sglang [--out drift.json] [--md] [--report]
 
-Exit code 1 when a named skill is missing. Standard library only.
+Exit code 1 when a named skill is missing: a check, for whoever keeps the index. With --report the drift is a
+result like any other and the exit code is 0 whatever was found, for a caller that collects the report and takes
+any other exit code for a step that failed (a scan). A checkout or an index that cannot be read ends with an error
+either way. Standard library only.
 """
 from __future__ import annotations
 
@@ -78,14 +81,23 @@ def main(argv=None) -> int:
     ap.add_argument("--index", default=os.path.join(here, "knowledge", "frameworks", "sglang", "skills.md"))
     ap.add_argument("--out", help="write the JSON report here")
     ap.add_argument("--md", action="store_true", help="print a short markdown summary instead of JSON")
+    ap.add_argument("--report", action="store_true", help="the drift is a result: exit 0 whatever was found (a scan collects it)")
     a = ap.parse_args(argv)
-    with open(a.index, encoding="utf-8") as f:
-        report = check(f.read(), a.framework_dir)
+    # A checkout that is not there has no skill to find: every named one would pass for missing.
+    if not os.path.isdir(a.framework_dir):
+        print("check_framework_skills: --framework-dir %s is no directory" % a.framework_dir, file=sys.stderr)
+        return 2
+    try:
+        with open(a.index, encoding="utf-8") as f:
+            report = check(f.read(), a.framework_dir)
+    except OSError as e:
+        print("check_framework_skills: %s" % e, file=sys.stderr)
+        return 2
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
     print(to_md(report) if a.md else json.dumps(report, indent=2))
-    return 1 if report["missing"] else 0
+    return 1 if report["missing"] and not a.report else 0
 
 
 if __name__ == "__main__":

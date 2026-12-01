@@ -74,7 +74,7 @@ The result file ends with `next`, what comes after the run, the same Claude Code
   answers already given);
 - offer each of `next.start` (a scan's top tasks, the other problems of an issue's report) as a new run
   with its arguments, and start the one the user picks;
-- `next.user` is what only the user does: the push, a reply to post, a daily report the director could
+- `next.user` is what only the user does: the push, a reply to post, a scan log the director could
   not share.
 
 The runner's log ends with the same steps (`=== NEXT: ...`), and it writes the arguments of each run they

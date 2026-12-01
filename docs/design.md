@@ -60,10 +60,11 @@ Where that stands, from sglang's history and issues (October 2026):
 | performance | system-level end-to-end analysis and optimization |
 
 `mode=scan` collects all of them (`scripts/scan_*.py`, `scripts/audit_*.py`) and ranks the queue. Every
-scan also brings the model support dashboard up to date (`scripts/model_support.py`,
+scan also makes the model support dashboard (`scripts/model_support.py`,
 `knowledge/model_support.md`): which sglang features each roadmap model supports, each feature on its
-own, on NVIDIA and on AMD, as main and its pull requests show. Its daily report carries the dashboard
-with what changed in it, and the next scan goes on from there.
+own, on NVIDIA and on AMD, as main and its pull requests show. Its scan log carries the dashboard
+with what differs from the repository's table. A scan looks at the community as it is: it starts from
+nothing an earlier scan left, and says in its log what it could not collect.
 
 ## 4. Modules → InferPilot
 
@@ -166,10 +167,10 @@ directory is not visible: `run_lock.py release --force` frees a lock whose run i
   `auto_approve_design: false`, L3 tasks and designs the architect flags stop at Design
   (`awaiting_design_review`) and continue with `resume_from: "implement"` (by default they go on, and
   the report says no human approved the design); the PR is prepared, never
-  pushed; issue replies are drafts, checked against the run by the reviewer before the report; a scan's daily report is checked to name nothing about the machine
-  (`scripts/daily_report.py`), and a shared copy is where the next scan, in any container, continues
-  from. The two posts both go to InferPilot's own repository, with the user's `GITHUB_TOKEN`: the daily
-  report, as an issue (`scripts/share_daily_report.py`; when the token cannot write there, a human shares
+  pushed; issue replies are drafts, checked against the run by the reviewer before the report; a scan's log is checked to name nothing about the machine
+  (`scripts/scan_log.py`), and every scan shares its own.
+  The two posts both go to InferPilot's own repository, with the user's `GITHUB_TOKEN`: the scan
+  log, as an issue (`scripts/share_scan_log.py`; when the token cannot write there, a human shares
   the file), and
   the curator's knowledge changes, as a pull request to main (`scripts/propose_knowledge.py`), so
   knowledge a run proved reaches later runs only once a human merged it.

@@ -14,8 +14,8 @@ import unittest
 from test_readme import ROOT
 
 sys.path.insert(0, str(ROOT / "scripts"))
-# The scripts that check what InferPilot publishes (daily_report, leak_scan) use the same patterns.
-from daily_report import AMD_HOST, INTERNAL_SITE, PRIVATE_IP, PUBLIC_AMD, SECRET, machine_names  # noqa: E402
+# The scripts that check what InferPilot publishes (scan_log, leak_scan) use the same patterns.
+from scan_log import AMD_HOST, INTERNAL_SITE, PRIVATE_IP, PUBLIC_AMD, SECRET, machine_names  # noqa: E402
 
 HOME = re.compile(r"/home/(?![<${*])([A-Za-z0-9._-]+)")
 # Names that stand for anyone.

@@ -18,7 +18,13 @@ request names for the run to verify, or none).
    (it reports PR states and `closes` on those that close the issue, replies from anyone but the
    reporter, and the projected auto-close date). With `--issue` it also carries the report itself, its
    `body` and every comment in full (`all_comments`): read them, since the state of an issue is not
-   what it reports.
+   what it reports. Where it says `linked_prs_incomplete`, GitHub gave a part of the pull requests
+   that cite the issue, or none where the request for them failed: the list is not all of them, and
+   an empty one does not say that no fix exists. Look for one yourself before step 2 (the issue's
+   page; its timeline, `GET /repos/<repo>/issues/<n>/timeline`, names the pull requests that refer
+   to it), and where that does not settle it, write into the triage record that the linked PRs are
+   not known in full: a `reproduce` then rests on a list that may lack the fix, and the record
+   says so.
 2. Do the state checks of `issue_triage.md` §3: linked PRs and their state, replies, partial fixes
    (read a merged fix's diff against every point of the report), skipped tests. Then search the open
    issues for the same failure, by its error signature and the path that fails (the search API with

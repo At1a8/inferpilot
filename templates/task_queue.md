@@ -31,10 +31,10 @@
 
 ## Model support dashboard changes
 
-<!-- The cells of the model support dashboard (../knowledge/model_support.md) that changed since the
-     one this scan started from (the previous report's, else the repository's), as section 5 of the
-     daily report lists them (`scripts/model_support.py render`); the whole dashboard is
-     `model_support.json`. "none" when no cell changed. -->
+<!-- The cells of the model support dashboard (../knowledge/model_support.md) that differ from the
+     repository's table, which every scan starts from, as section 5 of the scan log lists them
+     (`scripts/model_support.py render`); the whole dashboard is `model_support.json`. "none" when no
+     cell differs. -->
 
 | Feature | Model | Platform | Was | Now | Evidence |
 |---|---|---|---|---|---|

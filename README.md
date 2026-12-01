@@ -19,7 +19,7 @@ Why it exists and how it maps onto the agreed design: [`docs/design.md`](docs/de
 | `issue` | an AMD user issue | Setup → Triage → Reproduce → Diagnose (skipped for an existing fix PR that passes) → Implement → (Kernel) → Verify → Performance (skipped for a fix to tests, documentation or CI files alone) → Review → PR → (Spinoff) → Reply → Report | fix PR, or a conclusion (triaged, not reproduced, fixed on main, diagnosed); always a reply draft, rewritten from how the run ended |
 | `ci` | a red AMD CI job or Failure Tracker cluster | Setup → Classify → Bisect (skipped for an existing fix PR that passes) → Implement → (Kernel) → Verify → Performance (skipped as for an issue) → Review → PR → (Spinoff) → Report | fix PR; a handover for flaky/infrastructure failures, or for a lane this machine cannot be; nothing to fix when main passes on the lane's own image |
 | `perf` | a system-level performance goal for a model and a fixed workload | Setup → Profile → Plan → Implement → (Kernel) → Verify → Performance → Review → PR → (Spinoff) → Report | PR with a measured win, or the change dropped; kernel-level items go to the kernel back end |
-| `scan` | none — the day's state of the framework: the AMD CI on main, open AMD user issues, upstream changes AMD needs to follow, the model support dashboard (platform gates and host-sync leads on request) | Collect → Dispatch → Report | the daily report, shared as an issue in InferPilot's repository (else a file for you to share), with the ranked tasks and the definition that starts each, and the model support dashboard with what changed in it |
+| `scan` | none — the state of the framework as it is now: the AMD CI on main, open AMD user issues, upstream changes AMD needs to follow, the model support dashboard (platform gates and host-sync leads on request) | Collect → Dispatch → Report | the scan log, shared as an issue in InferPilot's repository (else a file for you to share), with the ranked tasks and the definition that starts each, and the model support dashboard with what changed in it |
 
 Phases in parentheses run only when they apply: Kernel when there is a kernel hand-off and
 `kernel_backend` is not `none`. Performance measures the fix of an issue or of a CI failure when it
@@ -90,7 +90,7 @@ the roles:
   uncommitted in the checkout);
 - no role pushes or posts upstream: the PR engineer returns the exact `git push`, issue replies are
   drafts; the two posts both go to InferPilot's own repository, and only with your `GITHUB_TOKEN`: the
-  curator's knowledge changes, as a pull request that you merge, and a scan's daily report, as an issue
+  curator's knowledge changes, as a pull request that you merge, and a scan's log, as an issue
   (when the token cannot write there, a file for you to share).
 
 | Role | Phases | What it does |
@@ -98,7 +98,7 @@ the roles:
 | `intake` | Intake | turns a request in plain words, or a definition with gaps, into the task definition: decides the mode, fills fields with read-only checks, records defaults as assumptions, asks instead of guessing (a missing source of truth, model or workload, anything that would cost something to obtain), rejects what InferPilot does not do |
 | `director` | Setup, Spec, Report | creates the run directory and the task's branch, pins commit, image and GPUs and runs the baseline; writes the feature spec with measurable acceptance criteria; writes the final report for every outcome, with the next step for a human |
 | `scout` | Collect | gathers candidate tasks with the scripts below; brings the model support dashboard up to date: reads each lead for it, a new or merged pull request or a changed startup check, and decides its cells |
-| `dispatcher` | Dispatch | sets each candidate's gap type, level, CUDA dependencies with their AMD starting points, effort and priority, and ranks them into a queue; writes the daily report, and has the model support dashboard written into it |
+| `dispatcher` | Dispatch | sets each candidate's gap type, level, CUDA dependencies with their AMD starting points, effort and priority, and ranks them into a queue; writes the scan log, and has the model support dashboard written into it |
 | `analyst` | Recon | maps every subsystem a feature needs to a file, function and hook in the target framework, and tables which assumptions of the source design hold on AMD; reads only |
 | `architect` | Design, Plan | turns the recon or the profile into work packages that can each be tested alone, with invariants, memory budget, synchronization, startup rejections and a test plan; flags designs a human must review; assigns each performance opportunity to InferPilot, the kernel back end or Hyperloom |
 | `issue_triager` | Triage, Reproduce, Spinoff, Reply | sets the priority and the action from the issue, its comments and linked PRs; drafts the reply; writes the reproduction that becomes the issue's gate; finds the upstream issue for each problem a run found that is not its own, or drafts one, and lists the leads (checked on the base commit with `confirm_leads`); at the end rewrites the reply from what the run showed |
@@ -140,7 +140,7 @@ packaging changes in `/sgl-workspace/sglang` of a new container from the daily i
 - An AMD LLM gateway key (`LLM_GATEWAY_KEY`), an Anthropic API key or another gateway; without any, a
   Claude subscription.
 - A GitHub token (`GITHUB_TOKEN`), strongly recommended: scans and issue runs read GitHub's API, and
-  where it may write to InferPilot's own repository, the curator's pull requests and the daily reports go
+  where it may write to InferPilot's own repository, the curator's pull requests and the scan logs go
   there with it.
 - Model weights in a directory the container mounts (`/data`, `/mnt`, `/kmd2`, ...; any other through
   `EXTRA_MOUNTS`): InferPilot never downloads weights.
@@ -169,10 +169,12 @@ its own `/root/.inferpilot_env`).
 - **GitHub token (strongly recommended).** InferPilot uses this one token, `GITHUB_TOKEN`, for all it does
   on GitHub. Scans and issue runs read issues, pull requests and CI trackers through GitHub's API: without
   a token GitHub allows 60 requests an hour and 10 searches a minute per IP address, shared with everyone
-  behind the same address, so a scan crawls and can stop partway; with one, 5000 requests an hour. It also
+  behind the same address, so a scan crawls and reads a part; with one, 5000 requests an hour. The
+  log of a CI job GitHub gives only to a token: without one a scan's log says that it could not
+  read them. It also
   writes to InferPilot's own repository, and nowhere else: the curator's knowledge changes, as a pull
   request from a `inferpilot/knowledge/<run>` branch to main, which you review and merge, and a scan's
-  daily report, as an issue. Every agent in the container can read what `~/.inferpilot_env` holds, so give
+  log, as an issue. Every agent in the container can read what `~/.inferpilot_env` holds, so give
   the token no more than that: on github.com, Settings → Developer settings → Personal access tokens →
   Fine-grained tokens, *Only select repositories* → `At1a8/inferpilot` and *Repository permissions* →
   *Contents*, *Pull requests* and *Issues*: *Read and write* (every fine-grained token reads all public
@@ -180,7 +182,7 @@ its own `/root/.inferpilot_env`).
   it. InferPilot pushes only `inferpilot/` branches; protect main on GitHub (require a pull request) so the
   token cannot change it either. A token that cannot write there, a read-only one, still serves the
   scans: the knowledge changes then stay in the container's checkout, and the report gives the command
-  that proposes them, and the daily report stays a file for you to share.
+  that proposes them, and the scan log stays a file for you to share.
 - **Git identity (recommended).** The container carries no home, so no git config of yours: commits
   InferPilot makes there would read `root@<this host>`. Add `export INFERPILOT_GIT_NAME="<your name>"` and
   `export INFERPILOT_GIT_EMAIL=<your email>`; step 3 gives them to root.
@@ -220,7 +222,7 @@ What it does depends on whether `NAME` names an existing container and whether `
   image it started from: run_docker.sh says so when you come back to one whose image is no longer the
   newest daily one, and a task there stops at Setup, before it creates anything, to ask whether to run
   on it anyway (`image_ok`), unless the task names that image (`image`). A scan goes on and names its
-  image in the report.
+  image in the scan log.
 - **What is tested.** The image provides PyTorch, aiter, sgl-kernel and its own sglang checkout,
   `/sgl-workspace/sglang`, with the whole history, which it installs sglang from in editable mode: what
   runs is what is checked out there, so there is no sglang to clone or name. A new container from the
@@ -350,26 +352,33 @@ in the input box above it:
 use /workspace/inferpilot/inferpilot.js with mode=scan, inferpilot_dir=/workspace/inferpilot
 ```
 
-The scan changes no code. It writes the day's report on the framework since the last report (else the
-last 7 days): the AMD CI on main (every failing job, since when it fails and what its log says), the
-open AMD user issues under P0, P1 and P2, and the upstream changes AMD needs to follow. It ranks the
+The scan changes no code. It writes a scan log, the state of the framework as it is now: the AMD CI on main (every failing job, since when it fails and what its log says), the
+open AMD user issues under P0, P1 and P2, and the upstream changes of the last 7 days that AMD needs to follow. It ranks the
 tasks in them into `exp/scan_<time>/task_queue.md`, each with the task definition that starts it (within a
 rank the smaller effort first; a task that holds its GPUs 6 hours or more is marked long, to start apart
-from the queue, on a machine and with time of its own), and writes the report, without anything about this machine, to
-`exp/scan_<time>/daily_report.md`, which it
+from the queue, on a machine and with time of its own), and writes the scan log, without anything about this machine, to
+`exp/scan_<time>/scan_log.md`, which it
 shares as an issue in InferPilot's repository with `GITHUB_TOKEN` (step 1; when the token cannot write
-there, the file is yours to share). One report a day is enough: when one is less than 24 hours old, the scan asks before it starts again
-(answer `rescan`), and `upstream_repos` adds repositories to follow, such as vLLM.
+there, the file is yours to share). Every scan is a scan of its own: it scans whatever was scanned
+before, an hour ago or in another container, asks nothing on that account, and starts from nothing
+an earlier scan left, in this container or among the shared logs. It takes no window of time and
+compares with no earlier scan log: it says how the community is when it looks, so every scan gives
+the same account of the same state, and every scan's log is an issue of its own. A step that fails
+(GitHub out of reach, a search answered in part) is not run again and does not stop the scan: the
+log's Notes say what it could not see. `sources` says what to scan (by default `ci`, `issues` and
+`upstream`; `hardware` and `perf` on request), and `upstream_repos` adds repositories to follow,
+such as vLLM.
 
-Every daily report also carries the **model support dashboard**
+Every scan log also carries the **model support dashboard**
 ([`knowledge/model_support.md`](knowledge/model_support.md)): which sglang features each roadmap model
 supports, each feature on its own, on NVIDIA and on AMD, as sglang's main and its pull requests show
 (a merged pull request with the test or recipe that runs it, code that is only reachable, a pull request
 still open, a combination main refuses at startup), with each platform's counts and the cells that
-changed since the previous report. Nothing is run for it. A scan gives each pull request the dashboard
-cites the state GitHub has now, and the scout reads what may change a cell: pull requests opened or
-merged since the previous report that name one of its models and features, and startup checks that
-changed. The next scan, in any container, goes on from the dashboard of the report before it.
+differ from the repository's table. Nothing is run for it. Every scan makes it anew from that table
+(`knowledge/model_support.json`): it gives each pull request the dashboard cites the state GitHub has
+now, and the scout reads what may change a cell, pull requests opened or merged since the table was
+read that name one of its models and features, and startup checks that changed. No scan writes the
+table or goes on from an earlier scan's dashboard.
 
 To take one task,
 stopping after the reproduction to confirm the environment, name its fields:
@@ -499,17 +508,21 @@ the container with its status. A run directory holds:
 | `reply_draft.md`, `reply_check.md` | an issue's reply draft, for you to post, and the reviewer's check of it against the run |
 | `component_issue.md` | an issue drafted for the AMD component a root cause is in (aiter, MoRI, ROCm, the ROCm build of PyTorch), for you to file in its repository |
 | `knowledge_pr.md`, `knowledge.patch` | the description of the curator's pull request to InferPilot's repository, and its change, which `scripts/propose_knowledge.py --patch` proposes later from any checkout |
-| `daily_report.md`, `task_queue.md`, `model_support.json` | a scan's daily report, shared as an issue or for you to share (below); the ranked tasks with local detail, each with the definition that starts it, next to what each source found (`<source>.json`); the model support dashboard as the scan leaves it, with the leads it listed and what was decided for each |
+| `scan_log.md`, `task_queue.md`, `model_support.json` | a scan's log, shared as an issue or for you to share (below); the ranked tasks with local detail, each with the definition that starts it, next to what each source found (`<source>.json`); the model support dashboard as the scan leaves it, with the leads it listed and what was decided for each |
 
-A scan's `daily_report.md` is written to be shared, and `scripts/daily_report.py check` has made sure
-it names nothing about this machine and carries its model support dashboard. With a `GITHUB_TOKEN` that can write there (step 1) the director
-shares it as an issue in InferPilot's repository titled `InferPilot daily report <date>`, unless that day's
-is there already, and the result names it. Without one, and when that day's is not there yet, run
-`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or open a new
-issue there on GitHub, give it that title and paste the whole file. Run the check on it first when the
-director did not share it: the script does, and by hand no report goes out before it passes. A scan
-whose Dispatch failed shares nothing: the report it left may be partial. Its first line, a hidden marker, lets the next scan, in any container, find it
-there and mark what changed since.
+A scan's `scan_log.md` is written to be shared, and `scripts/scan_log.py check` has made sure
+it names nothing about this machine and carries its model support dashboard. With a `GITHUB_TOKEN` that can open issues there (step 1) the director
+shares it as an issue in InferPilot's repository titled `InferPilot scan log <the scan's start> UTC`, and the result
+names it. Every scan's log is an issue of its own: a scan run again, on the same day or later, opens
+another, and looks at none that is there. Without a token, run
+`python3 scripts/share_scan_log.py exp/scan_<time>/scan_log.md` once the token is set (with
+`--dry-run` it checks the log and shows the issue it would open), or open an issue by hand, titled
+as the log's heading and with the file as its text, once
+`python3 scripts/scan_log.py check exp/scan_<time>/scan_log.md` passes: a director that failed may
+have left a log that names something of this machine. Where the run says that the log may be shared
+already, look at the repository's issues first. Run again for the same file, the script opens no
+second issue: it keeps the one it opened beside the log, in `scan_log.md.issue.json`. A scan
+whose Dispatch failed shares nothing: the log it left may be partial.
 
 Before you push, read every changed line and re-run the PR's tests and measurements yourself, as the
 *Before pushing* section of `validation_report.md` gives them: it takes the machine and checks that
@@ -563,7 +576,7 @@ step 3 too, cloning InferPilot to `/workspace/inferpilot` (pip shows the output 
 | `INFERPILOT_CLAUDE`, `INFERPILOT_CURSOR`, `INFERPILOT_RUNNER`, `INFERPILOT_NODE_VERSION` | bootstrap | unset; `1` as `--claude`, `--cursor` and `--runner` (`0` is off; with neither of the first two, Claude Code); the newest Node.js LTS (`22` for the newest 22.x, or an exact `v22.11.0`) |
 | `INFERPILOT_CLAUDE_BIN`, `INFERPILOT_CURSOR_BIN` | `runtime/run.mjs` | `claude`, `agent` on `PATH`: the CLIs that `--backend claude` and `--backend cursor` run |
 | `INFERPILOT_GIT_NAME`, `INFERPILOT_GIT_EMAIL` | `~/.inferpilot_env`, bootstrap | unset; the identity root commits with in the container |
-| `GITHUB_TOKEN` | `~/.inferpilot_env`, bootstrap, the GitHub scripts | unset; the one GitHub token, strongly recommended (step 1): it reads GitHub's API, and with Contents, Pull requests and Issues read and write on InferPilot's own repository the curator opens its pull request with it and the director shares a scan's daily report |
+| `GITHUB_TOKEN` | `~/.inferpilot_env`, bootstrap, the GitHub scripts | unset; the one GitHub token, strongly recommended (step 1): it reads GitHub's API, and with Contents, Pull requests and Issues read and write on InferPilot's own repository the curator opens its pull request with it and the director shares a scan's log |
 | `LLM_GATEWAY_KEY` | `~/.inferpilot_env`, the container's shell settings | unset; set, Claude Code runs on the AMD LLM gateway unless `ANTHROPIC_BASE_URL` names another |
 | `INFERPILOT_FRAMEWORK_DIR`, `INFERPILOT_FRAMEWORK_REPO` | bootstrap: `--framework-dir`, `--framework-repo` | the image's `/sgl-workspace/sglang`; sglang |
 | `INFERPILOT_SKIP_BOOTSTRAP` | bootstrap | unset; set it to install the package with no side effects (CI, images) |
@@ -614,9 +627,9 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `kernel_backend_command` | `command` back end: shell command with `{task_dir}`, `{out_dir}`, `{gpu_ids}`, `{budget}`; for `geak` it replaces the default command |
 | `kernel_budget` | optimization rounds for the kernel back end (default 6), its `{budget}` |
 | `apply_prs` | `perf`: candidate PRs to apply and A/B. `issue`, `ci`: the open fix PR the run may verify (`#<n>`), or `none`: a pull request runs its author's code on this machine, so the run applies one only when it is named here, whoever wrote it; without it the run asks |
-| `sources`, `since` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`; the start of the window (default: the previous report) |
+| `sources` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`. A scan takes no window of time |
 | `image`, `image_ok` | the image a task must run on (default: the newest daily one of the container's ROCm and GPU; another one stops Setup to ask); `true` runs on the container's image anyway |
-| `rescan`, `upstream_repos` | `scan`: `true` scans again although a report from the last 24 hours exists; more repositories to follow upstream, as `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
+| `upstream_repos` | `scan`: more repositories to follow upstream, as `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
 | `bisect_fixed` | `issue`: `true` bisects between the reporter's commit and main, with the reproduction as the test, when the first fails and the second passes, and names the commit that fixed it |
 | `reported_on` | `issue`: the model and launch configuration the report puts the task's problem on (`DeepSeek-V4.1, --tp-size 8`). A run that finds its problem on another configuration than the one it was set up for stops before Reproduce, and its result gives this to the run after it (`next.rerun_with`; `next.start` for the report's other problems): with no `gpu_ids` given, Setup takes as many GPUs as that configuration needs, and writes the launch for it |
 | `confirm_leads` | default `false`: leads, the problems roles met that are not the task's, are listed in the report with how to reproduce them, and Spinoff runs nothing on the GPUs; `true` checks each on the base commit before the report and drafts an issue for those that show there |
@@ -651,7 +664,7 @@ Every result ends with `next`, what comes after the run, the same for Claude Cod
 runner's log: `say`, a sentence for you; `ask`, questions only you answer; `rerun_with`, the arguments to
 set before running it again with the rest unchanged (answers merge with those already given); `start`, new
 runs it offers, with their arguments: a scan's top tasks, the other problems of an issue's report;
-`user`, what only you do: the push, a reply to post, a daily report the director could not share.
+`user`, what only you do: the push, a reply to post, a scan log the director could not share.
 
 **One task per machine.** A run takes the machine before it creates anything — a lock in `/dev/shm`,
 which every container started with `--ipc=host` shares with the host and no other machine sees — and
@@ -681,8 +694,8 @@ GitHub allows 60 requests an hour and 10 searches a minute per IP address).
 
 | Script | Source of tasks |
 |---|---|
-| `scripts/scan_issues.py` | open AMD issues with linked PRs (and which of them close the issue), replies and the projected 60-day auto-close date |
-| `scripts/scan_ci.py` | the AMD CI on main from its own runs and logs (each failing job: since when, last passed, failed tests, first errors), and the Failure Trackers' clusters |
+| `scripts/scan_issues.py` | open AMD issues with linked PRs (and which of them close the issue), replies and the projected 60-day auto-close date; exit 4, with what it found, where GitHub gave a part of a search that finds the issues |
+| `scripts/scan_ci.py` | the AMD CI on main from its own runs and logs (each failing job: since when, last passed, failed tests, first errors), and the Failure Trackers' clusters; exit 4, with what it read, where that is a part of the CI as it is (a search or a run's jobs GitHub gave in part, a workflow without a run, a job's log or a tracker's state that could not be read) |
 | `scripts/eval_accuracy.sh` | accuracy of a running server through evalscope (the bootstrap installs it), the G2 gate (each set at most 1 point below the baseline): gsm8k on all 1319 questions by default; gpqa_diamond and simple_qa (LLM judge) as well when the task says the change may lose accuracy; other sets by name; every run sampled afresh, never from evalscope's cache; a set where a question got no answer gets no score; keys only from the environment |
 | `scripts/stability.sh` | G3's load, with `stress` on: the run's `client_script` run back to back against one server until `HOURS` have passed (48 for G3; the pass in progress finishes), with one line per pass in `OUT_DIR/stability.jsonl`: the client's exit status and result, and the memory in use on every GPU and on the host. The first pass that fails ends it |
 | `scripts/harness.py` | InferPilot's templates (`templates/harness/`): `show` lists the parameters of the server, performance client and accuracy templates with their defaults; `render` writes the ones a run uses (the server or client a user without a script of their own took, the accuracy script unless the task brings one, Spec's fallback client) with the task's values, then those the feature's source tests with, then for the server the model's sglang cookbook recipe (`--cookbook`), then the defaults, and `harness.json`, where each value came from |
@@ -697,25 +710,24 @@ GitHub allows 60 requests an hour and 10 searches a minute per IP address).
 its owner (in `/workspace` there is nothing to give back); every agent runs it after a git write ([`knowledge/env_hygiene.md`](knowledge/env_hygiene.md)).
 `scripts/check_framework_skills.py --framework-dir <dir>` checks the skills index against a framework
 checkout: skills it names that are gone, and new ones it does not name yet (the scout runs it on every
-scan). `scripts/find_skill.py "<query>"` lists the feature skills whose tags, id or feature name occur
+scan, with `--report`: what it finds is a result there, and the exit code is 0). `scripts/find_skill.py "<query>"` lists the feature skills whose tags, id or feature name occur
 in a request or task title, best match first (the intake and the director run it). `scripts/latest_image.py [--variant rocm10-mi30x]` prints the newest daily sglang image
 (`run_docker.sh` starts from it; the director compares a run's image with it). `scripts/run_lock.py`
-keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/daily_report.py check`
-tells whether a daily report can be made public (no secret, local path, hostname or internal site), names every
-pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; `latest` finds the
-newest report shared in InferPilot's repository, which the next scan, in any container, continues from,
-and `shared` saves the last few as files, for the dashboard to go on from where the newest has none.
-Only an issue opened by an account that can write to the repository counts as a report: anyone can
-open an issue there. None of them posts. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
-InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, unless that day's
-report is there already (the director runs it at the end of a scan whose Dispatch passed).
-`scripts/model_support.py` keeps the model support dashboard: `refresh` starts a scan's from the
-previous report's (else from `knowledge/model_support.json`), gives each pull request a cell cites the
-state GitHub has now, and lists the leads a reader has to decide; `set` records a cell with what
-shows it and `skip` a lead that changes none, and a lead left undecided goes with the report to the
-next scan; `render` writes the dashboard into the daily report, where it is kept: no scan writes
-`knowledge/model_support.json`, its definition and the table the first scan starts from (`save` writes
-that file again as it is kept, after an edit by hand). It posts nothing.
+keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/scan_log.py check`
+tells whether a scan log can be made public (no secret, local path, hostname or internal site), names every
+pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; it posts nothing.
+`scripts/share_scan_log.py` shares a log that passes the check as an issue in
+InferPilot's repository with `GITHUB_TOKEN`, titled with the log's heading (the director runs it at the end of a
+scan whose Dispatch passed): every scan's log is an issue of its own, and no issue that is there is
+looked at. With `--dry-run` it checks the log and shows the issue it would open, and posts nothing.
+`scripts/model_support.py` makes the model support dashboard: `refresh` starts a scan's from the
+repository's table (`knowledge/model_support.json`), gives each pull request a cell cites the
+state GitHub has now, and lists the leads a reader has to decide (exit 4 where it could not read
+all of that); `set` records a cell with what shows it and `skip` a lead that changes none, and a
+lead left undecided is named in the scan log and found again by the next scan; `render` writes the
+dashboard into the scan log. No scan writes `knowledge/model_support.json`, its definition and
+the table every scan starts from (`save` writes that file again as it is kept, after an edit by
+hand). It posts nothing.
 `scripts/propose_knowledge.py` turns the curator's changes under `knowledge/` into a pull request
 from `inferpilot/knowledge/<run>` to main, built on the current main in a throwaway worktree, and then
 restores `knowledge/` in the checkout, so later runs read only merged knowledge.
@@ -788,7 +800,7 @@ inferpilot/
 │   ├── kernels/aklr/skills.md, playbook.md   # AKLR's own docs (index); when a kernel gain lands in AKLR
 │   └── feature_skills/      # validated plans per feature (hisparse-v2 first)
 ├── templates/               # task_definition, feature_spec, design, experiment_ledger, validation_report,
-│                            # pr_body, issue_triage, ci_triage, perf_analysis, task_queue, daily_report,
+│                            # pr_body, issue_triage, ci_triage, perf_analysis, task_queue, scan_log,
 │                            # weekly_release, acceptance
 ├── scripts/                 # task collection, audits, run_docker.sh, latest_image.py, run_lock.py,
 │                            # restore_owner.sh, run_in_tmux.sh

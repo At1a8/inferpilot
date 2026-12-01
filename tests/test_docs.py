@@ -2515,8 +2515,7 @@ class FixAccuracyTest(unittest.TestCase):
                       "a question about the stop itself is overruled by the control file")
         # every result that offers a rerun goes through it: the two written where they arise as well
         for said, why in (("  if (out.rerun_with) stopHandedOn(out.rerun_with);", "a result of nextSteps does not hand the stop on"),
-                          ("rerun_with: stopHandedOn({ answers: { image_ok: true } }) } });", "the image question does not hand the stop on"),
-                          ("rerun_with: stopHandedOn({ answers: { rescan: true } }) } });", "a scan's question does not hand the stop on")):
+                          ("rerun_with: stopHandedOn({ answers: { image_ok: true } }) } });", "the image question does not hand the stop on")):
             self.assertIn(said, src, why)
         self.assertIn("  if (typeof raw.stop_after === 'string' && !raw.stop_after.trim() && !('stop_after' in answers)) given.stop_after = '';", src,
                       "a stop the request's words name comes back over one the caller cleared, or the cleared field beats an answer")

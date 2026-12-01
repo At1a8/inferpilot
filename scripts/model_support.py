@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """The model support dashboard: which sglang features each roadmap model supports, each feature on its own, on NVIDIA
-and on AMD, as the framework's main and its pull requests show (knowledge/model_support.md). A scan brings it up to
-date and its daily report carries it; the next scan, in any container, goes on from that report.
+and on AMD, as the framework's main and its pull requests show (knowledge/model_support.md). Every scan makes it anew
+from the repository's table, and its scan log carries it.
 
-    python3 scripts/model_support.py refresh --previous RUN_DIR/previous_report.md --repo-dir RUN_DIR/main --out RUN_DIR/model_support.json
+    python3 scripts/model_support.py refresh --repo-dir RUN_DIR/main --out RUN_DIR/model_support.json
     python3 scripts/model_support.py set --state RUN_DIR/model_support.json --model Kimi-K3.1 --platform AMD --feature SP \
         --cell "open #52479" --why "it adds the SP path on MI355X, with its test"
     python3 scripts/model_support.py skip --state RUN_DIR/model_support.json --lead L2 L5 --why "about GLM-5.2, which has no row"
-    python3 scripts/model_support.py render --state RUN_DIR/model_support.json --into RUN_DIR/daily_report.md
-    python3 scripts/model_support.py check RUN_DIR/daily_report.md
+    python3 scripts/model_support.py render --state RUN_DIR/model_support.json --into RUN_DIR/scan_log.md
+    python3 scripts/model_support.py check RUN_DIR/scan_log.md
     python3 scripts/model_support.py save
 
-refresh: starts from the newest dashboard there is, the one in the previous report (--previous) or the repository's
-(knowledge/model_support.json), and writes the scan's (--out). It gives every pull request a cell cites as open, draft
+refresh: starts from the repository's table (knowledge/model_support.json), as every scan does, and writes the
+scan's dashboard (--out). (--previous starts it from the dashboard of a report instead, the first one given that has
+one; no scan gives one.) It gives every pull request a cell cites as open, draft
 or closed the state GitHub has now, and lists leads, which only a reader can decide: pull requests opened since then,
 and with --repo-dir (a checkout of the framework at its current main) commits merged since then, whose title names a
 model of the dashboard and a feature of it for a cell that is not supported yet; the features with a refused cell
 whose startup checks changed; the pull requests a cell cites as merged that a commit of main reverts; the features kept
-in another repository, when main pins another commit of it; and the leads the previous report carries, which its scan
-did not decide. Without --repo-dir it reads GitHub only. Where GitHub cannot be read, the cells keep the states they had, and the dashboard
-says so.
+in another repository, when main pins another commit of it; and the leads a report given with --previous carries,
+which its scan did not decide. Without --repo-dir it reads GitHub only. Where GitHub or the checkout cannot be read
+for all of it, the cells keep the states they had, the dashboard says so, and refresh ends with exit 4 after writing
+what it has: the dashboard says what it could not read, and a scan's log carries it so.
+--no-github reads no pull request on purpose, and ends with exit 0.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
 of it (--no-github keeps it as written); one a lead found as a commit of main may be written as on main, and a
@@ -28,20 +31,22 @@ cell now cites, it decides this cell: a lead is decided with the last of the cel
 the report will give it: `was`, as the scan started with it, and `changed`. set, skip and render take the scan's
 dashboard one at a time (a lock file beside it): commands sent together do not overwrite one another.
 skip: leads that change no cell, or whose other cells stay as they are, with why: the lead is decided whole. A lead
-neither set nor skipped is not lost: the report carries it to the next scan, with the cells still to decide.
-render: the dashboard as section 5 of the daily report: what changed since the dashboard the scan started from (the
-previous report's, else the repository's), each platform's counts, the tables, the leads left undecided. --into puts
+neither set nor skipped is not lost: the report names it, and the next scan, which starts from the table again, finds
+it again.
+render: the dashboard as section 5 of the scan log: what changed since the dashboard the scan started from (the
+repository's table), each platform's counts, the tables, the leads left undecided. --into puts
 it in the report, in place of the block between the dashboard's two markers (a report that lost the block gets the
 section back, under its heading or before its Notes), and prints what the report's Summary says of it: `changed`,
 `since` and `counts`; without it the section is printed.
 check: exit 7 when a report has no dashboard that reads back, which a report must have to be shared
-(scripts/daily_report.py check asks the same).
+(scripts/scan_log.py check asks the same).
 save: writes knowledge/model_support.json again as it is kept, a cell on a line, after an edit by hand (a new row or
-column, with its cells). No scan writes that file: the dashboard is kept in the daily reports, and the file is the
-definition and the table the first scan starts from, as does one that has no report to go on from.
+column, with its cells). No scan writes that file: it is the definition, and the table every scan starts from. What
+a scan finds beyond it is in that scan's report, and is found again by the next one until the table has it.
 
 It reads GitHub through _github, which reads GITHUB_TOKEN, and posts nothing. Exit 1 when a file cannot be read or
-written, 2 when set is given a model, platform, feature or cell it cannot read. Standard library only.
+written, 2 when set is given a model, platform, feature or cell it cannot read, 4 when refresh could not read all it
+needs. Standard library only.
 """
 from __future__ import annotations
 
@@ -637,7 +642,7 @@ def against(state: dict) -> str:
 
 
 def render(state: dict, dash: Dashboard) -> str:
-    """Section 5 of the daily report, between the dashboard's two markers: what it is, what changed since the
+    """Section 5 of the scan log, between the dashboard's two markers: what it is, what changed since the
     dashboard the scan started from, each platform's counts, and the tables, which the next scan reads back. It
     takes BLOCK_MAX characters of the report at most, while the tables leave room for that: the cells that changed
     are given with their evidence whole when that fits, else with their pull requests alone, else by name, else
@@ -765,7 +770,7 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
 
 
 def place(report: str, block: str) -> str:
-    """A daily report with the dashboard in it: in place of its block, as the template has one; where the report
+    """A scan log with the dashboard in it: in place of its block, as the template has one; where the report
     lost the block, under its heading for the dashboard, else as section 5 before the Notes, else at its end."""
     if BLOCK.search(report):
         return BLOCK.sub(lambda _m: block, report, count=1)
@@ -1296,10 +1301,13 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     add(commit_leads(dash, commits or []))
     # The commit of each other repository that the framework pins, where the checkout was read: another one than
     # the dashboard was read at is a lead for the features kept there, and the dashboard is as of the new one.
-    pins = {}
+    pins, unpinned = {}, False
     for key, pin in (dash.pins.items() if commits is not None else ()):
         full, new = dash.repos[key], pinned(repo_dir, pin)
         if not new:  # the file moved, or pins it in other words: not the same as a pin that did not move
+            # Nor is the checkout then read for all the dashboard needs: what the features kept in that repository
+            # got or lost is not looked at. The time the commits were read at stays, which refresh ends with exit 4 for.
+            unpinned = True
             state["notes"].append("Where main pins %s could not be read (%s, as `pins` in the table has it): the cells of the "
                                   "features kept there are as of %s, and whether main still pins that commit is to check."
                                   % (full, pin["file"], dash.as_of["commits"].get(full, "")[:10] or "no commit"))
@@ -1349,7 +1357,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             ", ".join(l["ref"] for l in leads[KEPT_LEADS:KEPT_LEADS + 60]), " and %d more" % (more - 60) if more > 60 else ""))
     state["leads"] = [{"id": "L%d" % (n + 1), **l, **({"later": True} if n >= MAX_LEADS else {})} for n, l in enumerate(leads[:KEPT_LEADS])]
     dash.as_of["commits"].update(pins)
-    if commits is not None and not partial:
+    if commits is not None and not partial and not unpinned:
         dash.as_of["commits"][main] = head.stdout.strip()
         dash.as_of["commits_at"] = at or now()
     return read
@@ -1502,7 +1510,7 @@ def held(path: str):
 
 def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: str, text: str, why: str,
              github: bool = True, fetch=None, leads=()) -> dict:
-    """One cell as a reader decided it, with what shows it: a line the daily report gives as it is, so it has a
+    """One cell as a reader decided it, with what shows it: a line the scan log gives as it is, so it has a
     length. Its pull requests take the state GitHub has for them; with github false each is kept as written, whatever
     was read of it before. Of each lead it is given, and of each whose pull request the cell now cites, it decides
     this cell: a lead is decided with the last of the cells it lists, and whole only by skip_leads, so that the
@@ -1514,7 +1522,7 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
             ", ".join(i for i in leads if i not in listed), ", ".join(listed) or "none"))
     why = one_line(why)
     if not why or len(why) > WHY_MAX:
-        raise Unreadable("a cell is set with what shows it, one line of %d characters at most, which the daily report gives as it "
+        raise Unreadable("a cell is set with what shows it, one line of %d characters at most, which the scan log gives as it "
                          "is: this reason %s" % (WHY_MAX, "has %d" % len(why) if why else "is empty"))
     entries, notes, was = parse_cell(text, dash.repos), [], dash.cell(key)
     # The pull requests a lead found on main, as a commit of main in a checkout: main has them, whatever branch GitHub
@@ -1615,12 +1623,12 @@ def worklist(dash: Dashboard, state: dict) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="The model support dashboard of a scan and of its daily report.")
+    ap = argparse.ArgumentParser(description="The model support dashboard of a scan and of its scan log.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("refresh", help="a scan's dashboard: the newest one, its pull requests as GitHub has them, the leads")
     r.add_argument("--previous", nargs="*", default=[], metavar="REPORT",
-                   help="the previous report, RUN_DIR/previous_report.md, when there is one; after it, earlier reports "
-                        "to go on from when that one carries no dashboard that reads")
+                   help="reports to go on from in place of the repository's table: the newest dashboard among them that "
+                        "reads. No scan gives any: every scan starts from the table")
     r.add_argument("--repo-dir", default="", help="a checkout of the framework at its current main, for the commits merged since")
     r.add_argument("--store", default=str(STORE), help="the repository's dashboard (default: knowledge/model_support.json)")
     r.add_argument("--no-github", action="store_true", help="read no pull request: the cells keep the states they have")
@@ -1639,9 +1647,9 @@ def main(argv=None) -> int:
     k.add_argument("--state", required=True)
     k.add_argument("--lead", required=True, nargs="+", help="their ids, as refresh listed them (L1 L2)")
     k.add_argument("--why", required=True, help="one line: why they change nothing")
-    w = sub.add_parser("render", help="the dashboard as section 5 of the daily report")
+    w = sub.add_parser("render", help="the dashboard as section 5 of the scan log")
     w.add_argument("--state", required=True)
-    w.add_argument("--into", default="", help="the daily report whose dashboard block it replaces")
+    w.add_argument("--into", default="", help="the scan log whose dashboard block it replaces")
     c = sub.add_parser("check", help="does a report carry a dashboard that reads back?")
     c.add_argument("file")
     c.add_argument("--store", default=str(STORE))
@@ -1656,6 +1664,15 @@ def main(argv=None) -> int:
             with held(a.out):
                 write_state(a.out, dash, state)
             print(worklist(dash, state))
+            # Read whole: GitHub for every pull request the dashboard cites and for those opened since, and the
+            # checkout, where one was given, for the commits merged since. The time each was read moves on only then
+            # (refresh, find_leads). A dashboard that was not is written with what it has, and says what it lacks.
+            at = dash.as_of.get("at")
+            if not a.no_github and (dash.as_of.get("pulls") != at or (a.repo_dir and dash.as_of.get("commits_at") != at)):
+                print("model_support: NOT COMPLETE: %s could not be read for all the dashboard needs; what it has is in %s. %s"
+                      % ("GitHub" if dash.as_of.get("pulls") != at else "The framework's checkout", a.out,
+                         " ".join(one_line(n) for n in state.get("notes", [])[-2:])), file=sys.stderr)
+                return 4
             return 0
         if a.cmd == "check":
             text = Path(a.file).read_text(encoding="utf-8")
