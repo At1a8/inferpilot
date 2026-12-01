@@ -66,7 +66,10 @@ def main(argv=None) -> int:
     with log:
         # One run at a time for a log, from reading its record to writing it: two that overlap would both find no
         # record, and both post. The lock is on the log itself, and goes when it is closed, or with the process.
-        fcntl.flock(log, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(log, fcntl.LOCK_EX)
+        except OSError as e:  # a file system that locks no file open for reading (NFS): the log is shared all the same
+            print("share_scan_log: no lock on %s (%s): going on without one" % (a.file, e), file=sys.stderr)
         return share(a, log.read())
 
 
