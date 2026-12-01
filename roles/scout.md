@@ -65,15 +65,17 @@ judge.
    source you were asked for whose scan ended well, by its name here (`ci`, `issues`, ...). A source
    whose script does not end with exit 0 (for `upstream`, the framework's or that of one of
    `upstream_repos`) is not collected, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with
-   exit 4 where GitHub answered a search in part, and what they list then is a part of the issues
-   or of the trackers (the searches are under `incomplete`). Go on with the others, leave the source
+   exit 4 where GitHub gave a part of a search that finds the issues or the trackers, and what
+   they list then is a part of them (the searches are under `incomplete`). Go on with the others, leave the source
    out of `sources_collected`, and say what failed in `notes`. A report that lacks a source the
    day's report covers (`ci`, `issues`, `upstream`) is not the day's: the run keeps it a file and
    shares nothing.
    - `ci`: `python3 <inferpilot_dir>/scripts/scan_ci.py --out RUN_DIR/ci.json --md RUN_DIR/ci.md` — the AMD CI
      on main from its own runs and their logs (each failing job, since when, last passed, failed tests,
      first errors), and the Failure Trackers, which can be days behind main.
-   - `issues`: `python3 <inferpilot_dir>/scripts/scan_issues.py --out RUN_DIR/issues.json`.
+   - `issues`: `python3 <inferpilot_dir>/scripts/scan_issues.py --out RUN_DIR/issues.json`. An issue
+     it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that
+     cite it: say in its `evidence` that a linked pull request may be missing.
    - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --since <since>
      --previous RUN_DIR/previous_report.md --out RUN_DIR/upstream.json` — merged PRs, CUDA-first
      features and new CUDA-only gates. With `--previous` the scan goes on from the commit the

@@ -98,39 +98,54 @@ def paginate(path: str, params: dict | None = None, max_pages: int = 20) -> list
     return out
 
 
-# The searches that did not give all there is, with what they gave all the same: GitHub said `incomplete_results`
-# (it stopped looking before it had looked everywhere) each time it was asked, or gave no result at all, or has more
-# results than were read where all were asked for. A script that must have all of them looks here when it is done,
-# and does not pass for one that collected its source (scan_issues.py and scan_ci.py: `incomplete`, exit 4).
+# The searches that did not give all there is, with what they gave all the same: each time it was asked, GitHub
+# said `incomplete_results` (it stopped looking before it had looked everywhere), or gave no result at all, or gave
+# fewer items than it counts (`total_count`) of those that were asked for. A script that must have all of them
+# looks here when it is done, and does not pass for one that collected its source (scan_issues.py and scan_ci.py:
+# `incomplete`, exit 4).
 INCOMPLETE: list = []
-SEARCH_TRIES = 3  # times a page is asked for while GitHub answers it in part
+SEARCH_TRIES = 3  # times a search is asked while what GitHub gives is a part of it
+
+
+def _search_once(query: str, per_page: int, max_pages: int, whole: bool) -> tuple:
+    """One reading of a search, page by page: (its items, each once; how many GitHub counts; whether they are all
+    that was asked for; whether asking again can give more)."""
+    out: list = []
+    seen: set = set()
+    partial, total = False, 0
+    for page in range(1, max_pages + 1):
+        d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
+        time.sleep(search_pause())
+        if not isinstance(d, dict):  # no search result at all
+            return out, total, False, True
+        partial = partial or bool(d.get("incomplete_results"))
+        items = d.get("items") or []
+        for item in items:  # a result that moved to the next page between two requests comes twice
+            key = item.get("id", item.get("number")) if isinstance(item, dict) else None
+            if key is None or key not in seen:
+                seen.add(key)
+                out.append(item)
+        counted = d.get("total_count")
+        total = max(total, counted if isinstance(counted, int) else 0)
+        if not items or page * per_page >= total:
+            break
+    # What was asked for: all that GitHub counts, or as many of them as the pages asked for hold. However the
+    # reading stopped (a short page, an empty one, the last page), fewer items than that are a part.
+    wanted = total if whole else min(total, max_pages * per_page)
+    return out, total, not partial and len(out) >= wanted, not (whole and total > max_pages * per_page)
 
 
 def search_issues(query: str, per_page: int = 100, max_pages: int = 10, whole: bool = True) -> list:
-    """All items of an issue/PR search (GitHub caps search results at 1000), or its first `max_pages` pages for a
-    caller that wants the best matches and not all of them (`whole=False`). A search that did not give all there
-    is goes into INCOMPLETE."""
-    out: list = []
-    partial, total = False, 0
-    for page in range(1, max_pages + 1):
-        for _ in range(SEARCH_TRIES):
-            d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
-            time.sleep(search_pause())
-            if not (isinstance(d, dict) and d.get("incomplete_results")):
-                break
-        else:
-            partial = True  # in part every time: what it gave is taken, and said to be a part
-        if not isinstance(d, dict):
-            partial = True  # no search result at all
+    """The items of an issue/PR search, each once: all of them (GitHub caps search results at 1000), or its first
+    `max_pages` pages for a caller that wants the best matches and not all of them (`whole=False`). A search that
+    gives a part of what was asked for is asked again, SEARCH_TRIES times in all, from its first page: the pages
+    of one reading belong together. One that stays a part goes into INCOMPLETE, with what it gave last; so does
+    one with more results than the pages hold where all were asked for, which no asking again changes."""
+    for _ in range(SEARCH_TRIES):
+        out, total, complete, again = _search_once(query, per_page, max_pages, whole)
+        if complete or not again:
             break
-        items = d.get("items") or []
-        out.extend(items)
-        total = d.get("total_count", 0)
-        if not items or page * per_page >= total:
-            break
-    else:
-        partial = partial or (whole and max_pages * per_page < total)  # more than the pages read
-    if partial and query not in INCOMPLETE:
+    if not complete and query not in INCOMPLETE:
         INCOMPLETE.append(query)
-        print(f"[github] the search did not give all there is: {query}", file=sys.stderr)
+        print(f"[github] the search did not give all there is ({len(out)} of {total}): {query}", file=sys.stderr)
     return out

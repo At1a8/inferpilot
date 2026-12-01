@@ -24,7 +24,10 @@ the branch got since, whenever it was made. The report names that commit in its 
 (`# InferPilot daily report <date> — <framework> main `<sha>``), and for another repository (--name, one of the
 scan's upstream_repos) in its part of section 3 (`### <name> at `<sha>``). Where it names none, or this clone
 has no such commit, or HEAD does not descend from it (the branch was written again), the scan goes by --since
-and says why (`since_because`). `head` is the commit this scan read, which its report names for the next one.
+and says why (`since_because`). `head` is the commit this scan read up to, which its report names for the next
+one: HEAD, or where a --range ends (<from>..<to>, HEAD when <to> is left out; a single commit, itself). A range
+written another way does not say where it ends, and the output then has no `head`: a commit past what was read
+would have the next scan start after changes no scan has seen.
 """
 from __future__ import annotations
 
@@ -206,7 +209,14 @@ def main() -> int:
     if a.previous and a.range:
         ap.error("--previous goes with --since, which it falls back on; --range names the commits itself")
 
-    head = git(a.repo_dir, "rev-parse", "HEAD").stdout.strip()
+    # Where this scan ends, which the next one starts from: HEAD, or the end of the range it was given.
+    upto = "HEAD"
+    if a.range:
+        # <from>..<to>, or one commit and all before it: no name of a commit has two dots in it. Three dots are
+        # another kind of range, and leave a <to> that begins with a dot, which names no commit: no end either.
+        ends = a.range.strip().split("..")
+        upto = ends[0] if len(ends) == 1 else (ends[1] or "HEAD") if len(ends) == 2 and ends[0] else ""
+    head = git(a.repo_dir, "rev-parse", "--verify", "--quiet", upto + "^{commit}").stdout.strip() if upto else ""
     start, why = "", ""
     if a.previous:
         try:
@@ -220,7 +230,7 @@ def main() -> int:
     rev = [a.range] if a.range else [f"{start}..HEAD"] if start else [f"--since={a.since}"]
     commits = parse_log(git_log(a.repo_dir, rev, a.paths))
     res = {"generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-           "repo_dir": str(a.repo_dir), "head": head,
+           "repo_dir": str(a.repo_dir), **({"head": head} if head else {}),
            "range": a.range or (f"{start[:12]}..{head[:12]}" if start else f"since {a.since}"),
            **({"since_because": why} if a.previous and not start else {}),
            "commits_scanned": len(commits), "amd_commits": sum(c["is_amd"] for c in commits),
@@ -231,6 +241,8 @@ def main() -> int:
     if a.previous:
         print(f"[scan_upstream] from the commit the previous report scanned at, {start[:12]}" if start
               else f"[scan_upstream] by --since {a.since}: {why}", file=sys.stderr)
+    if not head:
+        print(f"[scan_upstream] no `head`: the range {a.range} does not say which commit it ends at (<from>..<to>)", file=sys.stderr)
     print(f"[scan_upstream] {len(commits)} commits, {len(res['candidates'])} candidates -> {a.out}", file=sys.stderr)
     return 0
 

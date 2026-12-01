@@ -5525,7 +5525,9 @@ const scenarios = [
     // A script that wrote something has not collected its source for that: the issues and the trackers come from
     // searches, which GitHub may answer in part, and the scripts then end with exit 4 with what they have.
     check(scout.includes('A source whose script does not end with exit 0')
-      && scout.includes('is not collected, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub answered a search in part'),
+      && scout.includes('is not collected, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub gave a part of a search '
+        + 'that finds the issues or the trackers')
+      && scout.includes('An issue it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that cite it'),
     'roles/scout.md does not say that a script that fails did not collect its source, whatever it wrote');
     // The upstream scan goes on from the commit the previous report scanned at, not from a time: a commit made
     // before the previous scan and merged after it is in no window of time. The caller's own window is the caller's.

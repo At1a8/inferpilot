@@ -1380,6 +1380,30 @@ class ShareDailyReportTest(unittest.TestCase):
                                       r"--repo At1a8/inferpilot --dry-run\n$")
         # The command that shares is not kept from it: its token's account is asked what it may do before a new issue.
         self.assertEqual(self.share(unsaid=True)[0], 0)
+        # What it says to replace is what the command would write to: it takes the look the command takes at the
+        # issue just before it writes. The reports were looked through a moment ago, and the issue may have the
+        # report of a later scan since, say what this report says, or be no report of the day any more.
+        issue = "/repos/At1a8/inferpilot/issues/5"
+        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"])
+        self.assertEqual((rc, json.loads(out)["replaces"], self.reads, self.updated), (0, day["url"], [issue], []))
+        mine = self.started("2026-11-23 09:17:06")
+        rc, out, err, posted = self.share(body=mine, shared=day, flags=["--dry-run"], others=[self.started("2026-11-23 09:30:00", "later\n")])
+        self.assertEqual((rc, json.loads(out)["action"], "would" in out, self.updated), (0, "newer", False, []))
+        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], others=[self.REPORT])
+        self.assertEqual((rc, json.loads(out)["action"], "would" in out), (0, "exists", False))
+        for becomes in ({"title": daily_report.title("2026-11-24")}, {"body": "Notes of a meeting, put here by hand."}):
+            rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], becomes=becomes)
+            self.assertEqual((rc, out, self.updated), (1, "", []), becomes)
+            self.assertIn("%s is no longer the report of 2026-11-23" % day["url"], err)
+            self.assertRegex(err, r"Write nothing to it by hand; ask again, which looks for that day's report anew: python3 .*"
+                                  r"daily_report\.md --repo At1a8/inferpilot --dry-run\n$")
+        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], unread=share_daily_report.urllib.error.URLError("down"))
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("that day's issue cannot be read (", err)
+        self.assertIn("Write nothing by hand on this answer; ask again: python3 ", err)
+        # (a new issue is said where the day has none: there is no issue to look at again)
+        self.assertEqual(self.share(flags=["--dry-run"])[0], 0)
+        self.assertEqual(self.reads, [])
         # Without a token GitHub answers a few requests an hour: a look it refuses says what is enough for it.
         limited = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "rate limit exceeded", {}, None)
         for token, hint in (("", True), ("t", False)):
@@ -5340,20 +5364,42 @@ class ScanIssuesTest(unittest.TestCase):
                 found = gh.search_issues("is:open AMD in:title", **kwargs)
             return [i["number"] for i in found], get.call_count, list(noted)
 
+        Q, tries = ["is:open AMD in:title"], gh.SEARCH_TRIES
         self.assertEqual(search([page([1, 2])]), ([1, 2], 1, []), "all of it, in one answer")
         # in part once, then whole: the whole answer is what counts, and nothing is noted
         self.assertEqual(search([page([1], part=True), page([1, 2])]), ([1, 2], 2, []))
         # in part every time it is asked: what it gave last is taken, and the search is noted
-        self.assertEqual(search([page([1], part=True)] * gh.SEARCH_TRIES), ([1], gh.SEARCH_TRIES, ["is:open AMD in:title"]))
-        # the second page in part: the first is not asked for again
-        self.assertEqual(search([page([1, 2], total=3), page([3], total=3, part=True), page([3], total=3)], per_page=2), ([1, 2, 3], 3, []))
+        self.assertEqual(search([page([1], part=True)] * tries), ([1], tries, Q))
+        # the second page in part: the search is read again from its first page, since the pages of one reading belong together
+        self.assertEqual(search([page([1, 2], total=3), page([3], total=3, part=True), page([1, 2], total=3), page([3], total=3)], per_page=2),
+                         ([1, 2, 3], 4, []))
         # no search result at all
-        self.assertEqual(search([["not", "a", "result"]]), ([], 1, ["is:open AMD in:title"]))
-        # more results than the pages that are read: a part where all were asked for, the best matches where not
-        self.assertEqual(search([page([1, 2], total=9), page([3, 4], total=9)], per_page=2, max_pages=2), ([1, 2, 3, 4], 2, ["is:open AMD in:title"]))
+        self.assertEqual(search([["not", "a", "result"]] * tries), ([], tries, Q))
+        self.assertEqual(search([["not", "a", "result"], page([1, 2])]), ([1, 2], 2, []))
+        # more results than the pages that are read: a part where all were asked for, which no asking again changes,
+        # and the best matches where they were asked for
+        self.assertEqual(search([page([1, 2], total=9), page([3, 4], total=9)], per_page=2, max_pages=2), ([1, 2, 3, 4], 2, Q))
         self.assertEqual(search([page([1, 2], total=9)], per_page=2, max_pages=1, whole=False), ([1, 2], 1, []))
-        self.assertEqual(search([page([1, 2], total=9, part=True)] * gh.SEARCH_TRIES, per_page=2, max_pages=1, whole=False)[2],
-                         ["is:open AMD in:title"], "the best matches of a search in part are a part of them")
+        # Fewer items than GitHub counts, however the reading stopped: a short page, an empty one. GitHub does not
+        # always say `incomplete_results` for those.
+        self.assertEqual(search([page([1], total=3)] * tries), ([1], tries, Q), "one item of three, and no more pages to ask for")
+        self.assertEqual(search([page([1, 2], total=5), page([], total=5)] * tries, per_page=2), ([1, 2], 2 * tries, Q), "an empty page before the end")
+        self.assertEqual(search([page([1, 2], total=4), page([3], total=4)] * tries, per_page=2), ([1, 2, 3], 2 * tries, Q), "a short last page")
+        self.assertEqual(search([page([1], total=3), page([1, 2, 3], total=3)]), ([1, 2, 3], 2, []), "all of them the second time")
+        self.assertEqual(search([page([1], total=9)] * tries, per_page=2, max_pages=1, whole=False), ([1], tries, Q),
+                         "fewer of the best matches than the page asked for holds")
+        self.assertEqual(search([page([], total=0)]), ([], 1, []), "nothing found is all of nothing")
+        self.assertEqual(search([page([1], total=1)], per_page=2, max_pages=1, whole=False), ([1], 1, []), "the one match there is, is the best matches")
+        # A result that moved to the next page between two requests comes twice, and stands for no other one.
+        self.assertEqual(search([page([1, 2], total=4), page([2, 3], total=4)] * tries, per_page=2), ([1, 2, 3], 2 * tries, Q))
+        self.assertEqual(search([page([1, 2], total=3), page([2, 3], total=3)], per_page=2), ([1, 2, 3], 2, []))
+        # (the count GitHub gives may grow while the pages are read: the largest is what there is)
+        self.assertEqual(search([page([1, 2], total=3), page([3], total=4)] * tries, per_page=2), ([1, 2, 3], 2 * tries, Q))
+        # (or shrink, as when an issue is closed between two requests: the search is read again, and is whole then)
+        self.assertEqual(search([page([1, 2], total=4), page([3], total=3), page([1, 2], total=3), page([3], total=3)], per_page=2),
+                         ([1, 2, 3], 4, []))
+        self.assertEqual(search([page([1, 2], total=9, part=True)] * tries, per_page=2, max_pages=1, whole=False)[2], Q,
+                         "the best matches of a search in part are a part of them")
         # (the linked pull requests of an issue are its best matches)
         with mock.patch.object(gh, "search_issues", return_value=[]) as s:
             scan_issues.linked_prs("sgl-project/sglang", 43526)
@@ -5362,34 +5408,48 @@ class ScanIssuesTest(unittest.TestCase):
     def test_the_issues_of_a_search_in_part_are_not_the_open_issues(self):
         """A scan takes what scan_issues.py lists for the open AMD issues, and shares a report of them. A list from
         a search GitHub answered in part is written all the same, says so, and ends with exit 4: a script that
-        fails did not collect its source (roles/scout.md)."""
+        fails did not collect its source (roles/scout.md). The search for an issue's linked pull requests is
+        another matter: the issue is there whatever it gave, so a part of them is marked on the issue and said,
+        and the list is the list of the open issues all the same."""
         gh = scan_issues.gh
         issue = {"number": 7, "title": "[Bug] GLM 5.3 segfault on MI300", "html_url": "https://x/7", "user": {"login": "rep"},
                  "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z", "comments": 0, "labels": [], "body": "b"}
+        other = {**issue, "number": 8, "title": "[Bug] ROCm: hang at TP8", "html_url": "https://x/8"}
+        rocm = "repo:sgl-project/sglang is:issue is:open ROCm in:title"
 
-        def in_part(query, **kwargs):
-            if "ROCm" in query:
-                gh.INCOMPLETE.append(query)
-            return [issue] if "AMD" in query else []
+        def searches(in_part):
+            def search(query, **kwargs):
+                if any(word in query for word in in_part):
+                    gh.INCOMPLETE.append(query)
+                return [issue] if "is:issue" in query and "AMD in:title" in query else [other] if query == rocm else []
+            return search
 
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "issues.json"
-            for search, want, noted in ((in_part, 4, ["repo:sgl-project/sglang is:issue is:open ROCm in:title"]),
-                                        (lambda query, **kwargs: [issue] if "AMD" in query else [], 0, [])):
-                with mock.patch.object(gh, "search_issues", side_effect=search), mock.patch.object(gh, "INCOMPLETE", []), \
-                        mock.patch.object(scan_issues, "linked_prs", return_value=[]), \
-                        mock.patch.object(sys, "argv", ["scan_issues.py", "--out", str(out)]), redirect_stderr(io.StringIO()) as err:
-                    self.assertEqual(scan_issues.main(), want)
+        def scan(in_part, *args):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "issues.json"
+                with mock.patch.object(gh, "search_issues", side_effect=searches(in_part)), mock.patch.object(gh, "INCOMPLETE", []), \
+                        mock.patch.object(gh, "get", return_value=issue), \
+                        mock.patch.object(sys, "argv", ["scan_issues.py", "--out", str(out), *args]), redirect_stderr(io.StringIO()) as err:
+                    rc = scan_issues.main()
                 wrote = json.loads(out.read_text())
-                self.assertEqual(([i["number"] for i in wrote["issues"]], wrote["incomplete"]), ([7], noted), "what was found is written")
-                self.assertEqual("NOT COMPLETE" in err.getvalue(), bool(noted))
-            # One issue is read by its number: it is there whole, and only its linked pull requests come from a search.
-            with mock.patch.object(gh, "get", return_value=issue), mock.patch.object(gh, "INCOMPLETE", ["repo:x is:pr 7 in:title,body"]), \
-                    mock.patch.object(scan_issues, "linked_prs", return_value=[]), \
-                    mock.patch.object(sys, "argv", ["scan_issues.py", "--issue", "7", "--out", str(out)]), redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(scan_issues.main(), 0)
-            self.assertEqual(json.loads(out.read_text())["incomplete"], ["repo:x is:pr 7 in:title,body"])
-            self.assertIn("the linked PRs may lack one", err.getvalue())
+            return rc, wrote["incomplete"], {i["number"]: i.get("linked_prs_incomplete", False) for i in wrote["issues"]}, err.getvalue()
+
+        self.assertEqual(scan([])[:3], (0, [], {7: False, 8: False}))
+        # a search that finds the issues, in part: what was found is written, and is not the open issues
+        rc, incomplete, issues, said = scan(["ROCm in:title"])
+        self.assertEqual((rc, incomplete, issues), (4, [rocm], {7: False, 8: False}))
+        self.assertIn("NOT COMPLETE", said)
+        # the search for the pull requests that cite one issue, in part: the issues are all there
+        rc, incomplete, issues, said = scan(["is:pr 8 "])
+        self.assertEqual((rc, incomplete, issues), (0, [], {7: False, 8: True}))
+        self.assertIn("the pull requests that cite #8: the linked PRs listed for them may lack one", said)
+        self.assertNotIn("NOT COMPLETE", said)
+        # both: the issues are a part, and one of those found has a part of its pull requests
+        self.assertEqual(scan(["ROCm in:title", "is:pr 7 "])[:3], (4, [rocm], {7: True, 8: False}))
+        # One issue is read by its number: it is there whole, and only its linked pull requests come from a search.
+        rc, incomplete, issues, said = scan(["is:pr 7 "], "--issue", "7")
+        self.assertEqual((rc, incomplete, issues), (0, [], {7: True}))
+        self.assertIn("the linked PRs listed for them may lack one", said)
 
     def test_cites_issue(self):
         self.assertTrue(scan_issues.cites_issue("Fixes #38849", 38849))
@@ -5611,6 +5671,19 @@ class ScanUpstreamTest(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["scan_upstream.py", "--repo-dir", str(repo), "--out", "x", "--range", "a..b", *report(heading % head)]), \
                     redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 scan_upstream.main()
+            # `head` is the commit the scan read up to, which the report names for the next scan to start from. A
+            # range that ends before HEAD ends there: what main has past it is the next scan's to read.
+            for given, upto, n in (("%s..%s" % (scanned, later), later, 1), ("%s..HEAD" % scanned[:10], head, 2), ("%s.." % scanned, head, 2),
+                                   ("%s..main" % later[:12], head, 1), (later[:12], later, 2), ("main", head, 3)):
+                ranged, said = scan(repo, "--range", given)
+                self.assertEqual((ranged["head"], ranged["commits_scanned"], ranged["range"]), (upto, n, given), given)
+            # (and the next scan, going on from that commit, has what this one did not read)
+            self.assertEqual(scan(repo, *since, *report(heading % later[:10]))[0]["commits_scanned"], 1)
+            # A range written another way does not say where it ends: no commit is given for the next scan.
+            for given in ("%s...%s" % (scanned, head), "..%s" % head):
+                ranged, said = scan(repo, "--range", given)
+                self.assertNotIn("head", ranged, given)
+                self.assertIn("no `head`: the range %s does not say which commit it ends at" % given, said)
         self.assertEqual(scan_upstream.scanned_at("# InferPilot daily report 2026-12-01 — sglang main `64f2f82a2c`\n"), "64f2f82a2c")
         self.assertEqual(scan_upstream.scanned_at("text\n### vllm at `abc1234`: 2 commits\n", "vllm"), "abc1234")
         self.assertEqual(scan_upstream.scanned_at("### vllm-fork at `abc1234`\n### vllm: 2 commits since `abc1234`\n", "vllm"), "",

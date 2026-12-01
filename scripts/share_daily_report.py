@@ -338,6 +338,23 @@ def main(argv=None) -> int:
                   "collaborator may do there without a GITHUB_TOKEN whose account can write to it (README step 1). Write "
                   "nothing by hand on this answer; with such a token: %s --dry-run" % (repo, again), file=sys.stderr)
             return 1
+        if replace:
+            # The look the command takes at the issue just before it writes to it (put): the reports were looked
+            # through a moment ago, and the issue may have a later scan's report since, or be no report of the day
+            # any more. Nothing is said to be replaced by hand that the command would leave as it is.
+            try:
+                issue = daily_report.get("/repos/%s/issues/%d" % (repo, replace))
+            except GITHUB_ERRORS as e:
+                print("share_daily_report: that day's issue cannot be read (%s). Write nothing by hand on this answer; ask "
+                      "again: %s --dry-run" % (e, again), file=sys.stderr)
+                return 1
+            if not the_days(issue, date):
+                print("share_daily_report: %s. Write nothing to it by hand; ask again, which looks for that day's report "
+                      "anew: %s --dry-run" % (no_longer(shared.get("url", ""), date), again), file=sys.stderr)
+                return 1
+            why = kept(issue.get("body") or "", body, date)
+            if why:
+                return leave(why, shared.get("url", ""), replace, title)
         print(json.dumps({"dry_run": True, "repo": repo, "title": title, "chars": len(body),
                           "would": "put the report in the place of the text of %s" % shared.get("url", "") if replace
                           else "open a new issue with this title and the report as its text",
