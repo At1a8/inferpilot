@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import time
 import urllib.error
@@ -26,11 +25,6 @@ def search_pause() -> float:
 
 
 def request(url: str, retries: int = 6) -> object:
-    return answer(url, retries)[0]
-
-
-def answer(url: str, retries: int = 6) -> tuple:
-    """(what GitHub answers a URL with, the headers of its answer), after the waits a rate limit asks for."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "inferpilot-scan"}
     tok = _token()
     if tok:
@@ -39,7 +33,7 @@ def answer(url: str, retries: int = 6) -> tuple:
         req = urllib.request.Request(url, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=40) as resp:
-                return json.load(resp), resp.headers
+                return json.load(resp)
         except urllib.error.HTTPError as e:
             if e.code in (403, 429) and attempt < retries - 1:
                 wait = 15 * (attempt + 1)
@@ -89,19 +83,6 @@ def get(path: str, params: dict | None = None) -> object:
     return request(url)
 
 
-def follow(path: str, params: dict | None = None, max_pages: int = 50):
-    """The pages of a listing that GitHub pages by a cursor, not by a number: each as (the page, whether another
-    follows it), `max_pages` of them at most. The next page's address is in the answer's Link header."""
-    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    for _ in range(max_pages):
-        page, headers = answer(url)
-        nxt = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
-        yield page, bool(nxt)
-        if not nxt:
-            return
-        url = nxt.group(1)
-
-
 def paginate(path: str, params: dict | None = None, max_pages: int = 20) -> list:
     out: list = []
     p = dict(params or {})
@@ -117,18 +98,17 @@ def paginate(path: str, params: dict | None = None, max_pages: int = 20) -> list
     return out
 
 
-# The searches that did not give all there is, with what they gave all the same: each time it was asked, GitHub
-# said `incomplete_results` (it stopped looking before it had looked everywhere), or gave no result at all, or gave
-# fewer items than it counts (`total_count`) of those that were asked for. A script that must have all of them
-# looks here when it is done, and does not pass for one that collected its source (scan_issues.py and scan_ci.py:
-# `incomplete`, exit 4).
+# The searches that did not give all there is, with what they gave all the same: GitHub said `incomplete_results`
+# (it stopped looking before it had looked everywhere), or gave no result at all, or gave fewer items than it counts
+# (`total_count`) of those that were asked for. A script that must have all of them looks here when it is done, and
+# does not pass for one that collected its source (scan_issues.py and scan_ci.py: `incomplete`, exit 4).
 INCOMPLETE: list = []
-SEARCH_TRIES = 3  # times a search is asked while what GitHub gives is a part of it
 
 
-def _search_once(query: str, per_page: int, max_pages: int, whole: bool) -> tuple:
-    """One reading of a search, page by page: (its items, each once; how many GitHub counts; whether they are all
-    that was asked for; whether asking again can give more)."""
+def search_issues(query: str, per_page: int = 100, max_pages: int = 10, whole: bool = True) -> list:
+    """The items of an issue/PR search, each once: all of them (GitHub caps search results at 1000), or its first
+    `max_pages` pages for a caller that wants the best matches and not all of them (`whole=False`). A search that
+    gave a part of what was asked for goes into INCOMPLETE, with what it gave."""
     out: list = []
     seen: set = set()
     partial, total = False, 0
@@ -136,7 +116,8 @@ def _search_once(query: str, per_page: int, max_pages: int, whole: bool) -> tupl
         d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
         time.sleep(search_pause())
         if not isinstance(d, dict):  # no search result at all
-            return out, total, False, True
+            partial = True
+            break
         partial = partial or bool(d.get("incomplete_results"))
         items = d.get("items") or []
         for item in items:  # a result that moved to the next page between two requests comes twice
@@ -151,20 +132,7 @@ def _search_once(query: str, per_page: int, max_pages: int, whole: bool) -> tupl
     # What was asked for: all that GitHub counts, or as many of them as the pages asked for hold. However the
     # reading stopped (a short page, an empty one, the last page), fewer items than that are a part.
     wanted = total if whole else min(total, max_pages * per_page)
-    return out, total, not partial and len(out) >= wanted, not (whole and total > max_pages * per_page)
-
-
-def search_issues(query: str, per_page: int = 100, max_pages: int = 10, whole: bool = True) -> list:
-    """The items of an issue/PR search, each once: all of them (GitHub caps search results at 1000), or its first
-    `max_pages` pages for a caller that wants the best matches and not all of them (`whole=False`). A search that
-    gives a part of what was asked for is asked again, SEARCH_TRIES times in all, from its first page: the pages
-    of one reading belong together. One that stays a part goes into INCOMPLETE, with what it gave last; so does
-    one with more results than the pages hold where all were asked for, which no asking again changes."""
-    for _ in range(SEARCH_TRIES):
-        out, total, complete, again = _search_once(query, per_page, max_pages, whole)
-        if complete or not again:
-            break
-    if not complete and query not in INCOMPLETE:
+    if (partial or len(out) < wanted) and query not in INCOMPLETE:
         INCOMPLETE.append(query)
         print(f"[github] the search did not give all there is ({len(out)} of {total}): {query}", file=sys.stderr)
     return out

@@ -324,7 +324,7 @@ def main_status(repo: str, workflows=MAIN_WORKFLOWS, history: int = 10, logs: bo
                 try:
                     entry.update(parse_log(gh.text(f"/repos/{repo}/actions/jobs/{j['id']}/logs")))
                 except Exception as e:  # a log needs a token; the job and its steps are still known
-                    entry["log_error"] = str(e)[:200]
+                    entry["log_error"] = (str(e) or type(e).__name__)[:200]  # (an error may have no words of its own)
             out["failures"].append(entry)
     return out
 

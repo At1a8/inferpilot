@@ -387,7 +387,7 @@ feature's own metric with no value to compare it with is reported, and is not a 
 ## PHASE=report (every mode, every outcome)
 
 Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
-`share_daily_report` and `long_corrected`, and every artifact path produced so far.
+`share_scan_log` and `long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
   When it is not empty, open the report with it: what is left, where, and the command that cleans it.
@@ -396,51 +396,28 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
 - `scan` with `long_corrected` not empty: the dispatcher left these tasks unmarked although their GPU
   hours make them `long` (`knowledge/dispatch.md` §6), and InferPilot offers them as long. Before
   anything is shared, mark each one long in `RUN_DIR/task_queue.md`, `RUN_DIR/queue.json` and
-  `RUN_DIR/daily_report.md`, so the files say what the tasks to start say.
-- `scan` with `share_daily_report` true (its Dispatch passed): share the daily report as an issue in
+  `RUN_DIR/scan_log.md`, so the files say what the tasks to start say.
+- `scan` with `share_scan_log` true (its Dispatch passed): share the scan log as an issue in
   InferPilot's repository (the origin of the InferPilot checkout):
-  `python3 <inferpilot_dir>/scripts/share_daily_report.py RUN_DIR/daily_report.md`. It checks the
-  report once more (exit 3, 4 or 5: fix what it lists, then run it again; exit 7: the report lacks its
-  model support dashboard, or the block was edited and does not read back: write it again with `python3
+  `python3 <inferpilot_dir>/scripts/share_scan_log.py RUN_DIR/scan_log.md`. It checks the log once
+  more (exit 3, 4 or 5: fix what it lists, then run it again; exit 7: the log lacks its model
+  support dashboard, or the block was edited and does not read back: write it again with `python3
   <inferpilot_dir>/scripts/model_support.py render --state RUN_DIR/model_support.json --into
-  RUN_DIR/daily_report.md`, never by hand, then run it again; exit 9: its header does not say when
-  the scan started, without which it could take the place of a later scan's report: the first cell
-  under `Scanned (UTC)` is the time in `RUN_DIR`'s name, as `YYYY-MM-DD HH:MM:SS`; write it there,
-  then run it again). Every scan shares its report, and a day
-  has one, its latest scan's: the script opens the issue `InferPilot daily report <the scan's UTC
-  date>` with the whole file as its body (action `created`), or, where a scan of that day shared one
-  before, puts this report in its place (`updated`: the issue's text is replaced, and GitHub keeps
-  what it said before in the issue's edit history). It leaves the issue as it is where it says the
-  same already (`exists`), and where it holds the report of a scan that started after this one
-  (`newer`: this scan's report stays a file). It prints the issue's URL: return it as
-  `daily_report_url` and the action as `daily_report_action`, and open the report with them.
-  - Exit 2 (no `GITHUB_TOKEN`, or one that cannot write issues there, or whose account cannot write
-    to the repository: an issue of such an account is not taken for the day's report) or 1 (another
-    failure, or a report of a later day is shared already): nothing was posted and `daily_report_url`
-    stays empty. Open the report with where the daily report is and how a human who can write to
-    InferPilot's repository shares it: with the same command once the token is set, which looks at
-    the issues first and leaves alone what is to be left. By hand, only what the command says it
-    would do when it is run with `--dry-run`, which writes nothing and takes the same look: a new
-    issue with that title, its whole file as the body, or the place of the text of the issue it
-    names. Where it says `exists` or `newer` instead, or fails (exit 8, exit 1), nothing is written
-    by hand either.
-  - Exit 6: GitHub did not answer, and whether the report reached the issue cannot be told, because
-    its issues could not be read, or because that day's says something else, is not there yet, or is
-    no longer that day's report: what was sent may be on its way, or another scan's report has come
-    there. `daily_report_url` stays empty, return
-    `daily_report_action: "unknown"`, and the report says so first, so a human looks there, after a
-    few minutes, before sharing it or writing to it again. Do not run the command again for it.
-  - Exit 8: that day's shared report was written with a newer table of the model support dashboard
-    than this checkout has, and this report would put a smaller dashboard in its place. Nothing was
-    posted; `daily_report_url` stays empty, return `daily_report_action: "outdated"`, and open the
-    report with what puts it right: update the InferPilot checkout (`git -C <inferpilot_dir> pull`),
-    then scan again. The report is not to be shared by hand either.
-- `scan` with `share_daily_report` false: share nothing. Either the scan could not collect all it
-  set out to (`stopped_at` is `Collect`): a step still failed after three retries, the phases say
-  which and why, and no daily report was written; open the report with that error, where the log of
-  every attempt is (`RUN_DIR/collect.log`), and that the scan is to be run again. Or its Dispatch
-  failed or timed out, and a daily report it left may be partial: say where it is, if there is one,
-  and that it was not shared.
+  RUN_DIR/scan_log.md`, never by hand, then run it again), then opens an issue titled as the log's
+  heading, `InferPilot scan log <the scan's start> UTC`, with the whole file as its body. Every
+  scan's log is an issue of its own: the script looks at no issue that is there already. It prints
+  the issue's URL: return it as `scan_log_url`, and open the report with it.
+  - Exit 2 (no `GITHUB_TOKEN`, or one that cannot open issues there) or 1 (another failure):
+    `scan_log_url` stays empty. Open the report with where the scan log is and how a human shares
+    it: with the same command once the token is set, or by hand, as a new issue with the log's
+    heading as its title and the whole file as its body. Where the script says that GitHub did not
+    answer, the issue may have been opened all the same: say so first, so that a human looks at the
+    repository's issues before sharing it again, and do not run the command again for it.
+- `scan` with `share_scan_log` false: share nothing. Either the scan could not collect all it set
+  out to (`stopped_at` is `Collect`): a step failed, the phases say which and why, and no scan log
+  was written; open the report with that error, and that the scan is to be run again. Or its
+  Dispatch failed or timed out, and a scan log it left may be partial: say where it is, if there
+  is one, and that it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
   the request, the words it was read from) so a human can check them, and the scripts: which were
   the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's
@@ -554,6 +531,5 @@ Return:
 
 ```json
 {"report_path": "/abs/RUN_DIR/validation_report.md", "summary": "<3-5 sentences>",
- "daily_report_url": "<scan: the issue the daily report is shared in, or empty>",
- "daily_report_action": "<scan: created | updated | exists | newer, as share_daily_report.py printed it; unknown after its exit 6, outdated after its exit 8; else empty>"}
+ "scan_log_url": "<scan: the issue the scan log is shared in, or empty>"}
 ```

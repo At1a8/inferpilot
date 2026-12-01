@@ -11,8 +11,8 @@ repository; roles read them from the task worktree. This reports the drift:
 
 Exit code 1 when a named skill is missing: a check, for whoever keeps the index. With --report the drift is a
 result like any other and the exit code is 0 whatever was found, for a caller that collects the report and takes
-any other exit code for a step that failed (a scan: scripts/retry.py). A checkout or an index that cannot be read
-ends with an error either way. Standard library only.
+any other exit code for a step that failed (a scan). A checkout or an index that cannot be read ends with an error
+either way. Standard library only.
 """
 from __future__ import annotations
 

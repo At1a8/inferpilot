@@ -124,10 +124,10 @@ class FeatureMetricTest(unittest.TestCase):
 
 
 class ScanTemplatesTest(unittest.TestCase):
-    """templates/daily_report.md and templates/task_queue.md, which the dispatcher fills."""
+    """templates/scan_log.md and templates/task_queue.md, which the dispatcher fills."""
 
     def test_an_effort_cell_says_where_its_numbers_go(self):
-        for name in ("daily_report.md", "task_queue.md"):
+        for name in ("scan_log.md", "task_queue.md"):
             text = (ROOT / "templates" / name).read_text(encoding="utf-8")
             units = list(re.finditer(r"\b(?:agent|GPU) h\b", text))
             self.assertTrue(units, name)
@@ -156,23 +156,20 @@ class ScanTemplatesTest(unittest.TestCase):
         self.assertTrue(found["inferpilot.js"], "inferpilot.js has no LONG_GPU_H")
         self.assertEqual(len(set.union(*found.values())), 1, found)
 
-    def test_every_daily_report_carries_the_model_support_dashboard(self):
-        """Section 5 of the daily report is the model support dashboard, a block scripts/model_support.py fills and
-        the check reads back. The scout makes it anew from the repository's table, the dispatcher has it written into
-        the report, and the director writes it again where the check finds none: each with commands and flags the
-        script takes. No role writes the repository's table, and none reads an earlier report's dashboard."""
-        template = (ROOT / "templates" / "daily_report.md").read_text(encoding="utf-8")
+    def test_every_scan_log_carries_the_model_support_dashboard(self):
+        """Section 5 of the scan log is the model support dashboard, a block scripts/model_support.py fills. The
+        scout makes it, the dispatcher has it written into the log, and the director writes it again where the
+        check finds none: each with commands and flags the script takes. No role writes the repository's table."""
+        template = (ROOT / "templates" / "scan_log.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"^## (.+)$", template, re.M)[-3:], ["4. Suggested tasks", "5. Model support dashboard", "Notes"])
         section = template.split("## 5. Model support dashboard", 1)[1].split("\n## ", 1)[0]
         self.assertTrue(model_support.BLOCK.search(section), "the section has no block for the script to fill")
         self.assertIn("not filled in", model_support.problem(template), "the template's block passes for no dashboard")
         self.assertRegex(template.split("## Summary", 1)[1].split("\n## ", 1)[0], r"(?m)^- \*\*Model support:\*\* .*\(section 5\)")
-        # A scan counts what differs against the repository's table, which it started from: the Summary's line
-        # takes that from the script, as section 5 says it, and not from the template.
+        # The Summary's line takes what the cells changed since from the script, as section 5 says it, and not from the template.
         line = re.search(r"(?m)^- \*\*Model support:\*\* .*$", template).group(0)
         self.assertIn("`since`", line)
-        self.assertNotIn("previous report", template, "the report is compared with no earlier one")
-        self.assertNotIn("*new*", template.split("## 5. Model support dashboard", 1)[0], "and marks nothing as new")
+        self.assertNotIn("changed since the previous report (", line)
         flags = argparse_flags(ROOT / "scripts" / "model_support.py")
         for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("render",)), ("director", ("render",))):
             text = " ".join((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8").split())
@@ -182,7 +179,7 @@ class ScanTemplatesTest(unittest.TestCase):
                                 "roles/%s.md does not give the %s command" % (role, command))
             for g in given:
                 self.assertLessEqual(set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", g)), flags, "roles/%s.md: %s" % (role, g))
-        # A change to the table shows in that day's report and nowhere else: `save` is for an edit by hand, no role
+        # A change to the table shows in a scan's log and nowhere else: `save` is for an edit by hand, no role
         # is given it, and the curator, who alone changes knowledge/, opens no pull request for the table.
         for role in sorted(p.stem for p in (ROOT / "roles").glob("*.md")):
             self.assertNotRegex((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8"), r"model_support\.py\s+save",
@@ -190,17 +187,8 @@ class ScanTemplatesTest(unittest.TestCase):
         self.assertNotIn("model_support", (ROOT / "roles" / "curator.md").read_text(encoding="utf-8"),
                          "the curator has a part in the dashboard: it would propose the table as a pull request")
         scout = " ".join((ROOT / "roles" / "scout.md").read_text(encoding="utf-8").split())
-        self.assertIn("refresh --repo-dir <main> --out RUN_DIR/model_support.json", scout)
-        # Every scan makes the dashboard from the repository's table, the same in every container and whatever was
-        # scanned before: nothing an earlier scan left is read for it, in the container or among the shared reports.
-        self.assertIn("starts from the repository's table, as every scan does (no earlier scan's dashboard is read", scout)
-        self.assertIn("it reads no report, no queue and no dashboard, neither under `exp_root` nor among the issues of InferPilot's "
-                      "repository", scout)
         dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
-        for name, text in (("scout", scout), ("dispatcher", dispatcher)):
-            self.assertNotIn("--previous", text, "roles/%s.md has the dashboard go on from a report" % name)
-            self.assertNotIn("previous_report", text, "roles/%s.md reads a report that was shared before" % name)
-        self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/daily_report.md", dispatcher)
+        self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/scan_log.md", dispatcher)
         self.assertIn("`since`", dispatcher, "the dispatcher is not told where the Summary's line takes what the cells changed since")
         # The reason a cell is set with goes into the report as it is: its length is one number, where it is written.
         length = "%d characters at most" % model_support.WHY_MAX
@@ -238,7 +226,7 @@ class ScanTemplatesTest(unittest.TestCase):
                       model_support.REFUSED + ":", model_support.NA + ":", "Empty:", model_support.NEW + ":"):
             self.assertIn(entry, legend)
         self.assertIn("a scan is given %d." % model_support.MAX_LEADS, " ".join(doc.split()), "the leads a scan is given")
-        self.assertIn("A dashboard keeps %d, as many as a report has room for" % model_support.KEPT_LEADS, " ".join(doc.split()), "the leads it keeps")
+        self.assertIn("A dashboard keeps %d," % model_support.KEPT_LEADS, " ".join(doc.split()), "the leads it keeps")
 
 
 class WeeklyReleaseTest(unittest.TestCase):

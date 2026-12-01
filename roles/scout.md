@@ -9,46 +9,36 @@ Read: `knowledge/dispatch.md`, `knowledge/issue_triage.md` §1, `knowledge/ci_tr
 
 Inputs: `sources` (`ci`, `issues` and `upstream`, which every scan collects, and `hardware`, `perf`
 where the caller added them), `framework_dir`, `upstream_repos` (more repositories to follow
-upstream, e.g. `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`),
-`collect_seconds` (the time the collecting commands have between them, half of yours; 0 when you
-have no limit, and then they have none: `DEADLINE` is empty).
+upstream, e.g. `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`).
 
 Every scan is a scan of its own, and looks at the community as it is now. It scans whatever was
 scanned before, an hour ago or on this very day, here or in another container: it asks nobody
-whether to, and skips nothing for a report that is there already. And it starts from nothing an earlier scan left: it reads no report,
-no queue and no dashboard, neither under `exp_root` nor among the issues of InferPilot's repository,
-it takes no window of time from its caller, and it marks nothing as new or as seen before. The same
-scan gives the same report in any container. Two scans of a day give two reports of the same things,
-and where the first is shared the second takes its place (the director shares it so).
+whether to, and skips nothing for a scan log that is there already. And it starts from nothing an
+earlier scan left: it reads no scan log, no queue and no dashboard, neither under `exp_root` nor
+among the issues of InferPilot's repository, it takes no window of time from its caller, and it
+marks nothing as new or as seen before. The same scan gives the same log in any container, and
+every scan's log is shared as an issue of its own.
 
-**All of it, or no report.** What a scan sets out to collect, it collects. Run each command that
-collects (the fetch of step 2, every script of step 3 with the clone or fetch of each of
-`upstream_repos`, and `refresh` in step 4) through `python3 <inferpilot_dir>/scripts/retry.py --name
-<step> --log RUN_DIR/collect.log --deadline "$DEADLINE" -- <the command>`: it says a failure in the
-log and on stderr and runs the command again, three more times at most (an attempt still running
-after half an hour is stopped with what it started, and has failed). `DEADLINE` is one time for all
-of them, set once when the scan starts (step 1): no attempt is begun at it or runs past it, so that
-a step that gave out is yours to report while you still have time to answer. A step ends well with
-exit 0 and in no other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4
-where GitHub gave a part of a search or of a run's jobs, or a failing job's log or a tracker's state
-could not be read, `scan_upstream.py` with exit 1 where what main got in those days cannot be
-established, and `model_support.py refresh` with exit 4 where it could not read all the dashboard
-needs. When a step still fails after its retries, collect no further: `failed` is the last line
-`retry.py` wrote (which step, after how many retries, and why), `collected` names the steps that did
-end well, and you do step 6 and return. The run ends there with that error. Nothing is written from
-a part of what the scan set out to read, and nothing is passed over in silence.
+**All of it, or no scan log.** What a scan sets out to collect, it collects. Run each command that
+collects once (the fetch of step 2, every script of step 3 with the clone or fetch of each of
+`upstream_repos`, and `refresh` in step 4). A step ends well with exit 0 and in no other way,
+whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub gave a part of a
+search or of a run's jobs, or a failing job's log or a tracker's state could not be read (a log
+needs `GITHUB_TOKEN`), and `model_support.py refresh` with exit 4 where it could not read all the
+dashboard needs. When a step fails, do not run it again and collect no further: `failed` names the
+step, its exit code and the last line it wrote on stderr, `collected` names the steps that did end
+well, and you do step 6 and return. The run ends there with that error. Nothing is written from a
+part of what the scan set out to read, and nothing is passed over in silence.
 
 1. Choose `RUN_DIR=<exp_root>/scan_<time>`, `<time>` from one reading of the clock, `date -u
-   +%Y%m%d-%H%M%SZ` (UTC): when the scan started, which its report is dated and timed with. Take the
-   machine first — one InferPilot task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py
-   acquire --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means
-   another task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`,
-   `candidates_path: ""`, `collected: []`, with the holder in `notes`. Otherwise create `RUN_DIR`,
-   set the collection's deadline,
-   `DEADLINE=$(date -u -d "+<collect_seconds> seconds" +%Y-%m-%dT%H:%M:%SZ)` (`DEADLINE=""` when
-   `collect_seconds` is 0: an empty one is none), and record the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
-   <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code and GitHub, so an older image does
-   not stop it.
+   +%Y%m%d-%H%M%SZ` (UTC): when the scan started, which its log is titled with. Take the machine
+   first — one InferPilot task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire
+   --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another
+   task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`,
+   `collected: []`, with the holder in `notes`. Otherwise create `RUN_DIR`, and record the image the
+   scan runs on, which the log names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
+   <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A
+   scan reads code and GitHub, so an older image does not stop it.
 2. **Current main** (step `main`). Read the framework as it is upstream now, not as `framework_dir`
    happens to be checked out: it may be on a task's branch, or still at the image's commit. `git -C
    <framework_dir> fetch origin`, then `scripts/restore_owner.sh <framework_dir>/.git`, then a
@@ -64,28 +54,22 @@ a part of what the scan set out to read, and nothing is passed over in silence.
    - `issues`: `python3 <inferpilot_dir>/scripts/scan_issues.py --out RUN_DIR/issues.json`. An issue
      it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that
      cite it: say in its `evidence` that a linked pull request may be missing.
-   - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --days 7
-     --fresh <collect_seconds> --out RUN_DIR/upstream.json` — what main got in the last 7 days,
-     whenever it was made, by GitHub's record of the branch's updates, up to the commit `<main>` is
-     at (exit 1 where that record cannot be read, or the checkout is not at a commit main was at in
-     those days, is behind main by more than the scan can have taken (`--fresh`; 0 bounds
-     nothing), lacks the commit the week starts at, or has a history cut short):
-     merged PRs, CUDA-first features and new CUDA-only gates. What main got after the commit of step
-     2 is a later scan's; the output's `range` counts those updates. For each of `upstream_repos`,
-     keep a blobless clone at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>`
-     when missing, else `git fetch origin`; never with `--depth`, which cuts the history short),
-     check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json` the same way.
-     `upstream` is collected when the framework's scan and each of these ended well.
+   - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --since
+     "7 days ago" --out RUN_DIR/upstream.json` — the commits of the last 7 days on main: merged
+     PRs, CUDA-first features and new CUDA-only gates. For each of `upstream_repos`, keep a blobless
+     clone at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>` when missing, else
+     `git fetch origin`), check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json`
+     the same way. `upstream` is collected when the framework's scan and each of these ended well.
    - `hardware`: `python3 <inferpilot_dir>/scripts/audit_platform_gates.py <main>/python --out RUN_DIR/gates.json`
      — gates a new architecture (e.g. gfx1250) must be re-checked against.
    - `perf`: `python3 <inferpilot_dir>/scripts/audit_host_syncs.py <attention backends and model runner under <main>> --out RUN_DIR/syncs.json`
      — leads only; a profile must confirm them.
    - always: `python3 <inferpilot_dir>/scripts/check_framework_skills.py --framework-dir <main> --out
      RUN_DIR/skills.json --report` — framework skills that InferPilot's index names but the framework
-     dropped, and new ones it does not name yet; the report lists them for the curator, they are not
-     tasks. (`--report`: what it finds is its result, and it ends with exit 0 whatever that is.)
+     dropped, and new ones it does not name yet; the run's report lists them for the curator, they
+     are not tasks. (`--report`: what it finds is its result, and it ends with exit 0 whatever that is.)
 4. **Model support dashboard** (step `dashboard`), in every scan (`knowledge/model_support.md`): which
-   sglang features each roadmap model supports, on NVIDIA and on AMD, which every daily report
+   sglang features each roadmap model supports, on NVIDIA and on AMD, which every scan log
    carries. `python3 <inferpilot_dir>/scripts/model_support.py refresh --repo-dir <main> --out
    RUN_DIR/model_support.json` starts from the repository's table, as every scan does (no earlier
    scan's dashboard is read, and what an earlier scan decided is decided again), gives each pull
@@ -118,13 +102,13 @@ a part of what the scan set out to read, and nothing is passed over in silence.
      lead is decided with the last of the cells it lists, so read each of them; where the others stay
      as they are, `skip` the lead, which decides it whole. It gives each pull request the state GitHub
      has, says what it cannot read and refuses a number that is no pull request there (exit 2), and
-     prints the cell as the report will give it (`was`: as the scan started with it) and the leads
+     prints the cell as the scan log will give it (`was`: as the scan started with it) and the leads
      still to decide. The commands take the dashboard one at a time: several sent at once each wait
-     for the one before. The reason goes into the daily report as it is, which is public and has a
+     for the one before. The reason goes into the scan log as it is, which is public and has a
      length: 400 characters at most, and a file by its path in the repository, never by a local one.
    - A lead that changes no cell: `python3 <inferpilot_dir>/scripts/model_support.py skip --state
      RUN_DIR/model_support.json --lead <id> [<id> ...] --why '<one line: why>'`.
-   - A lead you neither set nor skipped is not lost: the report names it, and the next scan, which
+   - A lead you neither set nor skipped is not lost: the scan log names it, and the next scan, which
      starts from the table again, lists it again. Leave it so rather than decide it unread, when
      there are more than a scan has time for (about 20).
    - Change no cell without evidence you can name, and none by editing the file. Run nothing on a GPU
@@ -140,6 +124,6 @@ Return:
 {"lock": "acquired | busy", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
  "collected": ["<each step that ended well: ci, issues, upstream, dashboard, and hardware, perf where asked>"],
- "failed": "<the last line retry.py wrote for the step that gave out after its retries, or empty>",
- "notes": "<what the report's Notes should say of the collection, or empty>"}
+ "failed": "<the step that failed, its exit code and the last line it wrote on stderr, or empty>",
+ "notes": "<what the scan log's Notes should say of the collection, or empty>"}
 ```

@@ -2,7 +2,7 @@
 
 One row per model and platform, one column per feature, and in each cell what sglang's main and its pull
 requests show for that model with that feature. Read this in `mode=scan`: the scout makes the dashboard
-anew from the repository's table (Collect), and the dispatcher puts it in the daily report (Dispatch).
+anew from the repository's table (Collect), and the dispatcher puts it in the scan log (Dispatch).
 No scan goes on from an earlier one's. It started as InferPilot's issue #72.
 
 It is the first order of the matrix in `composability.md`: **each feature on its own**. A cell is one
@@ -106,7 +106,7 @@ Rules:
 
 ## 4. How a scan makes it
 
-Every scan makes the dashboard anew, and its daily report carries it whole (section 5).
+Every scan makes the dashboard anew, and its scan log carries it whole (section 5).
 `model_support.json` next to this file is its definition (the rows, the columns and the words that name
 them) and the table every scan starts from. No scan writes it, no pull request is opened for it, and no
 scan reads the dashboard of an earlier report: a scan looks at the community as it is, and starts from
@@ -130,10 +130,8 @@ judgement:
    commit has it. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
    report whose scan did not says *not confirmed on main*. A pull request that closes beside one that
    still covers its cell leaves the cell (§3): the report says that it closed. Where GitHub cannot be
-   read for one of them, or says that one is not there (the table then cites a pull request that
-   does not exist, which is the table's to correct), `refresh` writes what it has and ends with
-   exit 4: the scan runs it again (`scripts/retry.py`), and writes no report on a dashboard that was
-   not read whole.
+   read for one of them, `refresh` writes what it has and ends with exit 4: the scan ends there with
+   that error, and writes no scan log on a dashboard that was not read whole.
 3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the table was
    read, still open or merged since into any branch, and commits merged on main since, whose title
    names a model and a feature of a cell that is not supported yet (a commit's files count too, when
@@ -149,18 +147,16 @@ judgement:
    request as open, or as merged into another branch, has not seen its commit on main: that commit is a
    lead for it. A lead found as a commit of main stays on main whatever base GitHub gives its pull
    request; one that GitHub's listing gave as merged, which does not say into what, takes the base
-   GitHub gives it. The commits are those since the commit the table was read up to. A checkout that
-   does not go back to that commit (a shallow clone, another branch, a commit before it) is read
-   since the time instead, by the commits' dates, which does not give every commit merged since:
-   the dashboard says so, and is not read whole. A title tagged for a platform without a row
+   GitHub gives it. The commits are those since the commit the table was read up to, and where a
+   checkout lacks that one, those since the time it was read; a shallow checkout that lacks it has
+   not every commit since: the dashboard says so, and is not read whole. A title tagged for a
+   platform without a row
    (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a
    scan is given 40. A dashboard keeps 120, as many as a report has room for: those beyond are
    dropped, the last in that order, and the report names them. Every scan finds them all again, since
    it starts from the table: when there are more than a scan decides, it is time to bring the table
-   up to date. When GitHub does not list every pull request opened since the table was read, or
-   does not give one of those that are leads (its listing does not say which branch a pull request
-   is for), or the checkout was not read whole, `refresh` ends with exit 4, like a pull request it
-   could not read.
+   up to date. When GitHub does not list every pull request opened since the table was read, or the
+   checkout was not read whole, `refresh` ends with exit 4, like a pull request it could not read.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`).
@@ -170,7 +166,7 @@ judgement:
    for a lead the scout names (a changed check and a revert have no pull request a cell could cite),
    and the lead with the last of the cells it lists. Only `skip` decides a lead whole. What is not
    decided is not lost: the report names the lead, and the next scan lists it again.
-5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
+5. **Scan log** (`render`). The dispatcher has the dashboard written into the scan log: the cells that
    differ from the table the scan started from (step 1), each with its evidence, each platform's
    counts, the tables with those cells marked *new*, and the leads the scan did not decide. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
@@ -184,7 +180,7 @@ judgement:
    repository, where a bare `#n` is that repository's own and an `@name` notifies its account. A `#n`,
    a `GH-n` and an `@name` get a zero-width space after the mark, which reads the same, wherever they
    stand, and a link to github.com goes through the redirect like the dashboard's own.
-   `scripts/daily_report.py check` does not let a report be shared without a dashboard that reads back
+   `scripts/scan_log.py check` does not let a scan log be shared without a dashboard that reads back
    whole.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
@@ -195,10 +191,7 @@ or nothing, a trailing `*` takes the letters and digits that follow (`kimi k3*` 
 and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, the size a title gives a
 parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its
 cells. One that is taken out, or renamed, has its old name listed under `retired`, and so has a
-repository's prefix (`mono`): a shared report that still has it is read without it. That matters where
-a report is shared: a later scan of a day puts its report in the place of the day's, and not where the
-day's dashboard has a row, a column or a repository this checkout's table never had, since a newer
-table wrote that one (`scripts/share_daily_report.py`, exit 8: update the checkout). `pins` says
+repository's prefix (`mono`): a report that still has it is read without it (`--previous`). `pins` says
 where main pins the commit of another repository of the table: the file, and the pattern whose one
 group is the commit. After an edit by hand, `python3 scripts/model_support.py
 save` writes the file again as it is kept, a cell on a line.

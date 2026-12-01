@@ -5,9 +5,9 @@
 
 Scans the lines each commit of the branch adds to any file (a line a later commit removed is still published
 by the push), the names of the files it adds, its commit messages, the author and committer of each commit,
-and the PR description when given, for local paths (/home, /mnt, /data, ...: daily_report.LOCAL), this
-machine's name and its siblings' (daily_report.machine), the company's network (internal sites and hosts,
-private addresses: daily_report.network), and identities such as root or an address with the host name in
+and the PR description when given, for local paths (/home, /mnt, /data, ...: scan_log.LOCAL), this
+machine's name and its siblings' (scan_log.machine), the company's network (internal sites and hosts,
+private addresses: scan_log.network), and identities such as root or an address with the host name in
 it. A path counts only when the base does not carry it already (git grep at the base: AMD CI's
 /data2/models/huggingface is upstream's, not this machine's), and none under /tmp or /opt counts, since
 those name nothing of this machine; --allow adds a pattern for text that is public all the same. Prints one
@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from daily_report import LOCAL, machine, network, this_host  # noqa: E402
+from scan_log import LOCAL, machine, network, this_host  # noqa: E402
 
 # A path as a line holds it: from a / that starts a word, or follows an option (-I/x) or a shell default
 # (${V:-/x}), to a space, a quote, a bracket or a colon, so each entry of PYTHONPATH=/a:/b is one. None

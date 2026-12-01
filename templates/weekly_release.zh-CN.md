@@ -85,7 +85,7 @@
 
 ## Daily community updates
 
-<!-- scan、它关于 AMD CI、用户 issue、上游改动和 model support dashboard 的日报，以及日报的分享。 -->
+<!-- scan、它关于 AMD CI、用户 issue、上游改动和 model support dashboard 的 scan log，以及 scan log 的分享。 -->
 
 * <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
 

@@ -29,24 +29,22 @@ import audit_platform_gates  # noqa: E402
 import baseline_cache  # noqa: E402
 import check_framework_skills  # noqa: E402
 import latest_image  # noqa: E402
-import daily_report  # noqa: E402
 import leak_scan  # noqa: E402
 import model_support  # noqa: E402
 import find_skill  # noqa: E402
 import gpu_status  # noqa: E402
 import harness  # noqa: E402
 import propose_knowledge  # noqa: E402
-import retry  # noqa: E402
 import run_lock  # noqa: E402
 import scan_ci  # noqa: E402
 import scan_issues  # noqa: E402
+import scan_log  # noqa: E402
 import scan_upstream  # noqa: E402
-import share_daily_report  # noqa: E402
 import weekly_report  # noqa: E402
 
 
 def dashboard(store=None):
-    """The model support dashboard as a scan's daily report carries it: the repository's, written with no network.
+    """The model support dashboard as a scan's scan log carries it: the repository's, written with no network.
     It says when it was made, so no two of them are the same text."""
     dash, state = model_support.refresh(store or model_support.load_store(), github=False)
     return model_support.render(state, dash)
@@ -76,25 +74,6 @@ class CheckFrameworkSkillsTest(unittest.TestCase):
             self.assertEqual(r["missing"], ["gone-skill"])
             self.assertEqual(r["unindexed"], ["new-skill", "sglang-diffusion-add-model"])
             self.assertEqual(r["present"], 5)
-            # A check for whoever keeps the index ends with 1 when a named skill is missing. For a scan the drift
-            # is a result it collects: a step that does not end with 0 is run again and then ends the scan, which a
-            # finding must not do. What cannot be read is an error either way.
-            index, out = Path(d, "skills.md"), Path(d, "drift.json")
-            index.write_text(self.INDEX)
-
-            def run(*args):
-                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
-                    return check_framework_skills.main(["--framework-dir", d, "--index", str(index), "--out", str(out), *args]), err.getvalue()
-
-            self.assertEqual(run()[0], 1)
-            self.assertEqual((run("--report")[0], json.loads(out.read_text())["missing"]), (0, ["gone-skill"]))
-            index.write_text(self.INDEX.replace("`gone-skill`", "`new-skill`"))
-            self.assertEqual((run()[0], run("--report")[0]), (0, 0), "nothing missing")
-            for flags in ((), ("--report",)):
-                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
-                    self.assertEqual(check_framework_skills.main(["--framework-dir", str(Path(d, "gone")), "--index", str(index), *flags]), 2)
-                    self.assertEqual(check_framework_skills.main(["--framework-dir", d, "--index", str(Path(d, "no_index.md")), *flags]), 2)
-                self.assertIn("is no directory", err.getvalue())
 
 
 class FindSkillTest(unittest.TestCase):
@@ -515,204 +494,22 @@ class WeeklyReportTest(unittest.TestCase):
         self.assertIn("down", err.getvalue())
 
 
-class DailyReportTest(unittest.TestCase):
-    """The scan's daily report: checked before it is shared, found again once shared. Read only."""
-
-    def issue(self, number, date, created="T01:00:00Z", marker=True, author="OWNER", login="maintainer"):
-        return {"number": number, "title": daily_report.title(date), "state": "open", "created_at": date + created,
-                "html_url": "https://github.com/At1a8/inferpilot/issues/%d" % number, "author_association": author,
-                "user": {"login": login}, "body": ("q\n" + daily_report.MARKER) if marker else "unrelated"}
-
-    def github(self, issues, permissions=None, denied=0, owner="Organization"):
-        """daily_report.get scripted: the repository's issues, a page of 100 at a time; whose it is (an
-        organization's, or a person's: "User"); and what an account may do there (admin, write, read, none) for
-        those GitHub answers for. `denied`: the HTTP status it gives a token that may not ask. What was asked for,
-        apart from the issues, is listed."""
-        asked = []
-
-        def get(path):
-            if "/issues?" in path:
-                page = int(path.rsplit("page=", 1)[1])
-                return issues[(page - 1) * 100:page * 100]
-            if "/collaborators/" not in path:
-                asked.append("whose")
-                return {"full_name": "At1a8/inferpilot", "owner": {"login": "At1a8", "type": owner}}
-            login = path.split("/collaborators/")[1].split("/")[0]
-            asked.append(login)
-            if denied or login not in (permissions or {}):
-                raise daily_report.urllib.error.HTTPError("https://api.github.com", denied or 404, "no", {}, None)
-            return {"permission": permissions[login], "user": {"login": login}}
-        return get, asked
-
-    def test_only_an_issue_of_an_account_that_can_write_is_a_report(self):
-        """Anyone can open an issue in a public repository, titled and marked like a report, of any date, and change
-        it afterwards. A scan's report takes the place of the day's, which is the issue it finds, and a later day's
-        keeps it from being shared at all: an issue of an account that cannot write to the repository is no report,
-        whatever it says.
-        Who that is GitHub says: the owner; every collaborator of a repository a person owns; and in an
-        organization's, of its members and the collaborators those it has given the right, which is not every one."""
-        theirs = [self.issue(30, "2099-01-01", author="NONE", login="stranger"), self.issue(29, "2026-11-28", author="CONTRIBUTOR", login="helper"),
-                  self.issue(28, "2026-11-27", author="FIRST_TIME_CONTRIBUTOR", login="newcomer"),
-                  {k: v for k, v in self.issue(27, "2026-11-26").items() if k != "author_association"},
-                  self.issue(26, "2026-11-25", author="MEMBER", login="colleague"),       # of the organization, with no right here
-                  self.issue(25, "2026-11-24", author="COLLABORATOR", login="triager"),   # let in to triage
-                  self.issue(24, "2026-11-23", author="COLLABORATOR", login="reader"),
-                  {**self.issue(23, "2026-11-22", author="COLLABORATOR"), "user": None}]
-        may = {"colleague": "none", "triager": "read", "reader": "read", "committer": "write", "admin": "admin"}
-        self.assertEqual(sorted(daily_report.WRITERS), ["COLLABORATOR", "MEMBER", "OWNER"])
-        for author, login, counts in (("OWNER", "owner", True), ("MEMBER", "committer", True), ("COLLABORATOR", "admin", True),
-                                      ("COLLABORATOR", "committer", True), ("MEMBER", "unknown-to-github", False)):
-            get, asked = self.github(theirs + [self.issue(8, "2026-11-21", author=author, login=login), self.issue(7, "2026-11-20")], may)
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 8 if counts else 7, (author, login))
-            self.assertEqual(asked, ["whose", "colleague", "triager", "reader"] + ([] if author == "OWNER" else [login]),
-                             "whose repository it is, once; the owner is not asked about, a stranger neither, and each of the others once")
-        get, asked = self.github(theirs, may)
-        with mock.patch.object(daily_report, "get", get):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot"), {}, "none of them is a report")
-            self.assertEqual(daily_report.shared("At1a8/inferpilot"), [])
-        # Asked once for each account, however many issues it opened.
-        twice = [self.issue(9, "2026-11-22", author="MEMBER", login="committer"), self.issue(8, "2026-11-21", author="MEMBER", login="committer")]
-        get, asked = self.github(twice, may)
-        with mock.patch.object(daily_report, "get", get):
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [9, 8])
-        self.assertEqual(asked, ["whose", "committer"])
-        # A repository that a person owns has the owner and collaborators, who all can write: nobody is asked about,
-        # with whatever token, or with none.
-        mine = [self.issue(9, "2026-11-22", author="COLLABORATOR", login="triager"), self.issue(8, "2026-11-21", author="NONE", login="stranger"),
-                self.issue(7, "2026-11-20")]
-        for status in (0, 401, 403):
-            get, asked = self.github(mine, may, status, owner="User")
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose"]), status)
-        # (Only a collaborator is taken so: whatever else GitHub calls an account there is asked about.)
-        get, asked = self.github(mine + [self.issue(6, "2026-11-19", author="MEMBER", login="colleague")], may, owner="User")
-        with mock.patch.object(daily_report, "get", get):
-            self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose", "colleague"]))
-        # GitHub answers a token that can itself write there. Without one it does not say: the account is not known
-        # to write, its issue is not counted, and that is said once. The reading goes on; what is decided on such a
-        # look is the caller's (`said`: the script that shares decides nothing on it).
-        for status in (401, 403):
-            get, asked = self.github(twice + [self.issue(5, "2026-11-19", author="COLLABORATOR", login="admin"), self.issue(4, "2026-11-18")], may, status)
-            with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()) as err:
-                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [4], status)
-            self.assertEqual(err.getvalue().count("GitHub does not say what an account may do in At1a8/inferpilot (HTTP %d" % status), 1,
-                             "said once, for however many accounts")
-            self.assertIn("a member's or a collaborator's is not counted", err.getvalue())
-            # A caller that has to know it (the dry run of share_daily_report.py, whose answer is done by hand) gives
-            # the place the answers are kept in.
-            kept = {}
-            with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()):
-                self.assertEqual((daily_report.latest("At1a8/inferpilot", asked=kept)["number"], kept.get("said")), (4, True), status)
-            get, asked = self.github(twice + [self.issue(4, "2026-11-18")], may)
-            kept = {}
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual((daily_report.latest("At1a8/inferpilot", asked=kept)["number"], "said" in kept), (9, False),
-                                 "GitHub said what each may do")
-            get, asked = self.github(twice, may, status)
-            with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
-                self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue().strip()), (0, "{}"),
-                                 "the command answers: none that it can count")
-        # Whatever an account is called: what was asked about it is kept apart from what was asked about the
-        # repository, so that no account's name passes for an answer.
-        for login in ("status", "owner", "account", "said"):
-            named = [self.issue(9, "2026-11-22", author="MEMBER", login=login), self.issue(4, "2026-11-18")]
-            for status in (401, 403):
-                get, asked = self.github(named, may, status)
-                with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()):
-                    self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, (login, status))
-            get, asked = self.github(named, {login: "read"})
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, login)
-            get, asked = self.github(named, {login: "write"})
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9, login)
-        # Only a plain yes is a yes.
-        for answer in ("write ", "WRITE", "maintain", 1, None):
-            get, asked = self.github(named, {named[0]["user"]["login"]: answer})
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, answer)
-        # GitHub that does not answer at all is no answer: the reports cannot be read.
-        get, asked = self.github(twice, may, 502)
-        with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.urllib.error.HTTPError):
-            daily_report.latest("At1a8/inferpilot")
-
-    def test_the_last_reports_shared_are_given_newest_first_each_as_a_file(self):
-        """The newest report is not always one a scan's dashboard can go on from: a scan whose Dispatch failed
-        shares none, but a human may share what it left. The reports before it are there to fall back on."""
-        def other(n, day):
-            return {"number": n, "title": "a pull request", "pull_request": {}, "body": daily_report.MARKER, "created_at": "2026-11-%02dT00:00:00Z" % day}
-
-        late = self.issue(120, "2026-11-20", created="T09:00:00Z")  # of the 20th, shared after the one of the 22nd
-        late["created_at"] = "2026-11-24T09:00:00Z"
-        issues = [late, self.issue(119, "2026-11-23")] + [other(1000 + k, 23) for k in range(98)] \
-            + [self.issue(8, "2026-11-22"), self.issue(7, "2026-11-21", author="NONE", login="stranger")]
-        get, asked = self.github(issues)
-        with mock.patch.object(daily_report, "get", get):
-            got = daily_report.shared("At1a8/inferpilot")
-            self.assertEqual([(r["date"], r["number"]) for r in got], [("2026-11-23", 119), ("2026-11-22", 8), ("2026-11-20", 120)],
-                             "every page, the latest date first")
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 2)], [119, 8])
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out:
-            rc = daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", str(Path(d, "shared")), "--limit", "2"])
-            listed = json.loads(out.getvalue())
-            self.assertEqual((rc, [(r["date"], Path(r["path"]).name, "body" in r) for r in listed]),
-                             (0, [("2026-11-23", "2026-11-23_119.md", False), ("2026-11-22", "2026-11-22_8.md", False)]))
-            self.assertEqual(sorted(f.name for f in Path(d, "shared").iterdir()), ["2026-11-22_8.md", "2026-11-23_119.md"])
-            self.assertEqual(Path(listed[0]["path"]).read_text(encoding="utf-8"), "q\n" + daily_report.MARKER)
-        with mock.patch.object(daily_report, "get", side_effect=OSError("down")), redirect_stdout(io.StringIO()) as out, \
-                redirect_stderr(io.StringIO()) as err:
-            self.assertEqual((daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", "/nowhere/at/all"]), out.getvalue()), (1, ""))
-            self.assertIn("down", err.getvalue())
-
-    def test_the_issues_are_read_as_far_as_a_report_among_the_last_can_be(self):
-        """The issues come newest first, a hundred at a time, and a repository has any number of them. An issue
-        opened before a day is no report of that day or of a later one: once the last reports asked for are found
-        and the issues go back beyond the day of the oldest of them, no issue further on can be among them."""
-        def other(n, day):
-            return {"number": n, "title": "an issue", "body": "", "created_at": "2026-%02d-%02dT00:00:00Z" % (10 + (day > 0), day or 31)}
-
-        calls = []
-
-        def paged(issues):
-            get, _asked = self.github(issues)
-            return lambda path: calls.append(path) or get(path)
-
-        # Two reports on the first page, then pages of other issues, all opened in November: for the last two reports
-        # the first page is enough only when it goes back beyond the day of the older one.
-        reports = [self.issue(9, "2026-11-25"), self.issue(8, "2026-11-24")]
-        issues = reports + [other(1000 + k, 24) for k in range(98)] + [other(2000 + k, 23) for k in range(100)] + [other(3000 + k, 0) for k in range(150)]
-        for limit, pages_read, numbers in ((2, 2, [9, 8]), (1, 1, [9]), (3, 4, [9, 8]), (0, 4, [9, 8])):  # (latest asks for one)
-            del calls[:]
-            with mock.patch.object(daily_report, "get", paged(issues)):
-                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", limit)], numbers, limit)
-            self.assertEqual(len(calls), pages_read, "the last %d: %s" % (limit, calls))
-        # A report shared late, opened after newer ones and dated before them, is found on the way: the reading does
-        # not stop at the first page that holds a report of an older day.
-        late = self.issue(120, "2026-11-20")
-        late["created_at"] = "2026-11-26T09:00:00Z"
-        with mock.patch.object(daily_report, "get", paged([late] + [other(1000 + k, 25) for k in range(99)] + reports)):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9)
-        # As many pages as it is given, and no more: what it found among them is the answer.
-        del calls[:]
-        with mock.patch.object(daily_report, "get", paged(issues)):
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 3, pages=2)], [9, 8])
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", pages=1)["number"], 9)
+class ScanLogTest(unittest.TestCase):
+    """The scan's scan log: checked before it is shared, found again once shared. Read only."""
 
     def test_repo_from_url(self):
         for url in ("https://github.com/At1a8/inferpilot.git", "git@github.com:At1a8/inferpilot.git", "https://github.com/At1a8/inferpilot"):
-            self.assertEqual(daily_report.repo_from_url(url), "At1a8/inferpilot")
-        self.assertEqual(daily_report.repo_from_url("https://gitlab.com/a/b.git"), "")
+            self.assertEqual(scan_log.repo_from_url(url), "At1a8/inferpilot")
+        self.assertEqual(scan_log.repo_from_url("https://gitlab.com/a/b.git"), "")
 
     def test_a_private_detail_stops_the_report(self):
         body = "| 1 | fix X | see rocm.docs.amd.com |\nlocal models `/data/models/some-model`\nhost gpu-node-7\nsee confluence"
-        self.assertEqual([l.split(":")[0] for l in daily_report.leaks(body, "gpu-node-7")], ["2", "3", "4"])
-        self.assertEqual(daily_report.leaks("| 1 | GLM crashes with --dcp-size 8 | #41299 |", "gpu-node-7"), [])
+        self.assertEqual([l.split(":")[0] for l in scan_log.leaks(body, "gpu-node-7")], ["2", "3", "4"])
+        self.assertEqual(scan_log.leaks("| 1 | GLM crashes with --dcp-size 8 | #41299 |", "gpu-node-7"), [])
 
     def test_a_sibling_machine_and_a_storage_root_stop_the_report(self):
         body = "ran on gpu-node-8\nweights in /models/x\nok"
-        self.assertEqual([l.split(":")[0] for l in daily_report.leaks(body, "gpu-node-7")], ["1", "2"])
+        self.assertEqual([l.split(":")[0] for l in scan_log.leaks(body, "gpu-node-7")], ["1", "2"])
 
     def test_a_pull_request_or_issue_by_its_number_alone_stops_the_report(self):
         body = "\n".join([
@@ -731,37 +528,30 @@ class DailyReportTest(unittest.TestCase):
             "| [#50620](https://github.com/sgl-project/sglang/pull/50620) :rocket: Fuse the draft softmax and sample | 2026-11-19 |",
             "2) #50124 [Perf] decode: Copy the top logprobs to the host once per step",
         ])
-        self.assertEqual([l.split(":")[0] for l in daily_report.untitled(body)], ["1", "3", "4", "8", "9", "10", "11", "12"])
+        self.assertEqual([l.split(":")[0] for l in scan_log.untitled(body)], ["1", "3", "4", "8", "9", "10", "11", "12"])
 
     def test_check_exit_codes(self):
-        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        template = (Path(__file__).resolve().parent.parent / "templates" / "scan_log.md").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as d:
             leaky, untitled, long, bare, filled = (Path(d) / n for n in ("leaky.md", "untitled.md", "long.md", "bare.md", "filled.md"))
-            leaky.write_text(daily_report.MARKER + "\nweights in /data/models/x\n" + dashboard())
-            untitled.write_text(daily_report.MARKER + "\n| [#48414](https://github.com/sgl-project/sglang/pull/48414) | 2026-11-16 |\n"
+            leaky.write_text("weights in /data/models/x\n" + dashboard())
+            untitled.write_text("| [#48414](https://github.com/sgl-project/sglang/pull/48414) | 2026-11-16 |\n"
                                 + dashboard())
-            long.write_text(daily_report.MARKER + "\n" + dashboard() + "\n" + "x" * (daily_report.ISSUE_LIMIT + 1))
+            long.write_text(dashboard() + "\n" + "x" * (scan_log.ISSUE_LIMIT + 1))
             bare.write_text(template)
-            undated = model_support.BLOCK.sub(lambda m: dashboard(), template)
-            filled.write_text(undated.replace("# InferPilot daily report <YYYY-MM-DD>", "# InferPilot daily report 2026-11-30", 1)
-                              .replace("| <the scan's start, YYYY-MM-DD HH:MM:SS> |", "| 2026-11-30 09:17:06 |", 1))
-            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(daily_report.main(["check", str(filled)]), 0,
-                                 "the template is public-safe and titled, and with its dashboard written in and its day and "
-                                 "its scan's start filled in it may be shared")
-                filled.write_text(undated)
-                self.assertEqual(daily_report.main(["check", str(filled)]), 9, "the template does not say when a scan started")
-                self.assertEqual(daily_report.main(["check", str(leaky)]), 3)
-                self.assertEqual(daily_report.main(["check", str(untitled)]), 5)
-                self.assertEqual(daily_report.main(["check", str(bare)]), 7, "the template's block for the dashboard is not one")
-                self.assertEqual(daily_report.main(["check", str(long)]), 4)
-            self.assertIn('"marker": true', out.getvalue())
+            filled.write_text(model_support.BLOCK.sub(lambda m: dashboard(), template))
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(scan_log.main(["check", str(filled)]), 0,
+                                 "the template is public-safe and titled, and with its dashboard written in it may be shared")
+                self.assertEqual(scan_log.main(["check", str(leaky)]), 3)
+                self.assertEqual(scan_log.main(["check", str(untitled)]), 5)
+                self.assertEqual(scan_log.main(["check", str(bare)]), 7, "the template's block for the dashboard is not one")
+                self.assertEqual(scan_log.main(["check", str(long)]), 4)
             self.assertIn("scripts/model_support.py render", err.getvalue(), "the report is told how to get its dashboard")
 
     def test_a_report_without_a_dashboard_that_reads_back_is_not_shared(self):
-        whole = (daily_report.MARKER + "\n# InferPilot daily report 2026-11-30 — sglang main `6d7573d3bf`\n\n"
-                 "| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| 2026-11-30 09:17:06 | `img` | ci, issues, upstream |\n\n" + dashboard() + "\n")
-        self.assertEqual((daily_report.check(whole)["dashboard"], daily_report.verdict(daily_report.check(whole))), ("", 0))
+        whole = "# InferPilot scan log 2026-11-30 — sglang main `6d7573d3bf`\n\n" + dashboard() + "\n"
+        self.assertEqual((scan_log.check(whole)["dashboard"], scan_log.verdict(scan_log.check(whole))), ("", 0))
         row = next(line for line in whole.splitlines() if line.startswith("| ↳ AMD |"))
         cell = "[#44666](https://redirect.github.com/sgl-project/sglang/pull/44666)"
         for what, body in (("no dashboard", model_support.BLOCK.sub("", whole)),
@@ -770,87 +560,11 @@ class DailyReportTest(unittest.TestCase):
                            ("a cell rewritten in words", whole.replace(cell, "yes, since October", 1)),
                            ("the time it was read gone", whole.replace("pulls=2026-11-25T00:00:00Z ", ""))):
             with redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(daily_report.verdict(daily_report.check(body)), 7, what)
+                self.assertEqual(scan_log.verdict(scan_log.check(body)), 7, what)
             self.assertIn("model support dashboard", err.getvalue(), what)
         # what a reader may do to it: the words around the tables are not what the next scan reads
         reworded = whole.replace("Nothing is run for it.", "Nothing was run.")
-        self.assertEqual(daily_report.verdict(daily_report.check(reworded)), 0)
-
-    def test_an_issue_that_is_not_titled_as_a_report_is_none_and_nobody_is_asked_about_it(self):
-        """The marker is a line of text, and an issue of another use may carry it: one that quotes a report, a
-        question about one. It is no report, of no day, and what GitHub says of the account that opened it, or does
-        not say, is nothing to the reports: the account is not asked about, and a dry run is not told on its
-        account that the reports cannot be told apart."""
-        others = [{**self.issue(31, "2026-11-28", author="MEMBER", login="colleague"), "title": "A question about the daily report"},
-                  {**self.issue(30, "2026-11-28", author="COLLABORATOR", login="triager"), "title": "Re: InferPilot daily report 2026-11-28"},
-                  {**self.issue(29, "2026-11-28", author="MEMBER", login="committer"), "title": "InferPilot daily report 2026-11-28 (draft)"}]
-        for status in (0, 403):
-            for before in ("", "2026-11-29"):
-                get, asked_of = self.github(others + [self.issue(7, "2026-11-20")], {"committer": "write"}, status)
-                asked = {}
-                with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()) as err:
-                    self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", before=before, asked=asked)], [7], (status, before))
-                self.assertEqual((asked_of, asked.get("said"), err.getvalue()), ([], None, ""), (status, before))
-        # (an issue titled as one is asked about, as ever)
-        get, asked_of = self.github([self.issue(31, "2026-11-28", author="MEMBER", login="colleague"), self.issue(7, "2026-11-20")], {}, 403)
-        asked = {}
-        with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()):
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", asked=asked)], [7])
-        self.assertEqual((asked_of, bool(asked.get("said"))), (["whose", "colleague"], True))
-
-    def test_a_report_that_does_not_say_when_its_scan_started_is_not_shared(self):
-        """Of two scans of a day the one that started later has the day's report, which the two reports say in their
-        headers. A report that does not say when its own scan started, or says a time that cannot be it, could take
-        the place of a later scan's: it does not pass the check."""
-        def report(cell, day="2026-11-30"):
-            return (daily_report.MARKER + "\n# InferPilot daily report %s — sglang main `6d7573d3bf`\n\n"
-                    "| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| %s | `img` | ci, issues, upstream |\n\n" % (day, cell) + dashboard() + "\n")
-
-        for cell, at in (("2026-11-30 09:17:06", "2026-11-30T09:17:06Z"), ("2026-11-30T09:17:06Z", "2026-11-30T09:17:06Z"),
-                         ("2026-11-30 00:00:00 UTC", "2026-11-30T00:00:00Z")):
-            got = daily_report.check(report(cell))
-            self.assertEqual((got["scan_at"], daily_report.verdict(got)), (at, 0), cell)
-        for what, body in (("the template's words", report("<the scan's start, YYYY-MM-DD HH:MM:SS>")),
-                           ("a day and no time", report("2026-11-30")),
-                           ("the time of another day than the report's", report("2026-11-29 23:59:59")),
-                           ("a time that is none", report("2026-11-30 24:61:00")),
-                           ("a time that has not come", report("2099-11-30 09:17:06", "2099-11-30")),
-                           ("no header", report("x").split("| Scanned")[0] + dashboard() + "\n"),
-                           ("the time below the first section", report("x").replace("| x |", "| - |").replace(
-                               "\n\n" + model_support.OPEN, "\n\n## Summary\n\n| 2026-11-30 09:17:06 | later |\n\n" + model_support.OPEN, 1))):
-            got = daily_report.check(body)
-            with redirect_stderr(io.StringIO()) as err:
-                self.assertEqual((got["scan_at"], daily_report.verdict(got)), ("", 9), what)
-            self.assertIn("does not say when its scan started", err.getvalue(), what)
-            self.assertIn("YYYY-MM-DD HH:MM:SS (UTC), on the day the heading gives", err.getvalue(), what)
-        # (what else is wrong with it is said first: this is the last thing a report is asked)
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual(daily_report.verdict(daily_report.check(model_support.BLOCK.sub("", report("x")))), 7)
-
-    def test_latest_finds_the_newest_shared_report(self):
-        items = [self.issue(9, "2026-11-07", marker=False), {"number": 4, "title": "a PR", "pull_request": {}, "body": daily_report.MARKER},
-                 self.issue(8, "2026-11-06"), self.issue(6, "2026-11-05")]
-        with mock.patch.object(daily_report, "get", return_value=items):
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual((got["date"], got["number"], got["created_at"]), ("2026-11-06", 8, "2026-11-06T01:00:00Z"))
-        self.assertIsInstance(got["age_hours"], float)
-        now = daily_report.dt.datetime(2026, 11, 7, 0, 30, tzinfo=daily_report.dt.timezone.utc)
-        self.assertEqual(daily_report.age_hours("2026-11-06T01:00:00Z", now), 23.5)
-        with mock.patch.object(daily_report, "get", return_value=[]):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot"), {})
-
-    def test_latest_reads_with_github_token_alone(self):
-        seen = []
-
-        def urlopen(req, timeout=0):
-            seen.append(req.get_header("Authorization"))
-            return io.BytesIO(b"[]")
-
-        with mock.patch.object(daily_report.urllib.request, "urlopen", urlopen):
-            for env in ({"GITHUB_TOKEN": "g", "GH_TOKEN": "h"}, {"GH_TOKEN": "h"}):
-                with mock.patch.dict(os.environ, env, clear=True):
-                    daily_report.latest("At1a8/inferpilot")
-        self.assertEqual(seen, ["Bearer g", None])
+        self.assertEqual(scan_log.verdict(scan_log.check(reworded)), 0)
 
     def test_a_root_this_machine_mounts_storage_on_is_local_whatever_its_name(self):
         with tempfile.TemporaryDirectory() as d:
@@ -858,10 +572,10 @@ class DailyReportTest(unittest.TestCase):
             mounts.write_text("overlay / overlay rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 /lustre ext4 rw 0 0\n"
                               "/dev/sdb1 /etc/hosts ext4 rw 0 0\n/dev/sdc1 /var xfs rw 0 0\nnfs:/v /gpfs/x nfs rw 0 0\n"
                               "/dev/sdd1 /fast\\040disk ext4 rw 0 0\n")
-            self.assertEqual(daily_report.mounted_roots(str(mounts)), ("fast disk", "gpfs", "lustre"),
+            self.assertEqual(scan_log.mounted_roots(str(mounts)), ("fast disk", "gpfs", "lustre"),
                              "the kernel's \\040 read as the space it stands for; not the system's own: /etc, /proc, /var")
-            self.assertEqual(daily_report.mounted_roots(str(Path(d) / "none")), ())
-        local = daily_report.local_paths(("lustre", "fast disk"))
+            self.assertEqual(scan_log.mounted_roots(str(Path(d) / "none")), ())
+        local = scan_log.local_paths(("lustre", "fast disk"))
         for line in ("weights in /lustre/models/x", "weights in /" + "srv/models/x", "weights in /fast disk/x", "model_path=/lustre",
                      "model_path=/" + "data"):
             self.assertTrue(local.search(line), line)
@@ -870,688 +584,14 @@ class DailyReportTest(unittest.TestCase):
 
     def test_a_secret_stops_the_report_and_is_listed_redacted(self):
         token = "ghp_" + "A1b2" * 9
-        found = daily_report.leaks("ok\nCI said: export GITHUB_TOKEN=%s for the job\n" % token)
+        found = scan_log.leaks("ok\nCI said: export GITHUB_TOKEN=%s for the job\n" % token)
         self.assertEqual(len(found), 1)
         self.assertTrue(found[0].startswith("2: ") and "<secret>" in found[0] and token not in found[0], found[0])
-        self.assertEqual(daily_report.verdict(daily_report.check("a key %s here\n" % token)), 3)
-
-    def test_latest_pages_until_a_report_and_takes_the_latest_date(self):
-        prs = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": daily_report.MARKER} for k in range(100)]
-        late = self.issue(8, "2026-11-22", created="T09:00:00Z")
-        newest = self.issue(7, "2026-11-23", created="T01:00:00Z")
-        with mock.patch.object(daily_report, "get", side_effect=[prs, [late, newest]]) as get:
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual(get.call_count, 2, "a page of pull requests alone holds no report: the next page is read")
-        self.assertEqual((got["date"], got["number"]), ("2026-11-23", 7), "the latest date, though the older report was shared later")
-        # Nor is the first page that holds a report the last word. The issues come in the order they were opened
-        # in: a report of the 20th shared late sits before the one of the 22nd, a page further on.
-        fill = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": "", "created_at": "2026-11-24T00:00:00Z"} for k in range(99)]
-        stale = {**self.issue(120, "2026-11-20"), "created_at": "2026-11-24T09:00:00Z"}
-        with mock.patch.object(daily_report, "get", side_effect=[[stale] + fill, [newest, late]]) as get:
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual((get.call_count, got["number"], got["date"]), (2, 7, "2026-11-23"))
-        # (An issue that does not say when it was opened is none to stop at: the reading goes on.)
-        undated = [{k: v for k, v in f.items() if k != "created_at"} for f in fill]
-        with mock.patch.object(daily_report, "get", side_effect=[[stale] + undated, [newest, late]]) as get:
-            self.assertEqual((daily_report.latest("At1a8/inferpilot")["number"], get.call_count), (7, 2))
-
-    def test_latest_before_a_day_is_the_newest_report_of_an_earlier_day(self):
-        """The newest report of no later day than a given one: how a day's own issue is looked for after a post
-        GitHub did not answer, when another container may have shared the day after's by then
-        (share_daily_report.py). No scan looks for an earlier report to go on from."""
-        today, yesterday, older = self.issue(9, "2026-11-23"), self.issue(8, "2026-11-22"), self.issue(6, "2026-11-20")
-        with mock.patch.object(daily_report, "get", return_value=[today, yesterday, older]):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9)
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-23")["number"], 8)
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-24")["number"], 9, "a day without a report yet")
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-20"), {}, "none of an earlier day")
-        # A page whose only report is that day's is no answer: the page after it is read.
-        prs = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": ""} for k in range(99)]
-        with mock.patch.object(daily_report, "get", side_effect=[[today] + prs, [yesterday]]) as get:
-            got = daily_report.latest("At1a8/inferpilot", before="2026-11-23")
-        self.assertEqual((get.call_count, got["number"], got["date"]), (2, 8, "2026-11-22"))
-        # Nor is the first page that holds a report of an earlier day the last word. The issues come in the order
-        # they were opened in: a report of the 20th shared late sits before the one of the 22nd, a page further on.
-        late = self.issue(120, "2026-11-20", created="T09:00:00Z")
-        for before in ("2026-11-23", ""):
-            with mock.patch.object(daily_report, "get", side_effect=[[late] + prs, [yesterday, older]]) as get:
-                got = daily_report.latest("At1a8/inferpilot", before=before)
-            self.assertEqual((get.call_count, got["number"], got["date"]), (2, 8, "2026-11-22"), "before=%r" % before)
-        with mock.patch.object(daily_report, "get", side_effect=[[late] + prs, [yesterday]]) as get:
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", pages=1)["number"], 120, "as many pages as it is given, and no more")
-            self.assertEqual(get.call_count, 1)
-        # An issue that carries the marker under a title without a date is no report of an earlier day.
-        with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": "notes on the report"}]):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-23"), {})
-        # Nor is one under another title that has a day in it: a report's issue has the report's title, and no other.
-        for title in ("Incident notes 2026-11-21", "InferPilot daily report 2026-11-21 (old)", "Re: InferPilot daily report 2026-11-21",
-                      "InferPilot daily report 2026-11-2", "inferpilot daily report 2026-11-21"):
-            with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": title}, older]):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 6, title)
-        with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": " InferPilot daily report 2026-11-21 "}]):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot")["date"], "2026-11-21", "the title as GitHub may give it, with a space around")
-        self.assertEqual(daily_report.report_date({"title": daily_report.title("2026-11-21")}), "2026-11-21", "the title the script gives")
-        # The commands look for no earlier day: no scan asks for one.
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            daily_report.main(["latest", "--repo", "At1a8/inferpilot", "--before", "2026-11-23"])
-
-    def test_a_shared_report_is_as_old_as_its_scan_not_as_the_issue_it_is_in(self):
-        """A later scan of a day puts its report in the place of that day's: the issue keeps the time it was opened
-        at. A report opened at 08:00 and replaced at 23:00 is ten hours old at 09:00 the next day, not twenty-five.
-        The report's header says when its scan started, which is also what two scans of a day are told apart by."""
-        now = daily_report.dt.datetime(2026, 11, 23, 9, 0, tzinfo=daily_report.dt.timezone.utc)
-        # The header gives the time the scan started, to the second, as RUN_DIR's name has it: two scans of a day
-        # that started in the same minute are told apart.
-        scanned = "| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| %s | `image` | ci, issues, upstream |\n"
-        report = daily_report.MARKER + "\n# InferPilot daily report 2026-11-22 — sglang main `abc`\n\n" + scanned % "2026-11-22 23:00:50"
-        self.assertEqual(daily_report.scan_time(report, "2026-11-22", now), "2026-11-22T23:00:50Z")
-        for written in ("2026-11-22T23:00:50", "2026-11-22T23:00:50Z", "2026-11-22 23:00:50 UTC", "2026-11-22 23:00:50UTC"):
-            self.assertEqual(daily_report.scan_time(scanned % written, "2026-11-22", now), "2026-11-22T23:00:50Z", written)
-        for text, why in ((scanned % "2026-11-22 23:00:50", "of another day than the report's"), (scanned % "2026-11-23 10:00:00", "not come yet"),
-                          (scanned % "2026-11-22", "no time"), (scanned % "2026-11-22 23:00", "no second"),
-                          (scanned % "2026-11-22 25:00:00", "no time of a day"), (scanned % "about 2026-11-23 08:00:00", "not the cell's own"),
-                          # a time further down the report is a row of one of its tables, not the header's
-                          (report.replace("2026-11-22 23:00:50", "today") + "\n## 1. CI on main\n\n| 2026-11-23 08:00:00 | a run |\n", "not in the header")):
-            self.assertEqual(daily_report.scan_time(text, "2026-11-23", now), "", why)
-        # A report from before the scans stopped looking back gave a window there, which ended with that time, to the
-        # minute in the oldest ones: the reports shared so far are read as they are.
-        header = "| Window (UTC) | Image |\n|---|---|\n| 2026-11-15 → %s | `image` |\n"
-        body = daily_report.MARKER + "\n# InferPilot daily report 2026-11-22 — sglang main `abc`\n\n" + header % "2026-11-22 23:00"
-        self.assertEqual(daily_report.scan_time(body, "2026-11-22", now), "2026-11-22T23:00:00Z", "to the minute, as older reports say it")
-        self.assertEqual(daily_report.scan_time(header % "2026-11-22 23:00:50", "2026-11-22", now), "2026-11-22T23:00:50Z")
-        self.assertEqual(daily_report.scan_time(header % "2026-11-22 23:00:50:07", "2026-11-22", now), "", "no time of a day")
-        for text, why in ((header % "2026-11-22 23:00", "of another day than the report's"),
-                          (header % "2026-11-23 10:00", "not come yet"), (header % "2026-11-22", "no time"),
-                          (header % "2026-11-22 25:00", "no time of a day"), ("no header", "no window")):
-            self.assertEqual(daily_report.scan_time(text, "2026-11-23", now), "", why)
-        # The time is the first cell under the column that is named for it, and nothing else in the header: where
-        # that cell does not give it, a time in a note on the image, in a comment or in another table is not the
-        # scan's, and a report that passed for one with it could take the place of a later scan's.
-        note = "`image` (newest daily: `newer`, 2026-11-21 → 2026-11-22 23:30)"
-        for text, why in (
-                ("| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| today | %s | ci |\n" % note, "an arrow and a time in the image's cell"),
-                ("| Scanned (UTC) | Image |\n|---|---|\n| 2026-11-22 | 2026-11-22 23:00:50 |\n", "a time in another cell"),
-                ("<!-- 2026-11-15 → 2026-11-22 23:00 -->\n\n" + scanned % "today", "an arrow and a time in a comment"),
-                ("| Window (UTC) | Image |\n|---|---|\n| the week | 2026-11-15 → 2026-11-22 23:00 |\n", "a window in another cell"),
-                ("| Window (UTC) | Image |\n|---|---|\n| 2026-11-15 → 2026-11-22 23:00 and on | `image` |\n", "more in the cell than the window"),
-                ("| Window (UTC) | Image |\n|---|---|\n| 2026-11-22 23:00:50 | `image` |\n", "a window's column with no window"),
-                ("| Scanned (UTC) | Image |\n|---|---|\n| 2026-11-15 → 2026-11-22 23:00 | `image` |\n", "a window under the scan's column"),
-                ("| When | Image |\n|---|---|\n| 2026-11-22 23:00:50 | `image` |\n", "a table of another name"),
-                ("| Scanned (UTC) | Image |\n| 2026-11-22 23:00:50 | `image` |\n", "rows that are no table"),
-                ("| Scanned (UTC) | Image |\n| a | b |\n| 2026-11-22 23:00:50 | `image` |\n", "rows without the rule that makes them a table"),
-                ("# InferPilot daily report 2026-11-22\n\n## 1. CI on main\n\n" + scanned % "2026-11-22 23:00:50", "a table of that name below the header"),
-                ("| Scanned (UTC) | Image |\n|---|---|\n\n| 2026-11-22 23:00:50 | `image` |\n", "a row apart from the table"),
-                ("| 2026-11-22 23:00:50 | `image` |\n", "a row without its table"),
-                ("Scanned (UTC): 2026-11-15 → 2026-11-22 23:00\n", "a line that is no table")):
-            self.assertEqual(daily_report.scan_time(text, "2026-11-22", now), "", why)
-        # (the table as a scan writes it, under the heading and the template's comment, with whatever it puts beside the time)
-        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
-        filled = template.replace("<the scan's start, YYYY-MM-DD HH:MM:SS>", "2026-11-22 23:00:50")
-        self.assertEqual(daily_report.header_cell(filled), ("Scanned (UTC)", "2026-11-22 23:00:50"))
-        self.assertEqual(daily_report.scan_time(filled, "2026-11-22", now), "2026-11-22T23:00:50Z")
-        self.assertEqual(daily_report.scan_time("| Scanned (UTC) | Image |\n| :--- | ---: |\n|  2026-11-22 23:00:50  | %s |\n" % note, "2026-11-22", now),
-                         "2026-11-22T23:00:50Z")
-        replaced = {**self.issue(8, "2026-11-22", created="T08:00:00Z"), "body": body}
-        with mock.patch.object(daily_report, "get", return_value=[replaced]), mock.patch.object(daily_report, "age_hours") as age:
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual((got["scan_at"], got["created_at"]), ("2026-11-22T23:00:00Z", "2026-11-22T08:00:00Z"))
-        age.assert_called_once_with("2026-11-22T23:00:00Z")
-        self.assertEqual(daily_report.age_hours(got["scan_at"], now), 10.0)
-        # A report whose header does not say is as old as its issue, as before.
-        with mock.patch.object(daily_report, "get", return_value=[self.issue(8, "2026-11-22", created="T08:00:00Z")]), \
-                mock.patch.object(daily_report, "age_hours") as age:
-            self.assertEqual(daily_report.latest("At1a8/inferpilot")["scan_at"], "")
-        age.assert_called_once_with("2026-11-22T08:00:00Z")
+        self.assertEqual(scan_log.verdict(scan_log.check("a key %s here\n" % token)), 3)
 
     def test_it_never_writes(self):
-        src = (Path(__file__).resolve().parent.parent / "scripts" / "daily_report.py").read_text()
+        src = (Path(__file__).resolve().parent.parent / "scripts" / "scan_log.py").read_text()
         self.assertNotRegex(src, r"method=|\"POST\"|\"PATCH\"|\"PUT\"|\"DELETE\"")
-
-
-class ShareDailyReportTest(unittest.TestCase):
-    """The daily report as an issue in InferPilot's repository, with GITHUB_TOKEN; GitHub is mocked."""
-
-    # A report without the header that says when its scan started: one from before reports said it, or put there
-    # by hand. A scan's report says it, and is not shared without (REPORT).
-    BARE = (daily_report.MARKER + "\n# InferPilot daily report 2026-11-23 — sglang main `2be81e0ddc`\n\n"
-            "| [#48414](https://github.com/sgl-project/sglang/pull/48414) [Feat] kimi_k3: Merge the Day-0 branch | 2026-11-16 |\n\n"
-            "## 5. Model support dashboard\n\n" + dashboard() + "\n")
-    HEADER = "| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| %s | `img` | ci, issues, upstream |\n\n"
-    REPORT = BARE.replace("`2be81e0ddc`\n\n", "`2be81e0ddc`\n\n" + HEADER % "2026-11-23 09:17:06", 1)
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.report = Path(tmp.name) / "daily_report.md"
-
-    def share(self, body=None, token="t", shared=None, post=None, flags=(), after=None, repo="At1a8/inferpilot", writer=True,
-              others=(), lost=False, unread=None, unsaid=False, becomes=None, then=None):
-        """shared: the latest shared report as the script first finds it; where it is that day's, its issue has that
-        text, which the script reads again by its number and writes to (the updates it made: self.updated).
-        post: what GitHub answers a post, or an update, with when it is an exception; such an update arrives all the
-        same unless `lost`. after: what the latest report is when it is looked up again after a post GitHub did not
-        answer, or what reading the issue again raises. others: what other scans write to the day's issue meanwhile:
-        the first once this script has found the issue (None for nothing), each next one right after an update of
-        this script's. unread: what reading the issue raises before anything was written to it. unsaid: GitHub did
-        not say what a member or a collaborator may do in the repository, whose issues are then not counted.
-        becomes: what somebody made of the day's issue once the script had found it (its `title`, its `body`), and
-        then: right after the script's first update of it. repo: given with --repo, or the checkout's origin when
-        None. writer: whether the token's account can write to the repository, or what asking GitHub raises.
-        A text given for a shared report stands for one: it gets the report's marker where it has none."""
-        self.report.write_text(self.REPORT if body is None else body)
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        if token:
-            env["GITHUB_TOKEN"] = token
-        def marked(text):
-            return text if text is None or daily_report.MARKER in text else daily_report.MARKER + "\n" + text
-
-        def report(found):
-            return {**found, "body": marked(found["body"])} if isinstance(found, dict) and "body" in found else found
-
-        shared, after = report(shared), report(after)
-        posted, self.updated, others = [], [], [marked(o) for o in others]
-        found = shared if isinstance(shared, dict) else {}  # (an exception: the look for the day's report fails)
-        issue = {"number": found.get("number"), "html_url": found.get("url", ""), "body": found.get("body", ""),
-                 "title": daily_report.title(found.get("date", ""))}
-        issue.update(becomes or {})
-
-        def fake_post(repo, title, text, tok):
-            posted.append((repo, title, text, tok))
-            if isinstance(post, Exception):
-                raise post
-            return {"number": 7, "html_url": "https://github.com/At1a8/inferpilot/issues/7"}
-
-        def fake_update(repo, number, text, tok):
-            self.updated.append((repo, number, text, tok))
-            if not (isinstance(post, Exception) and lost):
-                issue["body"] = text
-                if others:
-                    issue["body"] = others.pop(0)
-            if then and len(self.updated) == 1:
-                issue.update(then)
-            if isinstance(post, Exception):
-                raise post
-            return {"number": number, "html_url": "https://github.com/At1a8/inferpilot/issues/%d" % number}
-
-        def fake_get(path):
-            self.reads.append(path)
-            if unread is not None and not self.updated:
-                raise unread
-            if isinstance(after, Exception) and self.updated:
-                raise after
-            if len(self.reads) == 1 and others and not self.updated:
-                first = others.pop(0)
-                issue["body"] = issue["body"] if first is None else first
-            return dict(issue)
-
-        self.reads, self.before = [], []
-        answers = [shared or {}] + ([] if after is None else [after])
-
-        def lookup(repo, asked=None, before=""):
-            self.before.append(before)
-            if unsaid and asked is not None:
-                asked["said"] = True
-            answer = answers.pop(0)
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-
-        self.lookups = mock.MagicMock(side_effect=lookup)
-        self.asked = mock.MagicMock(side_effect=[writer] if isinstance(writer, Exception) else None, return_value=writer)
-        with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out, \
-                redirect_stderr(io.StringIO()) as err, mock.patch.object(daily_report, "latest", self.lookups), \
-                mock.patch.object(daily_report, "get", fake_get), mock.patch.object(daily_report, "default_repo", lambda: "o/origin"), \
-                mock.patch.object(share_daily_report, "post", side_effect=fake_post), \
-                mock.patch.object(share_daily_report, "can_write", self.asked), \
-                mock.patch.object(share_daily_report, "update", side_effect=fake_update):
-            rc = share_daily_report.main([str(self.report), *(["--repo", repo] if repo else []), *flags])
-        return rc, out.getvalue(), err.getvalue(), posted
-
-    def test_an_account_that_cannot_write_to_the_repository_opens_no_issue(self):
-        """GitHub lets any account open an issue in a public repository. The next scan takes an issue for a report
-        only when its account can write there, and so does this script when it looks for the day's report: an
-        issue of another account would be opened again by every scan of the day, and after a post GitHub did not
-        answer. Nothing is opened, and the report stays a file for someone who can."""
-        rc, out, err, posted = self.share(writer=False)
-        self.assertEqual((rc, out, posted), (2, "", []))
-        self.assertIn("not shared; the account of GITHUB_TOKEN cannot write to At1a8/inferpilot, and only an issue of an account "
-                      "that can is taken for a day's report (README step 1). Have someone who can share it by hand", err)
-        self.asked.assert_called_once_with("At1a8/inferpilot")
-        # Not asked where nothing is opened: without a token, for a dry run, for a report that is shared already.
-        day = {"date": "2026-11-23", "number": 7, "url": "https://github.com/At1a8/inferpilot/issues/7", "body": self.REPORT}
-        for kwargs in ({"token": ""}, {"flags": ["--dry-run"]}, {"shared": day}):
-            self.share(writer=False, **kwargs)
-            self.asked.assert_not_called()
-        # An issue that is replaced is a report already, whoever replaces it: GitHub says who may edit it.
-        rc, out, err, posted = self.share(shared={**day, "body": self.REPORT + "\nolder"}, writer=False)
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1))
-        self.asked.assert_not_called()
-        # GitHub cannot be asked: nothing is opened either, and a token it refuses is a token that cannot share.
-        down = share_daily_report.urllib.error.URLError("timed out")
-        denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 401, "Bad credentials", {}, None)
-        for writer, code in ((down, 1), (denied, 2)):
-            rc, out, err, posted = self.share(writer=writer)
-            self.assertEqual((rc, out, posted), (code, "", []), writer)
-            self.assertIn("cannot read At1a8/inferpilot with GITHUB_TOKEN", err)
-
-    def test_whether_an_account_can_write_is_what_github_says_of_the_repository(self):
-        for answer, can in (({"permissions": {"push": True, "pull": True}}, True), ({"permissions": {"push": False, "pull": True}}, False),
-                            ({"permissions": {"triage": True}}, False), ({}, False), ({"permissions": None}, False)):
-            with mock.patch.object(daily_report, "get", return_value=answer) as get:
-                self.assertIs(share_daily_report.can_write("At1a8/inferpilot"), can, answer)
-            get.assert_called_once_with("/repos/At1a8/inferpilot")
-
-    def test_what_is_checked_is_what_is_posted(self):
-        checked = []
-        check = daily_report.check
-        with mock.patch.object(daily_report, "check", side_effect=lambda body, host="": checked.append(body) or check(body, host)):
-            rc, out, err, posted = self.share()
-        self.assertEqual((rc, checked), (0, [posted[0][2]]), "the body read once is the one checked and the one posted")
-        self.assertEqual(posted[0][3], "t", "posted with GITHUB_TOKEN")
-
-    def test_a_post_github_did_not_answer_is_looked_up_before_anything_else(self):
-        timeout = share_daily_report.urllib.error.URLError("timed out")
-        day = {"date": "2026-11-23", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9", "body": self.REPORT + "\r\n"}
-        rc, out, err, posted = self.share(post=timeout, after=day)
-        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"]), (0, "created", day["url"]), "opened all the same")
-        # The day's issue is looked for, not the latest report: another container may have shared the day after's by then.
-        self.assertEqual(self.before, ["", "2026-11-24"])
-        # No issue of the day in sight is not a post that failed: GitHub may have taken it without saying so, and
-        # it shows a little later. The command run again at once would open a second issue for the day.
-        for seen in ({}, {**day, "date": "2026-11-22", "number": 4}):
-            rc, out, err, posted = self.share(post=timeout, after=seen)
-            self.assertEqual((rc, out, len(posted)), (6, "", 1), seen)
-            self.assertIn("timed out>, and \"InferPilot daily report 2026-11-23\" is not among the issues of At1a8/inferpilot now: what was "
-                          "sent may still arrive. Write nothing by hand, and do not run the command again right away", err)
-            self.assertRegex(err, r"the command then opens it only where it is not: python3 .*daily_report\.md --repo At1a8/inferpilot "
-                                  r"--dry-run\n$")
-        # That day's issue is there, with another report: another container opened it meanwhile. Whether this
-        # one was opened as well is not known, and the other's report is not to be written over by hand: the
-        # command looks before it writes.
-        rc, out, err, posted = self.share(post=timeout, after={**day, "body": "another scan's report"})
-        self.assertEqual((rc, out), (6, ""), "not created: the day's issue says something else")
-        self.assertIn("%s does not say what this report says: what was sent may be on its way, or another scan's report has come in "
-                      "its place" % day["url"], err)
-        self.assertRegex(err, r"run the command again, which leaves the report of a later scan where it is: python3 .*daily_report\.md "
-                              r"--repo At1a8/inferpilot\n$")
-        self.assertNotIn("by hand", err)
-        rc, out, err, posted = self.share(post=timeout, after=share_daily_report.urllib.error.URLError("down"))
-        self.assertEqual((rc, out), (6, ""), "cannot tell")
-        self.assertRegex(err, r"cannot be read to tell whether it was opened \(.*\)\. Write nothing by hand for now: in a few minutes "
-                              r"the same command with --dry-run says whether \"InferPilot daily report 2026-11-23\" is there, and what is "
-                              r"left to do: python3 .*daily_report\.md --repo At1a8/inferpilot --dry-run\n$")
-        truncated = share_daily_report.http.client.IncompleteRead(b"{")
-        self.assertEqual(self.share(post=truncated, after=day)[0], 0, "a truncated answer is no answer either")
-        self.assertEqual(self.share(post=timeout, after=truncated)[0], 6, "nor one read back truncated")
-        self.assertEqual(self.share(shared=truncated)[0::3], (1, []), "the first lookup cut short posts nothing")
-        bad_gateway = share_daily_report.urllib.error.HTTPError("https://api.github.com", 502, "Bad Gateway", {}, None)
-        self.assertEqual(self.share(post=bad_gateway, after=day)[0], 0, "a 5xx is no answer either")
-        invalid = share_daily_report.urllib.error.HTTPError("https://api.github.com", 422, "Unprocessable", {}, None)
-        self.assertEqual((self.share(post=invalid)[0], self.lookups.call_count), (1, 1), "a 4xx is GitHub's answer: no second look")
-
-    def test_a_checked_report_becomes_the_days_issue(self):
-        rc, out, err, posted = self.share()
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["url"], "https://github.com/At1a8/inferpilot/issues/7")
-        self.assertEqual(posted, [("At1a8/inferpilot", "InferPilot daily report 2026-11-23", self.REPORT, "t")],
-                         "titled as daily_report.py latest reads it back, the whole file as the body")
-
-    def test_every_scan_shares_its_report_in_the_place_of_that_days(self):
-        """A day has one report, and every scan shares its own: whatever was shared that day before, by a scan an
-        hour ago or by another container, this scan's report takes its place. Nobody is asked, and no flag says
-        that the scan was run again."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
-        rc, out, err, posted = self.share(shared=day)
-        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"], posted), (0, "updated", day["url"], []), err)
-        self.assertEqual(self.updated, [("At1a8/inferpilot", 5, self.REPORT, "t")],
-                         "the same issue, the whole file in the place of its text")
-        # It says the same already, as GitHub gives a body back: nothing to write, with or without a token.
-        same = {**day, "body": self.REPORT.replace("\n", "\r\n") + "\r\n"}
-        for token in ("t", ""):
-            rc, out, err, posted = self.share(shared=same, token=token)
-            self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"], posted, self.updated), (0, "exists", day["url"], [], []), err)
-        # A day without its report yet gets it as on any other day; a later day's report is not replaced by an older one.
-        rc, out, err, posted = self.share(shared={**day, "date": "2026-11-22"})
-        self.assertEqual((rc, json.loads(out)["action"], len(posted), self.updated), (0, "created", 1, []), "the day before's does not stop today's")
-        rc, out, err, posted = self.share(shared={**day, "date": "2026-11-24"})
-        self.assertEqual((rc, out, posted, self.updated), (1, "", [], []))
-        self.assertIn("newer than this one of 2026-11-23", err)
-        # What it would do, and without a token what a human does instead.
-        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"])
-        self.assertEqual((rc, json.loads(out)["replaces"], posted, self.updated), (0, day["url"], [], []))
-        rc, out, err, posted = self.share(shared=day, token="")
-        self.assertEqual((rc, out, self.updated), (2, "", []))
-        self.assertIn("put it in the place of the text of %s by hand" % day["url"], err)
-        self.assertRegex(err, r"or later with: python3 .*daily_report\.md --repo At1a8/inferpilot\n$",
-                         "the command that does it once the token is set, in the repository this one was given")
-        # Without --repo the command names none either: it is the checkout's origin both times.
-        rc, out, err, posted = self.share(shared=day, token="", repo=None)
-        self.assertRegex(err, r"or later with: python3 .*daily_report\.md\n$")
-        rc, out, err, posted = self.share(token="", repo="other/fork")
-        self.assertRegex(err, r"or later with: python3 .*daily_report\.md --repo other/fork\n$", "also for a report that replaces none")
-        # The report is checked before anything: one that may not be shared replaces nothing.
-        self.assertEqual(self.share(body=self.REPORT + "weights in /data/models/x\n", shared=day)[0], 3)
-        self.assertEqual(self.updated, [])
-        # There is no word for a scan that was run again: every scan shares in the same way.
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            share_daily_report.main([str(self.report), "--update"])
-
-    def started(self, at, text="", window=False):
-        """The report, with the header that says when its scan started. `window`: as a report from before the scans
-        stopped looking back said it, at the end of its window."""
-        head = ("| Window (UTC) | Image | Sources | Previous report |\n|---|---|---|---|\n| 2026-11-22 → %s | `img` | ci, issues, upstream | none |\n\n"
-                if window else self.HEADER) % at
-        return self.BARE.replace("`2be81e0ddc`\n\n", "`2be81e0ddc`\n\n" + head, 1) + text
-
-    def test_the_days_report_is_its_latest_scans(self):
-        """Two containers scan on a day, and the one that started first finishes last: its report is the older
-        account of the day, and does not take the place of the other's. Which scan is the later one the two
-        reports say themselves, in their headers. This one says it, or is not shared; where the shared one does not
-        say, as one from before the header gave the time, this one takes the place."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
-        mine = self.started("2026-11-23 09:17:06")
-        self.assertEqual(daily_report.scan_time(mine, "2026-11-23"), "2026-11-23T09:17:06Z")
-        for token in ("t", ""):  # nothing to write: no token is asked for
-            rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 09:30:00", "of the later scan\n")}, token=token)
-            got = json.loads(out)
-            self.assertEqual((rc, got["action"], got["url"], got["scan_at"], got["this_scan_at"], posted, self.updated),
-                             (0, "newer", day["url"], "2026-11-23T09:30:00Z", "2026-11-23T09:17:06Z", [], []), err)
-        # (the day's report may be one from before the scans stopped looking back, whose header ends a window with that time)
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 09:30", "of the later scan\n", window=True)})
-        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["scan_at"]), (0, "newer", "2026-11-23T09:30:00Z"))
-        for what, theirs in (("of an earlier scan", self.started("2026-11-23 08:05:00", "of the morning\n")),
-                             ("of the same scan, written again", self.started("2026-11-23 09:17:06", "before the dashboard was put right\n")),
-                             ("to the minute, of an earlier one", self.started("2026-11-23 09:17", "older\n", window=True)),
-                             ("that does not say", self.BARE + "by hand\n"),
-                             ("that says another day's time", self.started("2026-11-24 01:00:00", "odd\n")),
-                             ("that says a time that has not come", self.started("2026-11-23 09:30:00", "odd\n").replace("2026-11-23 09:30:00", "2099-11-23 09:30:00"))):
-            rc, out, err, posted = self.share(body=mine, shared={**day, "body": theirs})
-            self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1), what)
-        # This report does not say when its scan started, or says a time that cannot be it: it could take the place of
-        # a later scan's, and is not shared (daily_report.py check, exit 9). Nothing is looked up, and nothing written.
-        for what, body in (("no header", self.BARE), ("another day's time", self.started("2026-11-24 01:00:00")),
-                           ("to the day only", self.started("2026-11-23")),
-                           ("a time elsewhere in the header", self.started("soon").replace("| `img` |", "| `img` (2026-11-22 → 2026-11-23 08:00) |")),
-                           ("a time in a line that is no table", self.BARE.replace("`2be81e0ddc`\n\n", "`2be81e0ddc`\n\nScanned 2026-11-22 → 2026-11-23 08:00\n\n", 1))):
-            for flags in ((), ("--dry-run",)):
-                rc, out, err, posted = self.share(body=body, shared={**day, "body": self.started("2026-11-23 09:30:00", "of a later scan\n")}, flags=list(flags))
-                self.assertEqual((rc, out, posted, self.updated, self.reads), (9, "", [], [], []), what)
-                self.assertIn("does not say when its scan started", err, what)
-        # For a dry run as well: it says what would be left as it is.
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 09:30:00", "later\n")}, flags=["--dry-run"])
-        self.assertEqual((rc, json.loads(out)["action"]), (0, "newer"))
-
-    def test_an_update_github_did_not_answer_is_looked_up_before_anything_else(self):
-        timeout = share_daily_report.urllib.error.URLError("timed out")
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
-        rc, out, err, posted = self.share(shared=day, post=timeout)
-        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"]), (0, "updated", day["url"]), "replaced all the same")
-        # It is the issue that was written to which is read again, by its number: by then the latest report may be
-        # the next day's, from another container, and would say nothing of this one.
-        self.assertEqual((set(self.reads), self.lookups.call_count), ({"/repos/At1a8/inferpilot/issues/5"}, 1))
-        # The issue does not say what the report says: that is no answer either. The update may be on its way, or
-        # another scan's report has come there, and one put there by hand could overwrite a newer report: cannot
-        # tell, not failed, and the command, which looks before it writes, is what is run again.
-        for others in ((), (None, "another scan's report")):
-            rc, out, err, posted = self.share(shared=day, post=timeout, lost=not others, others=others)
-            self.assertEqual((rc, out), (6, ""), others)
-            self.assertIn("%s does not say what this report says: what was sent may be on its way, or another scan's report has come "
-                          "in its place. Look at the issue again in a few minutes" % day["url"], err)
-            self.assertRegex(err, r"run the command again, which leaves the report of a later scan where it is: python3 .*daily_report\.md "
-                                  r"--repo At1a8/inferpilot\n$")
-            self.assertNotIn("by hand", err)
-        rc, out, err, posted = self.share(shared=day, post=timeout, after=share_daily_report.urllib.error.URLError("down"))
-        self.assertEqual((rc, out), (6, ""), "cannot tell")
-        self.assertIn("whether it was updated", err)
-        denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "Forbidden", {}, None)
-        rc, out, err, posted = self.share(shared=day, post=denied)
-        self.assertEqual((rc, out, self.lookups.call_count), (2, "", 1), "a 4xx is GitHub's answer: no second look")
-        self.assertIn("GITHUB_TOKEN cannot edit issues", err)
-
-    def test_the_issue_is_read_before_it_is_written_to_and_after(self):
-        """GitHub has no write that is refused when the issue changed since it was read. Between the look for the
-        day's report and the write, another scan may have put its report there; and right after the write, one that
-        looked before it may put its own over it. The issue is read just before each write and again after it, and
-        the same rules decide once more: a later scan's report keeps the place, an earlier one's is written over."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
-        mine, morning = self.started("2026-11-23 09:17:06"), self.started("2026-11-23 08:05:00", "of the morning\n")
-        earlier, later = self.started("2026-11-23 09:00:00", "of a scan before this one\n"), self.started("2026-11-23 10:00:00", "of a later scan\n")
-        issue = "/repos/At1a8/inferpilot/issues/5"
-        # Nothing came in between: read, written, read again.
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning})
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated), self.reads), (0, "updated", 1, [issue, issue]), err)
-        # A later scan's report came there after the look for the day's: it keeps the place, and nothing is written.
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[later])
-        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["scan_at"], self.updated), (0, "newer", "2026-11-23T10:00:00Z", []), err)
-        # An earlier scan's came there: it is written over, like the morning's.
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[earlier])
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1), err)
-        # This report itself is there by then (a director that shared it, did not return, and shares it again).
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[mine])
-        self.assertEqual((rc, json.loads(out)["action"], self.updated), (0, "exists", []), err)
-        # Right after the write an earlier scan, which had looked before it, puts its own report over it: written again.
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None, earlier])
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated), len(self.reads)), (0, "updated", 2, 3), err)
-        # A later scan does the same: its report keeps the place, and this one is said to have been overtaken.
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None, later])
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "newer", 1), err)
-        # Written over every time: which report stays there cannot be told, and the script does not go on for ever.
-        tries = share_daily_report.TRIES
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None] + [earlier] * tries)
-        self.assertEqual((rc, out, len(self.updated), len(self.reads)), (6, "", tries, tries + 1))
-        self.assertIn("written to %s %d times, and each time another report came after it" % (day["url"], tries), err)
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None] + [earlier] * (tries - 1))
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", tries), "the last write stood")
-
-    def test_a_read_that_fails_is_not_a_write_that_was_refused(self):
-        """The issue is read before each write and after it. A read GitHub refuses says nothing of the token's right
-        to edit: before anything was written it is a failure with nothing done, and after a write it leaves what
-        the issue says unknown, which is not the same as not shared."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
-        limited = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "rate limit exceeded", {}, None)
-        down = share_daily_report.urllib.error.URLError("down")
-        for failure in (limited, down):
-            rc, out, err, posted = self.share(shared=day, unread=failure)
-            self.assertEqual((rc, out, self.updated), (1, "", []), failure)
-            self.assertIn("that day's issue cannot be read (", err)
-            self.assertIn("and nothing was written to it; put it in the place of the text of %s by hand only where the same command "
-                          "with --dry-run then says it replaces that issue" % day["url"], err)
-            self.assertNotIn("cannot edit issues", err)
-            rc, out, err, posted = self.share(shared=day, after=failure)
-            self.assertEqual((rc, out, len(self.updated)), (6, "", 1), failure)
-            self.assertIn("written to that day's issue, which cannot be read again to tell whether the report is there", err)
-            self.assertRegex(err, r"run the command again where it does not say what this report says: python3 .*daily_report\.md "
-                                  r"--repo At1a8/inferpilot\n$")
-            self.assertNotIn("cannot edit issues", err)
-        # A write GitHub refuses is the token's: nothing is looked up again.
-        rc, out, err, posted = self.share(shared=day, post=limited)
-        self.assertEqual((rc, out, len(self.updated), len(self.reads)), (2, "", 1, 1))
-        self.assertIn("GITHUB_TOKEN cannot edit issues", err)
-        gone = share_daily_report.urllib.error.HTTPError("https://api.github.com", 410, "Gone", {}, None)
-        self.assertEqual(self.share(shared=day, post=gone)[0], 1)
-        # One GitHub refuses after this script wrote there is not the token's: it could edit a moment ago. The
-        # report that was written over this one in between stays, and this one is not shared.
-        with mock.patch.object(share_daily_report, "update", side_effect=[None, limited]) as update, \
-                mock.patch.object(daily_report, "latest", return_value=day), mock.patch.object(share_daily_report, "can_write", return_value=True), \
-                mock.patch.object(daily_report, "get", side_effect=[
-                    {"html_url": day["url"], "title": daily_report.title(day["date"]), "body": daily_report.MARKER + "\nthe morning's report"},
-                    {"html_url": day["url"], "title": daily_report.title(day["date"]),
-                     "body": daily_report.MARKER + "\nanother scan's, started earlier"}]), \
-                mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t"}), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-            self.report.write_text(self.REPORT)
-            rc = share_daily_report.main([str(self.report), "--repo", "At1a8/inferpilot"])
-        self.assertEqual((rc, out.getvalue(), update.call_count), (1, "", 2))
-        self.assertIn("HTTP 403 from GitHub, after another report was written over this one there; put it in the place of", err.getvalue())
-        self.assertNotIn("cannot edit issues", err.getvalue())
-
-    def test_an_issue_that_is_no_longer_the_days_report_is_not_written_to(self):
-        """The day's issue is found by its title and its marker when the reports are looked through, and written to
-        by its number a moment later. Whoever can write to the repository can retitle it for another day in between,
-        or put another text there: each read asks again whether it is that day's report, and one that is not is not
-        this report's place."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
-        other_day, other_text = {"title": daily_report.title("2026-11-24")}, {"body": "Notes of a meeting, put here by hand."}
-        # (a title of another use is no report's because the day is still in it, nor is the report's title with more after it)
-        for becomes in (other_day, other_text, {"title": "Weekly notes"}, {"title": "Incident notes 2026-11-23"},
-                        {"title": "InferPilot daily report 2026-11-23, superseded"}, {"title": "Old: InferPilot daily report 2026-11-23"}):
-            rc, out, err, posted = self.share(shared=day, becomes=becomes)
-            self.assertEqual((rc, out, self.updated, posted), (1, "", [], []), becomes)
-            self.assertIn("not shared; %s is no longer the report of 2026-11-23: it was retitled, or its text has lost the report's "
-                          "marker, since the reports were looked through, and nothing was written to it" % day["url"], err)
-            self.assertRegex(err, r"Run the command again, which looks for that day's report anew: python3 .*daily_report\.md "
-                                  r"--repo At1a8/inferpilot\n$")
-        # After this script wrote there: the report may be in an issue that is another day's now, or gone from it.
-        for then in (other_day, other_text):
-            rc, out, err, posted = self.share(shared=day, then=then)
-            self.assertEqual((rc, out, len(self.updated)), (6, "", 1), then)
-            self.assertIn("written to that day's issue, and %s is no longer the report of 2026-11-23" % day["url"], err)
-            self.assertIn("whether this report is shared cannot be told", err)
-            # (and after an update GitHub did not answer, which is looked up: the text alone does not make it the day's)
-            timeout = share_daily_report.urllib.error.URLError("timed out")
-            rc, out, err, posted = self.share(shared=day, post=timeout, then=then)
-            self.assertEqual((rc, out, len(self.updated)), (6, "", 1), then)
-            self.assertIn("timed out>, and %s is no longer the report of 2026-11-23" % day["url"], err)
-        # One that is the day's still is written to as ever, whatever else changed about it.
-        rc, out, err, posted = self.share(shared=day, becomes={"state": "closed", "labels": [{"name": "report"}]})
-        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1))
-
-    def test_a_report_a_newer_table_wrote_is_not_replaced(self):
-        """Every scan of a day starts from the day before, so it does not see what another scan of the day shared.
-        One from a checkout whose table of the model support dashboard is older would put a smaller dashboard in the
-        place of that one: the rows, columns or pull requests the newer table has more would be gone, with what was
-        decided for them. The script reads the dashboard of the report it is about to replace."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
-        ahead = self.REPORT.replace("| **GLM-5.3-Flash** |", "| **GLM-6** |") + "of a newer checkout\n"
-        self.assertNotEqual(ahead.count("| **GLM-6** |"), 0)
-        self.assertEqual(share_daily_report.newer_table(ahead), "row GLM-6")
-        for flags, token in (((), "t"), (("--dry-run",), "t"), ((), "")):  # before anything is written, or asked for
-            rc, out, err, posted = self.share(shared={**day, "body": ahead}, flags=flags, token=token)
-            self.assertEqual((rc, out, posted, self.updated), (8, "", [], []), (flags, token))
-            self.assertIn("that day's report (%s) carries a model support dashboard with what this checkout's table does not define "
-                          "(row GLM-6): a newer table wrote it" % day["url"], err)
-            self.assertIn("Update the InferPilot checkout, then scan again.", err)
-        # Also when it came there after the look for the day's report.
-        rc, out, err, posted = self.share(shared={**day, "body": "the morning's report"}, others=[ahead])
-        self.assertEqual((rc, out, self.updated), (8, "", []))
-        # A later scan's report keeps its place for that alone, whatever table wrote it; one without a dashboard,
-        # or with one that does not read, has nothing a whole one would take away.
-        mine = self.started("2026-11-23 09:17:06")
-        rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 10:00:00").replace("| **GLM-5.3-Flash** |", "| **GLM-6** |")})
-        self.assertEqual((rc, json.loads(out)["action"]), (0, "newer"))
-        for theirs in ("the morning's report", model_support.BLOCK.sub("", self.REPORT) + "by hand\n",
-                       self.REPORT.replace(model_support.CLOSE, "") + "cut short\n"):
-            self.assertEqual(share_daily_report.newer_table(theirs), "")
-            rc, out, err, posted = self.share(shared={**day, "body": theirs})
-            self.assertEqual((rc, json.loads(out)["action"]), (0, "updated"), theirs[:30])
-
-    def test_an_issue_is_edited_with_its_text_alone(self):
-        seen = []
-
-        def urlopen(req, timeout=0):
-            seen.append((req.get_method(), req.full_url, json.loads(req.data), req.get_header("Authorization")))
-            return io.BytesIO(b'{"number": 5, "html_url": "u"}')
-
-        with mock.patch.object(share_daily_report.urllib.request, "urlopen", urlopen):
-            share_daily_report.update("At1a8/inferpilot", 5, "the report", "t")
-            share_daily_report.post("At1a8/inferpilot", "InferPilot daily report 2026-11-23", "the report", "t")
-        self.assertEqual(seen, [
-            ("PATCH", "https://api.github.com/repos/At1a8/inferpilot/issues/5", {"body": "the report"}, "Bearer t"),
-            ("POST", "https://api.github.com/repos/At1a8/inferpilot/issues",
-             {"title": "InferPilot daily report 2026-11-23", "body": "the report"}, "Bearer t")],
-            "an update leaves the issue's title, state and labels as they are")
-
-    def test_a_report_older_than_the_latest_shared_is_not_posted(self):
-        newer = {"date": "2026-11-24", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9"}
-        rc, out, err, posted = self.share(shared=newer)
-        self.assertEqual((rc, out, posted), (1, "", []))
-        self.assertIn("newer than this one of 2026-11-23", err)
-
-    def test_nothing_is_posted_without_a_token_or_a_clean_report(self):
-        self.assertEqual(self.share(token="")[0::3], (2, []))
-        self.assertEqual(self.share(body=self.REPORT + "weights in /data/models/x\n")[0::3], (3, []))
-        self.assertEqual(self.share(body=self.REPORT + "| [#46784](https://github.com/sgl-project/sglang/pull/46784) | x |\n")[0::3], (5, []))
-        self.assertEqual(self.share(body=model_support.BLOCK.sub("", self.REPORT))[0::3], (7, []), "no model support dashboard")
-        self.assertEqual(self.share(body=self.REPORT.replace(daily_report.MARKER, ""))[0::3], (1, []), "no marker")
-        self.assertEqual(self.share(body=self.REPORT.replace("# InferPilot daily report 2026-11-23", "# Report"))[0::3], (1, []))
-        rc, out, err, posted = self.share(flags=["--dry-run"])
-        self.assertEqual((rc, json.loads(out)["title"], posted), (0, "InferPilot daily report 2026-11-23", []))
-
-    def test_a_dry_run_says_what_may_be_done_by_hand_and_nothing_where_it_cannot_tell(self):
-        """Whoever shares a report by hand does what the dry run says it would do, and nothing else: it writes
-        nothing, reads with whatever token there is or with none, and takes the same look at the issues as the
-        command that shares."""
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
-        for token in ("", "t"):
-            rc, out, err, posted = self.share(flags=["--dry-run"], token=token)
-            self.assertEqual((rc, json.loads(out)["would"], posted, self.updated, self.reads),
-                             (0, "open a new issue with this title and the report as its text", [], [], []))
-            self.assertNotIn("replaces", json.loads(out))
-            rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], token=token)
-            self.assertEqual((rc, json.loads(out)["would"], json.loads(out)["replaces"], posted, self.updated),
-                             (0, "put the report in the place of the text of %s" % day["url"], day["url"], [], []))
-            # What is to be left as it is, it says in the words the command that shares has for it.
-            rc, out, err, posted = self.share(shared={**day, "body": self.REPORT}, flags=["--dry-run"], token=token)
-            self.assertEqual((rc, json.loads(out)["action"], "would" in out), (0, "exists", False))
-            rc, out, err, posted = self.share(shared={**day, "date": "2026-11-24"}, flags=["--dry-run"], token=token)
-            self.assertEqual((rc, out), (1, ""))
-            # GitHub did not say what a member or a collaborator may do there: their issues were not counted, and
-            # the day's report may be one of them. Nothing is said that somebody would then do by hand.
-            # (whatever the look found: an issue it would call the day's, as the one to replace, as the one that says
-            # the same or holds a later scan's report, or as a later day's, may not be the one that is)
-            for found in ({}, day, {**day, "body": self.REPORT}, {**day, "body": self.started("2026-11-23 23:59:59", "later\n")},
-                          {**day, "date": "2026-11-24"}):
-                rc, out, err, posted = self.share(shared=found, flags=["--dry-run"], token=token, unsaid=True)
-                self.assertEqual((rc, out, posted, self.updated, self.reads), (1, "", [], [], []), found)
-                self.assertIn("which issues of At1a8/inferpilot are reports cannot be told", err)
-                self.assertRegex(err, r"Write nothing by hand on this answer; with such a token: python3 .*daily_report\.md "
-                                      r"--repo At1a8/inferpilot --dry-run\n$")
-                # Nor does the command that shares decide anything on such a look, whatever its token may write: the
-                # issue it would open could be the day's second, and the one it would replace the wrong one.
-                rc, out, err, posted = self.share(shared=found, token="t", unsaid=True)
-                self.assertEqual((rc, out, posted, self.updated, self.reads), (2, "", [], [], []), found)
-                self.assertIn("not shared; which issues of At1a8/inferpilot are reports cannot be told", err)
-                self.assertRegex(err, r"that day's report may be an issue of one of them\. Nothing was written; with such a token: "
-                                      r"python3 .*daily_report\.md --repo At1a8/inferpilot\n$")
-        # What it says to replace is what the command would write to: it takes the look the command takes at the
-        # issue just before it writes. The reports were looked through a moment ago, and the issue may have the
-        # report of a later scan since, say what this report says, or be no report of the day any more.
-        issue = "/repos/At1a8/inferpilot/issues/5"
-        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"])
-        self.assertEqual((rc, json.loads(out)["replaces"], self.reads, self.updated), (0, day["url"], [issue], []))
-        mine = self.started("2026-11-23 09:17:06")
-        rc, out, err, posted = self.share(body=mine, shared=day, flags=["--dry-run"], others=[self.started("2026-11-23 09:30:00", "later\n")])
-        self.assertEqual((rc, json.loads(out)["action"], "would" in out, self.updated), (0, "newer", False, []))
-        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], others=[self.REPORT])
-        self.assertEqual((rc, json.loads(out)["action"], "would" in out), (0, "exists", False))
-        for becomes in ({"title": daily_report.title("2026-11-24")}, {"body": "Notes of a meeting, put here by hand."},
-                        {"title": "Incident notes 2026-11-23"}):
-            rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], becomes=becomes)
-            self.assertEqual((rc, out, self.updated), (1, "", []), becomes)
-            self.assertIn("%s is no longer the report of 2026-11-23" % day["url"], err)
-            self.assertRegex(err, r"Write nothing to it by hand; ask again, which looks for that day's report anew: python3 .*"
-                                  r"daily_report\.md --repo At1a8/inferpilot --dry-run\n$")
-        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], unread=share_daily_report.urllib.error.URLError("down"))
-        self.assertEqual((rc, out), (1, ""))
-        self.assertIn("that day's issue cannot be read (", err)
-        self.assertIn("Write nothing by hand on this answer; ask again: python3 ", err)
-        # (a new issue is said where the day has none: there is no issue to look at again)
-        self.assertEqual(self.share(flags=["--dry-run"])[0], 0)
-        self.assertEqual(self.reads, [])
-        # Without a token GitHub answers a few requests an hour: a look it refuses says what is enough for it.
-        limited = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "rate limit exceeded", {}, None)
-        for token, hint in (("", True), ("t", False)):
-            rc, out, err, posted = self.share(shared=limited, flags=["--dry-run"], token=token)
-            self.assertEqual((rc, out), (1, ""))
-            self.assertIn("cannot read the reports shared in At1a8/inferpilot (HTTP Error 403: rate limit exceeded)", err)
-            self.assertEqual("GitHub answers only a few requests an hour without a GITHUB_TOKEN; one that can only read is enough for the "
-                             "look at the issues, and so for --dry-run; share it by hand" in err, hint, token)
-
-    def test_a_token_that_cannot_open_issues_is_named(self):
-        denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "Forbidden", {}, None)
-        rc, out, err, posted = self.share(post=denied)
-        self.assertEqual((rc, out, self.lookups.call_count), (2, "", 1))
-        self.assertIn("GITHUB_TOKEN cannot open issues", err)
-        self.assertIn("; share it by hand as the same command with --dry-run then says it would (README step 5), or later with: python3 ", err)
 
 
 class ModelSupportTest(unittest.TestCase):
@@ -1861,7 +901,7 @@ class ModelSupportTest(unittest.TestCase):
         # The previous report's: its cells, and the time and commits it was read at.
         earlier, s = model_support.start(self.tiny(kimi_amd_pd="open #20", glm_amd_pd="draft #30"))
         earlier.as_of = {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40}}
-        report = "# InferPilot daily report 2026-11-29\n\n" + model_support.render(s, earlier)
+        report = "# InferPilot scan log 2026-11-29\n\n" + model_support.render(s, earlier)
         dash, state = model_support.start(store, report)
         self.assertEqual((state["base_from"], self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_amd_pd")),
                          ("the previous report", "open #20", "draft #30"))
@@ -1986,22 +1026,16 @@ class ModelSupportTest(unittest.TestCase):
         self.assertFalse(model_support.refresh_pulls(dash, state, self.github({13: self.pull(13, "closed"), 14: down, 20: self.pull(20)})))
         self.assertEqual((self.text(dash, "kimi_amd_pd"), state["log"]), ("draft #20", []), "the pull requests after the failure are not read")
         self.assertIn("for 3 of the 4 pull requests the dashboard cites as not merged", state["notes"][0])
-        # A pull request the table cites that GitHub says is not there: the others are read on, and its cell keeps
-        # what the table has, which nobody has read. The dashboard is not whole with it, and says which one it is.
         dash, state = model_support.start(self.tiny())
-        there = {20: self.pull(20), 21: self.pull(21), 14: self.pull(14, base="miles")}
-        self.assertFalse(model_support.refresh_pulls(dash, state, self.github(there)))
+        self.assertTrue(model_support.refresh_pulls(dash, state, self.github({20: self.pull(20), 21: self.pull(21), 14: self.pull(14, base="miles")})))
         self.assertEqual((self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_nvidia_sp")), ("open #20", "✗; closed #13"))
-        self.assertEqual(state["notes"], ["`o/fw#13` is not on GitHub (HTTP 404): its cells keep it as the table has it, which nobody has "
-                                          "read. Correct the table where it cites it (knowledge/model_support.json)."],
-                         "a pull request that is not there does not stop the others, and is not passed over")
+        self.assertIn("`o/fw#13` is not on GitHub any more", state["notes"][0], "a pull request that is gone does not stop the others")
         # The time the dashboard was read moves on only when everything was read.
         listing = lambda url, retries=0: []  # noqa: E731
-        for given, read in (({**there, 13: self.pull(13, "closed")}, True), (there, False), ({}, False)):
-            with mock.patch.object(model_support, "get_pull", self.github(given)), mock.patch.object(model_support.gh, "request", listing), \
-                    mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
-                dash, state = model_support.refresh(self.tiny())
-            self.assertEqual(dash.as_of["pulls"], "2026-11-30T07:00:00Z" if read else "2026-11-25T00:00:00Z", sorted(given))
+        with mock.patch.object(model_support, "get_pull", self.github({})), mock.patch.object(model_support.gh, "request", listing), \
+                mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
+            dash, state = model_support.refresh(self.tiny())
+            self.assertEqual(dash.as_of["pulls"], "2026-11-30T07:00:00Z")
         asked = []
         with mock.patch.object(model_support, "get_pull", self.github({13: down})), \
                 mock.patch.object(model_support.gh, "request", lambda url, retries=0: asked.append(url) or []):
@@ -2075,17 +1109,9 @@ class ModelSupportTest(unittest.TestCase):
             return pages[re.search(r"/repos/(o/\w+)/issues\?", url).group(1)] if "page=1" in url else []
 
         state = {"pulls": {}, "notes": []}
-        given = {62: self.pull(62, "draft", base="miles", title="t62"), 63: self.pull(63, "merged", base="miles", title="t63")}
-        leads, read = model_support.opened_leads(dash, state, listing, self.github(given))
-        # GitHub listed mono#9 and then did not give it: the lead stands, as the listing has it, and the reading is
-        # not whole, which the dashboard says with the pull request's name. The time it was read at stays.
-        self.assertEqual((read, len(state["notes"])), (False, 1))
-        self.assertIn("GitHub could not be read (HTTP Error 404: Not Found) for `o/mono#9`, opened since 2026-11-25 00:00 UTC, and the "
-                      "pull requests after it were not asked for", state["notes"][0])
-        whole = {"pulls": {}, "notes": []}
-        self.assertEqual((model_support.opened_leads(dash, whole, listing, self.github({**given, 9: self.pull(9, "open", title="t9")}))[1],
-                          whole["notes"], whole["pulls"]["o/mono#9"].get("partial")), (True, [], None), "each of them given: read whole")
-        del seen[2:]
+        leads, read = model_support.opened_leads(dash, state, listing, self.github({
+            62: self.pull(62, "draft", base="miles", title="t62"), 63: self.pull(63, "merged", base="miles", title="t63")}))
+        self.assertTrue(read)
         self.assertEqual([(l["kind"], l["as"], [c["feature"] for c in l["cells"]]) for l in leads],
                          [("opened", "draft #62 into miles", ["pd"]), ("opened", "merged #63 into miles", ["sp"]),
                           ("opened", "open mono#9", ["mono"])],
@@ -2099,23 +1125,10 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual(model_support.opened_since("o/fw", since, listing)[1], True)
         # Where GitHub gives none of the pull requests themselves, each lead is as the listing has it: merged or
         # not, a draft or not, and its base unknown.
-        alone, asked = {"pulls": {}, "notes": []}, []
-        timeout = model_support.urllib.error.URLError("timed out")
-
-        def none(repo, number):
-            asked.append(number)
-            raise timeout
-
-        got, read = model_support.opened_leads(dash, alone, listing, none)
-        self.assertEqual([l["as"] for l in got], ["draft #62", "#63", "open mono#9"])
+        alone = {"pulls": {}, "notes": []}
+        self.assertEqual([l["as"] for l in model_support.opened_leads(dash, alone, listing, self.github({}))[0]],
+                         ["draft #62", "#63", "open mono#9"])
         self.assertEqual({k: v.get("partial") for k, v in alone["pulls"].items()}, {"o/fw#62": True, "o/fw#63": True, "o/mono#9": True})
-        self.assertEqual((read, asked, len(alone["notes"])), (False, [62], 1), "the first one it did not give is named, and no other is asked for")
-        self.assertIn("for `o/fw#62`, opened since", alone["notes"][0])
-        # (and a refresh whose pull requests were not all given keeps the time it was read at: it is not whole)
-        with mock.patch.object(model_support, "get_pull", self.github({})), mock.patch.object(model_support.gh, "request", listing), \
-                mock.patch.object(model_support, "now", lambda: "2026-11-30T07:00:00Z"):
-            ungiven, said = model_support.refresh(self.tiny())
-        self.assertEqual((ungiven.as_of["pulls"], ungiven.as_of["at"]), (since, "2026-11-30T07:00:00Z"))
         # More pages than it reads: the older pull requests were not listed, so the time the dashboard was read at
         # stays where it is, and the next scan lists them again.
         endless = lambda url, retries=0: [pages["o/fw"][0]] * 100  # noqa: E731
@@ -2168,28 +1181,21 @@ class ModelSupportTest(unittest.TestCase):
             dash, state = model_support.refresh(self.tiny(), repo_dir=str(Path(d, "nowhere")), github=False)
             self.assertEqual(dash.as_of["commits"]["o/fw"], "a" * 40)
             self.assertIn("checkout could not be read", state["notes"][0])
-            # A checkout that does not go back to the commit the dashboard was read up to is read since the time
-            # instead, by the commits' dates, and that is not every commit merged since: one made before the time
-            # and merged after it is dated before it, and a shallow checkout goes back to no time. The dashboard
-            # says what was not looked at, and stays as of that commit; one that goes back to it says nothing.
-            with tempfile.TemporaryDirectory() as shallow, tempfile.TemporaryDirectory() as behind:
+            # A shallow checkout that lacks the commit the dashboard was read up to is read since the time, and has
+            # not every commit since: the dashboard says what was not looked at, where a full checkout says nothing.
+            with tempfile.TemporaryDirectory() as shallow:
                 subprocess.run(["git", "clone", "-q", "--depth", "1", "file://" + d, shallow], check=True, capture_output=True)
-                subprocess.run(["git", "clone", "-q", "file://" + d, behind], check=True, capture_output=True)
-                subprocess.run(["git", "-C", behind, "checkout", "-q", "--detach", "HEAD~1"], check=True, capture_output=True)
-                cut = "is shallow and lacks the commit the dashboard was read up to (%s)"
-                apart = "What the framework's checkout is at does not go back to the commit the dashboard was read up to (%s)"
-                for checkout, upto, said, leads in ((shallow, first, cut, ["#8"]), (d, first, "", ["#8", "check:sp"]),
-                                                    (d, "0" * 40, apart, ["#8", "check:sp"]),  # a commit it never had: main was rewritten
-                                                    (behind, head, apart, ["check:sp"])):      # it is behind the commit
+                # (a full checkout that lacks the commit has every commit since the time: main was rewritten)
+                for checkout, upto, said in ((shallow, first, True), (d, first, False), (d, "0" * 40, False)):
                     store = self.tiny()
                     store.as_of["commits"]["o/fw"] = upto
                     dash, state = model_support.refresh(store, repo_dir=checkout, github=False)
-                    lacks = [n for n in state["notes"] if "the commit the dashboard was read up to" in n]
-                    self.assertEqual([said % upto[:10] in n for n in lacks], [True] if said else [], (checkout, upto, lacks))
-                    # It stays as of the commit it was read up to, and of its time: a scan whose checkout goes back to it reads them all.
-                    self.assertEqual((dash.as_of["commits"]["o/fw"], dash.as_of["commits_at"] == store.as_of["pulls"]),
-                                     (upto if said else head, bool(said)), (checkout, upto))
-                    self.assertEqual([l["ref"] for l in state["leads"]], leads, "what the checkout has is looked at all the same")
+                    lacks = [n for n in state["notes"] if "is shallow and lacks the commit the dashboard was read up to (%s)" % upto[:10] in n]
+                    # It stays as of the commit it was read up to, and of its time: a scan with the history reads them all.
+                    self.assertEqual((len(lacks), dash.as_of["commits"]["o/fw"], dash.as_of["commits_at"] == store.as_of["pulls"]),
+                                     (int(said), upto if said else head, said), (checkout, upto))
+                    self.assertEqual([l["ref"] for l in state["leads"]], ["#8"] if said else ["#8", "check:sp"],
+                                     "what the checkout has is looked at all the same")
 
     def test_a_reader_decides_a_lead_and_one_left_undecided_goes_to_the_next_scan(self):
         dash, state = model_support.start(self.tiny())
@@ -2219,7 +1225,7 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("#50 is merged on GitHub", got["notes"][0])
         self.assertEqual(model_support.skip_leads(state, ["L2"], "a follow-up fix"), ["L3"])
         self.assertEqual(state["leads"][1]["decided"], "skipped: a follow-up fix")
-        # The reason goes into the daily report as it is, and an issue has a length: a cell is not set without one,
+        # The reason goes into the scan log as it is, and an issue has a length: a cell is not set without one,
         # nor with one that is longer than a line of the report's table.
         for bad in (dict(model="GLM-6"), dict(platform="Intel"), dict(feature="DCP"), dict(text="maybe"), dict(leads=["L9"]),
                     dict(why=" \n"), dict(why="w" * (model_support.WHY_MAX + 1))):
@@ -2244,12 +1250,8 @@ class ModelSupportTest(unittest.TestCase):
         again, s2 = model_support.start(self.tiny(), block.replace(carried, carried.replace(
             " -->", "; draft #70=glm/amd/pd,glm/amd/sp; open #71=glm/amd/sp; open #72=kimi/nvidia/pd; open #73 into miles=glm/amd/sp -->")))
         self.assertEqual(self.text(again, "glm_amd_pd"), "#50")
-        said = len(s2["notes"])
-        read = model_support.find_leads(again, s2, github=True, listing=lambda url, retries=0: [], pull_of=self.github({
+        model_support.find_leads(again, s2, github=True, listing=lambda url, retries=0: [], pull_of=self.github({
             70: self.pull(70, "open", title="t70"), 71: self.pull(71, "closed"), 72: self.pull(72), 73: model_support.urllib.error.URLError("down")}))
-        # (GitHub did not give #73: it keeps the state the report gave it, and the reading is not whole, by name)
-        self.assertEqual((read, len(s2["notes"]) - said), (False, 1))
-        self.assertIn("GitHub could not be read (<urlopen error down>) for `o/fw#73`, a lead an earlier scan left undecided", s2["notes"][-1])
         self.assertEqual([(l["kind"], l["as"], [c["feature"] for c in l["cells"]]) for l in s2["leads"]],
                          [("carried", "open #70", ["sp"]), ("check", "the startup checks of SP", ["sp", "sp", "sp"]),
                           ("carried", "open #73 into miles", ["sp"])],
@@ -2634,7 +1636,7 @@ class ModelSupportTest(unittest.TestCase):
         with mock.patch.object(model_support, "commits_since", commits_since), \
                 mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
             model_support.find_leads(dash, state, repo_dir="/a/checkout", listing=lambda url, retries=0: opened if "o/fw" in url else [],
-                                     pull_of=self.github({81: self.pull(81, "open"), 82: self.pull(82, "open")}))
+                                     pull_of=self.github({82: self.pull(82, "open")}))
         self.assertEqual(asked, [("c" * 40, "2026-11-28T06:00:00Z"), ("a" * 40, "2026-11-25T00:00:00Z")],
                          "since the report, and for the new cells since the table")
         self.assertEqual([(l["kind"], l["as"], ["_".join((c["model"], c["platform"], c["feature"])) for c in l["cells"]]) for l in state["leads"]],
@@ -2664,7 +1666,7 @@ class ModelSupportTest(unittest.TestCase):
         with mock.patch.object(model_support, "commits_since", commits_since), \
                 mock.patch.object(model_support, "git", lambda *a: mock.Mock(returncode=0, stdout="d" * 40 + "\n")):
             model_support.find_leads(again, s2, repo_dir="/a/checkout", listing=lambda url, retries=0: opened if "o/fw" in url else [],
-                                     pull_of=self.github({81: self.pull(81, "open"), 82: self.pull(82, "open")}))
+                                     pull_of=self.github({82: self.pull(82, "open")}))
         self.assertEqual(asked[-1], ("a" * 40, "2026-11-25T00:00:00Z"))
         self.assertEqual(([(l["as"], [c["feature"] for c in l["cells"]]) for l in s2["leads"]], "grown" in s2, s2["notes"]),
                          ([("open #82", ["pd"]), ("#84", ["sp"])], False, []), "read whole this time: nothing of it goes on")
@@ -2672,7 +1674,7 @@ class ModelSupportTest(unittest.TestCase):
         # Through the files, as a scan does it: refresh writes the scan's dashboard, set and render read it again.
         with tempfile.TemporaryDirectory() as d:
             for name, text in (("store.json", json.dumps(self.TINY)), ("previous.md", report),
-                               ("daily_report.md", "# InferPilot daily report\n\n## 5. Model support dashboard\n\n## Notes\n")):
+                               ("scan_log.md", "# InferPilot scan log\n\n## 5. Model support dashboard\n\n## Notes\n")):
                 Path(d, name).write_text(text, encoding="utf-8")
             scan = str(Path(d, "model_support.json"))
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
@@ -2680,8 +1682,8 @@ class ModelSupportTest(unittest.TestCase):
                                                      "--previous", str(Path(d, "previous.md"))]), 0, err.getvalue())
                 self.assertEqual(model_support.main(["set", "--state", scan, "--model", "glm", "--platform", "amd", "--feature", "pd", "--cell", "",
                                                      "--why", "nothing found", "--no-github"]), 0, err.getvalue())
-                self.assertEqual(model_support.main(["render", "--state", scan, "--into", str(Path(d, "daily_report.md"))]), 0, err.getvalue())
-            written = Path(d, "daily_report.md").read_text(encoding="utf-8")
+                self.assertEqual(model_support.main(["render", "--state", scan, "--into", str(Path(d, "scan_log.md"))]), 0, err.getvalue())
+            written = Path(d, "scan_log.md").read_text(encoding="utf-8")
             self.assertIn("<!-- leads: grown:2026-11-25T00:00:00Z@%s=" % ("a" * 40), written, "the cells that stay to read are in the report")
             self.assertEqual(len(model_support.start(self.tiny(), written)[1]["grown"]["keys"]), 8)
         # A shallow checkout that has the report's commit and not the table's older one has not read them whole.
@@ -2767,26 +1769,11 @@ class ModelSupportTest(unittest.TestCase):
             run("rm", "-q", "python/pyproject_other.toml")
             run("commit", "-q", "-m", "[Chore] deps: move the pins")
             gone, s5 = model_support.start(store, "# r\n\n%s\n" % block)
-            read_at, read_up_to = gone.as_of.get("commits_at"), gone.as_of["commits"].get("o/fw")
-            model_support.find_leads(gone, s5, repo_dir=d, github=False, at="2026-12-01T00:00:00Z")
+            model_support.find_leads(gone, s5, repo_dir=d, github=False)
             self.assertEqual((gone.as_of["commits"]["o/mono"], [n for n in s5["notes"] if "could not be read" in n]),
                              ("c" * 40, ["Where main pins o/mono could not be read (python/pyproject_other.toml, as `pins` in the table has it): "
                                          "the cells of the features kept there are as of cccccccccc, and whether main still pins that commit "
                                          "is to check."]))
-            # Nor was the checkout then read for all the dashboard needs: what the plugin got or lost is not looked
-            # at. The commits stay as of where they were read before, which is what a scan's refresh ends with exit 4
-            # for, where a pin that was read moves them on.
-            self.assertEqual((gone.as_of.get("commits_at"), gone.as_of["commits"].get("o/fw")), (read_at, read_up_to))
-            self.assertEqual(back.as_of.get("commits_at") == read_at, False, "a pin that was read: the commits are as of this reading")
-            store_file, state_file = Path(d, "store.json"), Path(d, "model_support.json")
-            store_file.write_text(json.dumps(pinned), encoding="utf-8")
-            with mock.patch.object(model_support, "get_pull", side_effect=self.github({n: self.pull(n) for n in (14, 20, 21)} | {13: self.pull(13, "closed")})), \
-                    mock.patch.object(model_support, "opened_since", return_value=([], True)), \
-                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
-                rc = model_support.main(["refresh", "--store", str(store_file), "--repo-dir", d, "--out", str(state_file)])
-            self.assertEqual(rc, 4, err.getvalue())
-            self.assertIn("NOT COMPLETE: The framework's checkout could not be read for all the dashboard needs", err.getvalue())
-            self.assertIn("Where main pins o/mono could not be read", err.getvalue())
         # A pull request of that repository that merges is not in the commit main pins by merging: it counts as in a
         # pull request until a reader, who has the pin to read, writes it as there.
         dash, state = model_support.start(model_support.Dashboard({**pinned, "cells": {**pinned["cells"], "glm": {
@@ -2952,12 +1939,12 @@ class ModelSupportTest(unittest.TestCase):
         earlier.as_of = {"pulls": "2026-11-28T06:00:00Z", "commits": {"o/fw": "c" * 40}}
         s["leads"] = [{"id": "L1", "kind": "opened", "ref": "#70", "as": "open #70", "title": "t", "date": "", "url": "",
                        "cells": [{"model": "glm", "platform": "amd", "feature": "sp", "cell": "✗"}]}]
-        good = "# InferPilot daily report 2026-11-28\n\n" + model_support.render(s, earlier)
-        partial = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        good = "# InferPilot scan log 2026-11-28\n\n" + model_support.render(s, earlier)
+        partial = (Path(__file__).resolve().parent.parent / "templates" / "scan_log.md").read_text(encoding="utf-8")
         before = "# a report from before the dashboard\n"
         older_d, s_older = model_support.start(self.tiny(kimi_amd_pd="closed #20"))
         older_d.as_of = {"pulls": "2026-11-26T06:00:00Z", "commits": {"o/fw": "c" * 40}}
-        older = "# InferPilot daily report 2026-11-26\n\n" + model_support.render(s_older, older_d)
+        older = "# InferPilot scan log 2026-11-26\n\n" + model_support.render(s_older, older_d)
         to_come = good.replace("pulls=2026-11-28T06:00:00Z", "pulls=2099-01-01T00:00:00Z")
         self.assertNotEqual(to_come, good)
         for reports, started, cell, notes in (
@@ -3131,73 +2118,10 @@ class ModelSupportTest(unittest.TestCase):
             model_support.set_cell(big, s, m, p, f, "open #99999", reason, github=False)
         self.assertLessEqual(len(model_support.render(s, big)), model_support.BLOCK_MAX)
 
-    def test_a_dashboard_that_was_not_read_whole_is_not_a_scans(self):
-        """Every scan makes the dashboard anew from the repository's table, and its report is of all it set out to
-        read or there is none. Where GitHub cannot be read for a pull request a cell cites, or for those opened
-        since, refresh writes what it has, says what is missing and ends with exit 4, which the scan's retry
-        (scripts/retry.py) takes for a step to run again."""
-        down = model_support.urllib.error.URLError("down")
-        pulls = {n: self.pull(n, "open") for n in (14, 20, 21)}
-        pulls[13] = self.pull(13, "closed")
-
-        def run(fetch, listed, *more):
-            with tempfile.TemporaryDirectory() as d:
-                store, state = str(Path(d, "store.json")), str(Path(d, "model_support.json"))
-                Path(store).write_text(json.dumps(self.TINY), encoding="utf-8")
-                with mock.patch.object(model_support, "get_pull", side_effect=fetch), \
-                        mock.patch.object(model_support, "opened_since", side_effect=listed), \
-                        redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                    rc = model_support.main(["refresh", "--store", store, "--out", state, *(m.replace("<tmp>", d) for m in more)])
-                return rc, json.loads(Path(state).read_text(encoding="utf-8")), out.getvalue(), err.getvalue()
-
-        whole = lambda repo, since, fetch=None: ([], True)  # noqa: E731
-        rc, state, out, err = run(self.github(pulls), whole)
-        self.assertEqual((rc, err), (0, ""), "GitHub read for every pull request cited and for those opened since")
-        # a pull request a cell cites cannot be read
-        rc, state, out, err = run(self.github({**pulls, 21: down}), whole)
-        self.assertEqual(rc, 4)
-        self.assertIn("model_support: NOT COMPLETE: GitHub could not be read for all the dashboard needs; what it has is in ", err)
-        self.assertIn("GitHub could not be read (", err, "with what the dashboard says is missing")
-        self.assertIn("model support dashboard: from the repository's table", out, "what it has is written and listed all the same")
-        # a pull request a cell cites is not on GitHub: nobody has read the state its cell shows
-        rc, state, out, err = run(self.github({n: p for n, p in pulls.items() if n != 13}), whole)
-        self.assertEqual(rc, 4)
-        self.assertIn("`o/fw#13` is not on GitHub (HTTP 404): its cells keep it as the table has it, which nobody has read", err)
-        # the pull requests opened since cannot be listed, or not all of them
-        for listed in (mock.Mock(side_effect=down), lambda repo, since, fetch=None: ([], False)):
-            self.assertEqual(run(self.github(pulls), listed)[0], 4)
-        # one of them, a lead, is listed and then not given: what it is for was not read, and it is named
-        opened = [{"number": 62, "title": "[Feat] [AMD] glm-5.3-flash: PD on MI355X", "draft": True, "created_at": "2026-11-28T01:00:00Z",
-                   "pull_request": {}}]
-        listed = lambda repo, since, fetch=None: (opened if repo == "o/fw" else [], True)  # noqa: E731
-        rc, state, out, err = run(self.github({**pulls, 62: down}), listed)
-        self.assertEqual((rc, [l["as"] for l in state["leads"]]), (4, ["draft #62"]), "the lead stands as the listing has it")
-        self.assertIn("NOT COMPLETE: GitHub could not be read for all the dashboard needs", err)
-        self.assertIn("GitHub could not be read (<urlopen error down>) for `o/fw#62`, opened since 2026-11-25 00:00 UTC", err)
-        self.assertEqual(run(self.github({**pulls, 62: self.pull(62, "draft")}), listed)[0], 0)
-        # the checkout it was given for the commits merged since is none that can be read
-        rc, state, out, err = run(self.github(pulls), whole, "--repo-dir", "<tmp>")
-        self.assertEqual(rc, 4)
-        self.assertIn("model_support: NOT COMPLETE: The framework's checkout could not be read for all the dashboard needs", err)
-        # or one that does not go back to the commit the table was read at: the commits after it cannot be listed,
-        # and those dated since its time are not all that were merged since
-        if shutil.which("git"):
-            with tempfile.TemporaryDirectory() as checkout:
-                for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
-                                              "commit", "-q", "--allow-empty", "-m", "another history"]):
-                    subprocess.run(["git", "-C", checkout, *args], check=True, capture_output=True)
-                rc, state, out, err = run(self.github(pulls), whole, "--repo-dir", checkout)
-            self.assertEqual(rc, 4)
-            self.assertIn("NOT COMPLETE: The framework's checkout could not be read for all the dashboard needs", err)
-            self.assertIn("What the framework's checkout is at does not go back to the commit the dashboard was read up to (aaaaaaaaaa)", err)
-        # Read on purpose without GitHub, it is whole as far as it was asked.
-        rc, state, out, err = run(self.github({}), mock.Mock(side_effect=down), "--no-github")
-        self.assertEqual((rc, "NOT COMPLETE" in err), (0, False))
-
     def test_the_commands(self):
-        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        template = (Path(__file__).resolve().parent.parent / "templates" / "scan_log.md").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as d:
-            store, state, report = (str(Path(d, n)) for n in ("store.json", "model_support.json", "daily_report.md"))
+            store, state, report = (str(Path(d, n)) for n in ("store.json", "model_support.json", "scan_log.md"))
             Path(store).write_text(json.dumps(self.TINY), encoding="utf-8")
             Path(report).write_text(template, encoding="utf-8")
 
@@ -3249,7 +2173,7 @@ class ModelSupportTest(unittest.TestCase):
                 self.assertEqual(Path(report).read_text(encoding="utf-8"), want)
                 self.assertEqual(run("check", report, "--store", store)[0], 0)
             # The repository's file is edited by hand only, and save writes it again as it is kept. No scan writes it:
-            # the dashboard is kept in the daily reports, so save takes no scan's dashboard.
+            # the dashboard is kept in the scan logs, so save takes no scan's dashboard.
             self.assertEqual(run("save", "--store", store)[0], 0)
             self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
             with self.assertRaises(SystemExit, msg="a scan's dashboard is not written to the repository's file"):
@@ -3277,7 +2201,7 @@ class ModelSupportTest(unittest.TestCase):
 
     def test_the_section_is_public_and_takes_what_the_report_leaves_it(self):
         block = dashboard()
-        self.assertEqual((daily_report.leaks(block), daily_report.untitled(block)), ([], []))
+        self.assertEqual((scan_log.leaks(block), scan_log.untitled(block)), ([], []))
         self.assertLess(len(block), 17000, "the template and the dispatcher give the dashboard about 15,000 characters of the issue")
         self.assertNotIn("https://github.com/", block,
                          "a plain link adds a mention to each pull request it names, upstream, in every report: the dashboard's go "
@@ -4406,11 +3330,11 @@ class ProposeKnowledgeTest(unittest.TestCase):
         self.body.write_text("KI-001: weights in /fastvault/private-model, dcp 8\n")
         # the machine the run is on mounts storage on /fastvault
         with mock.patch.object(propose_knowledge, "mounted_roots", return_value=("fastvault",)), \
-                mock.patch.object(daily_report, "LOCAL", daily_report.local_paths(("fastvault",))):
+                mock.patch.object(scan_log, "LOCAL", scan_log.local_paths(("fastvault",))):
             self.assertEqual(self.propose(token="")[0], 3, "the description names a path of the machine")
         self.assertIn('\nmounts ["fastvault"]\n', "\n" + saved.read_text(), "the clean change is kept, with what is local there")
         # the machine it is proposed from does not
-        self.assertEqual(daily_report.leaks(self.body.read_text()), [], "the test meant a path that is not local here")
+        self.assertEqual(scan_log.leaks(self.body.read_text()), [], "the test meant a path that is not local here")
         rc, _, err = self.propose(api=self.github([]), extra=["--patch", str(saved)])
         self.assertEqual(rc, 3, err)
         self.assertIn("/fastvault/private-model", err)
@@ -5240,226 +4164,6 @@ class LeakScanTest(unittest.TestCase):
         self.assertEqual([f["where"] for f in out["leaks"]], ["%s a.py:2" % first[:10]])
 
 
-class RetryTest(unittest.TestCase):
-    """scripts/retry.py: a step of a scan's collection is run until it ends well, three more times at most, and one
-    that does not is the scan's error, with the reason."""
-
-    # a step that fails until it has been run `good` times: it counts its runs in a file
-    STEP = ("import sys; from pathlib import Path; p = Path(sys.argv[1]); n = int(p.read_text() or 0) + 1 if p.exists() else 1; "
-            "p.write_text(str(n)); print('out %d' % n) if sys.argv[3:] else None; "
-            "sys.exit(0) if n >= int(sys.argv[2]) else (print('reading the issues\\nGitHub gave a part of it, try %d\\n' % n, file=sys.stderr), sys.exit(4))")
-
-    def step(self, good, *args):
-        """(exit code, the times the step ran, the log's lines without their times, what retry said on stderr)"""
-        with tempfile.TemporaryDirectory() as tmp:
-            runs, log = Path(tmp) / "runs", Path(tmp) / "collect.log"
-            with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest") as sleep:
-                rc = retry.main(["--name", "issues", "--log", str(log), *args, "--", sys.executable, "-c", self.STEP, str(runs), str(good)])
-            lines = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
-            self.assertTrue(all(re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z ", line) for line in log.read_text().splitlines()))
-            return rc, int(runs.read_text()), lines, err.getvalue(), [c.args[0] for c in sleep.call_args_list]
-
-    def test_a_step_that_ends_well_is_run_once(self):
-        rc, runs, log, said, waits = self.step(1)
-        self.assertEqual((rc, runs, log, waits), (0, 1, ["issues: collected"], []))
-
-    def test_a_step_that_fails_is_said_and_run_again(self):
-        rc, runs, log, said, waits = self.step(3)
-        self.assertEqual((rc, runs, waits), (0, 3, [20, 40]), "the pause grows with the attempt")
-        self.assertEqual(log, ["issues: attempt 1 failed (exit 4: GitHub gave a part of it, try 1); retry 1 of 3 in 20 s",
-                               "issues: attempt 2 failed (exit 4: GitHub gave a part of it, try 2); retry 2 of 3 in 40 s",
-                               "issues: collected on retry 2"])
-        self.assertIn("retry: issues: attempt 1 failed", said, "said on stderr as well, where whoever runs the scan reads it")
-        self.assertIn("GitHub gave a part of it, try 1\n", said, "and what the step itself said is passed on")
-        self.assertEqual(self.step(4)[:2], (0, 4), "the third retry is the last")
-
-    def test_a_step_that_still_fails_after_three_retries_is_the_scans_error(self):
-        rc, runs, log, said, waits = self.step(9)
-        self.assertEqual((rc, runs, waits), (4, 4, [20, 40, 60]), "its own exit code, after the first attempt and three more")
-        self.assertEqual(log[-1], "issues: not collected after 3 retries (exit 4: GitHub gave a part of it, try 4)")
-        self.assertTrue(said.rstrip().endswith("retry: issues: not collected after 3 retries (exit 4: GitHub gave a part of it, try 4)"),
-                        "the last line says which step, after how many retries, and why")
-        rc, runs, log, said, waits = self.step(9, "--retries", "1", "--wait", "0")
-        self.assertEqual((rc, runs, waits, log[-1]), (4, 2, [0], "issues: not collected after 1 retry (exit 4: GitHub gave a part of it, try 2)"))
-        self.assertEqual(self.step(9, "--retries", "0")[:2], (4, 1))
-
-    def test_what_the_step_writes_is_the_steps(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            done = subprocess.run([sys.executable, str(SCRIPTS / "retry.py"), "--name", "ci", "--wait", "0", "--", sys.executable, "-c", self.STEP,
-                                   str(Path(tmp) / "runs"), "2", "aloud"], capture_output=True, text=True)
-        self.assertEqual((done.returncode, done.stdout), (0, "out 1\nout 2\n"), "its stdout is passed on, of every attempt")
-        self.assertIn("retry: ci: collected on retry 1", done.stderr)
-
-    def test_a_step_that_cannot_run_has_failed(self):
-        with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest"):
-            rc = retry.main(["--name", "upstream", "--retries", "1", "--", "/no/such/command"])
-        self.assertEqual(rc, 127)
-        self.assertIn("upstream: not collected after 1 retry (exit 127: cannot be started: ", err.getvalue())
-        with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest"):
-            rc = retry.main(["--name", "dashboard", "--retries", "0", "--", sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
-        self.assertEqual(rc, 137, "one a signal ended has no exit code of its own: 128 and the signal's number, as a shell gives it")
-        self.assertIn("dashboard: not collected after 0 retries (exit 137: ended by signal 9 (SIGKILL))", err.getvalue())
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            retry.main(["--name", "ci", "--"])
-
-    def test_a_step_that_hangs_is_stopped_and_has_failed(self):
-        """A fetch that never answers ends neither well nor badly: an attempt that runs longer than it may is
-        stopped, said, and run again like one that failed."""
-        hang = [sys.executable, "-c", "import sys, time; print('fetching', file=sys.stderr, flush=True); time.sleep(15)"]
-        started = time.monotonic()
-        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest"):
-            log = Path(tmp) / "collect.log"
-            rc = retry.main(["--name", "main", "--log", str(log), "--retries", "1", "--timeout", "0.5", "--", *hang])
-            lines = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
-        self.assertLess(time.monotonic() - started, 20, "each attempt is stopped after its time")
-        self.assertEqual((rc, lines), (124, ["main: attempt 1 failed (exit 124: stopped: still running after 0.5 s); retry 1 of 1 in 20 s",
-                                             "main: not collected after 1 retry (exit 124: stopped: still running after 0.5 s)"]))
-        # (one that ends in time is not touched, and no limit is no limit)
-        quick = [sys.executable, "-c", "pass"]
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual((retry.main(["--name", "ci", "--timeout", "30", "--", *quick]), retry.main(["--name", "ci", "--timeout", "0", "--", *quick])), (0, 0))
-
-    # a step that starts two processes of its own, one of them in a session of its own (as setsid or nohup starts
-    # one), which outlive it by a minute unless they are stopped, and says which: then it hangs, or fails, as it is told
-    CHILD = ("import subprocess, sys, time; from pathlib import Path; "
-             "kids = [subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=apart) for apart in (False, True)]; "
-             "Path(sys.argv[1]).write_text('%d %d %d' % (__import__('os').getpid(), kids[0].pid, kids[1].pid)); "
-             "time.sleep(60) if sys.argv[2] == 'hang' else sys.exit(3)")
-
-    @staticmethod
-    def running(pid):
-        """Whether a process is still there and not just waiting to be reaped."""
-        try:
-            return Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split()[0] != "Z"
-        except OSError:
-            return False
-
-    def gone(self, pids, within=5.0):
-        end = time.monotonic() + within
-        while time.monotonic() < end and any(self.running(p) for p in pids):
-            time.sleep(0.05)
-        return [p for p in pids if self.running(p)]
-
-    def test_a_step_that_did_not_end_well_leaves_nothing_running(self):
-        """A fetch that is stopped, or that fails, may have started processes of its own, which would hold a lock or
-        write to the checkout beside the next attempt. What is stopped is the attempt, every process of it: its
-        process group, and what left the group for a session of its own, found by the tag it inherited. And when
-        this script is stopped itself, its command goes with it."""
-        for how, timeout in (("hang", "2"), ("fail", "30")):
-            with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()), mock.patch.object(retry, "rest"):
-                pids = Path(tmp) / "pids"
-                rc = retry.main(["--name", "main", "--retries", "0", "--timeout", timeout, "--", sys.executable, "-c", self.CHILD, str(pids), how])
-                step, child, apart = (int(n) for n in pids.read_text().split())
-            self.assertEqual(rc, 124 if how == "hang" else 3)
-            self.assertEqual(self.gone([step, child, apart]), [], "a step that did %s leaves a process of its own running" % how)
-        # The script itself is told to stop while its step runs: the step and its child do not run on without it.
-        with tempfile.TemporaryDirectory() as tmp:
-            pids = Path(tmp) / "pids"
-            script = subprocess.Popen([sys.executable, str(SCRIPTS / "retry.py"), "--name", "main", "--", sys.executable, "-c", self.CHILD, str(pids), "hang"],
-                                      stderr=subprocess.DEVNULL)
-            end = time.monotonic() + 10
-            while time.monotonic() < end and not (pids.exists() and len(pids.read_text().split()) == 3):
-                time.sleep(0.05)
-            step, child, apart = (int(n) for n in pids.read_text().split())
-            script.terminate()
-            self.assertEqual(script.wait(timeout=10), 128 + signal.SIGTERM)
-            self.assertEqual(self.gone([step, child, apart]), [])
-        # Killed outright, the script stops nothing itself: the attempt's leader, which looks every half second
-        # whether the script is still there, ends the attempt, itself with it.
-        with tempfile.TemporaryDirectory() as tmp:
-            pids = Path(tmp) / "pids"
-            script = subprocess.Popen([sys.executable, str(SCRIPTS / "retry.py"), "--name", "main", "--", sys.executable, "-c", self.CHILD, str(pids), "hang"],
-                                      stderr=subprocess.DEVNULL)
-            end = time.monotonic() + 10
-            while time.monotonic() < end and not (pids.exists() and len(pids.read_text().split()) == 3):
-                time.sleep(0.05)
-            step, child, apart = (int(n) for n in pids.read_text().split())
-            leader = int(Path("/proc/%d/stat" % step).read_text().rsplit(")", 1)[1].split()[1])
-            self.assertNotEqual(leader, script.pid, "the command runs under the attempt's leader")
-            script.kill()
-            self.assertEqual(script.wait(timeout=10), -signal.SIGKILL)
-            self.assertEqual(self.gone([leader, step, child, apart]), [])
-        # (the tag is each attempt's own: what another attempt, or another script, runs is not stopped with it)
-        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**os.environ, retry.TAG: "another"})
-        try:
-            retry.sweep("this-one")
-            time.sleep(0.2)
-            self.assertIsNone(other.poll())
-            self.assertEqual(retry.tagged("another"), [other.pid])
-        finally:
-            other.kill()
-            other.wait()
-
-    def test_the_time_left_is_read_once_for_an_attempt(self):
-        """The deadline may pass between the look that lets an attempt begin and the one that gives it its limit:
-        read twice, the time left would be none the second time, which is what no deadline looks like, and the
-        attempt would have all the time of its own. It is read once, and that is the attempt's limit."""
-        real = retry.dt.datetime
-        start = real(2026, 12, 1, 6, 0, 0, tzinfo=retry.dt.timezone.utc)
-        looks = []
-
-        class Clock:
-            strptime = staticmethod(real.strptime)
-
-            @staticmethod
-            def now(tz=None):  # ten seconds before the deadline at the first look, past it at every later one
-                looks.append(1)
-                return start if len(looks) == 1 else start + retry.dt.timedelta(seconds=60)
-
-        ran = []
-        with mock.patch.object(retry.dt, "datetime", Clock), mock.patch.object(retry, "run", lambda command, timeout=0: ran.append(timeout) or (0, [])), \
-                redirect_stderr(io.StringIO()):
-            rc = retry.main(["--name", "ci", "--timeout", "1800", "--deadline", "2026-12-01T06:00:10Z", "--", "true"])
-        self.assertEqual((rc, ran), (0, [10.0]), "the attempt has the ten seconds that were left when it was let begin")
-
-    def test_the_steps_of_a_collection_share_one_deadline(self):
-        """Whoever runs the steps has a time of its own to answer in, and a step that gave out is to be said within
-        it. No attempt is begun at or after the deadline, one that is running then is stopped, and the step has
-        failed, with the reason."""
-        def at(seconds):
-            return (retry.dt.datetime.now(retry.dt.timezone.utc) + retry.dt.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-        past = at(-5)
-        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest") as rest:
-            runs, log = Path(tmp) / "runs", Path(tmp) / "collect.log"
-            rc = retry.main(["--name", "issues", "--log", str(log), "--deadline", past, "--", sys.executable, "-c", self.STEP, str(runs), "1"])
-            lines = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
-            self.assertEqual((rc, runs.exists(), rest.call_count), (124, False, 0), "past the deadline, the step is not begun")
-        self.assertEqual(lines, ["issues: not collected: not begun (out of time: the collection's deadline, %s, has passed)" % past])
-        self.assertEqual(err.getvalue(), "retry: %s\n" % lines[0], "the last line on stderr is the error, as ever")
-        # one that is running at the deadline is stopped then, whatever time it has of its own, and is not begun again
-        hang = [sys.executable, "-c", "import time; time.sleep(15)"]
-        started, soon = time.monotonic(), at(2)
-        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()), mock.patch.object(retry, "rest") as rest:
-            log = Path(tmp) / "collect.log"
-            rc = retry.main(["--name", "ci", "--log", str(log), "--timeout", "600", "--deadline", soon, "--", *hang])
-            lines = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
-        self.assertLess(time.monotonic() - started, 10)
-        self.assertEqual((rc, len(lines), rest.call_count), (124, 1, 0), lines)
-        self.assertRegex(lines[0], r"^ci: not collected after 0 retries \(exit 124: stopped: still running after [\d.]+ s\); "
-                                   r"out of time: the collection's deadline, %s, has passed$" % soon)
-        # One that failed is not begun again when the pause before the retry would reach the deadline: it is not
-        # waited for, no retry is announced, and the error has the step's own reason, with the deadline's beside it.
-        near = at(15)
-        rc, runs, lines, said, waits = self.step(9, "--deadline", near)
-        self.assertEqual((rc, runs, waits), (4, 1, []), "the first retry would wait 20 s, and 15 are left")
-        self.assertEqual(lines, ["issues: not collected after 0 retries (exit 4: GitHub gave a part of it, try 1); "
-                                 "out of time: the collection's deadline, %s, has passed" % near])
-        self.assertTrue(said.endswith("retry: %s\n" % lines[-1]), "the last line on stderr is the error")
-        rc, runs, lines, said, waits = self.step(9, "--deadline", at(30))
-        self.assertEqual((rc, runs, waits), (4, 2, [20.0]), "one retry is in time, and the second, 40 s after it, is not")
-        self.assertEqual(lines[0], "issues: attempt 1 failed (exit 4: GitHub gave a part of it, try 1); retry 1 of 3 in 20 s")
-        self.assertRegex(lines[-1], r"^issues: not collected after 1 retry \(exit 4: GitHub gave a part of it, try 2\); "
-                                    r"out of time: the collection's deadline, \S+, has passed$")
-        # (far enough off, it changes nothing; and an empty one is none, as a scout without a limit gives it)
-        self.assertEqual(self.step(3, "--deadline", at(3600))[:2], (0, 3))
-        self.assertEqual(self.step(3, "--deadline", "")[:2], (0, 3))
-        self.assertEqual(self.step(9, "--deadline", at(3600))[2][-1],
-                         "issues: not collected after 3 retries (exit 4: GitHub gave a part of it, try 4)")
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            retry.main(["--name", "ci", "--deadline", "in an hour", "--", sys.executable, "-c", "pass"])
-
-
 class ScanCiTest(unittest.TestCase):
     ENTRIES = {
         "test/a.py::A.setUpClass": {"cluster": "ImportError: _check removed", "status": "recurring (new regression since 2026-10-21)",
@@ -5472,56 +4176,6 @@ class ScanCiTest(unittest.TestCase):
 
     def body(self, state):
         return "## Tracker\nsome table\n<!-- ci-failure-tracker-state: " + json.dumps(state) + " -->\ntrailing text"
-
-    @staticmethod
-    def green(failures=(), workflows=None):
-        """main as scan_ci.main_status gives it: every AMD workflow with a latest run, and the jobs failing in them."""
-        return {"workflows": [{"file": wf, "name": wf, "conclusion": "success", "failed_jobs": 0, "run_at": "2026-11-23T00:00:00Z",
-                               "head_sha": "a" * 12, "run_url": "https://github.com/r/1"}
-                              for wf in (scan_ci.MAIN_WORKFLOWS if workflows is None else workflows)], "failures": list(failures)}
-
-    def test_what_a_scan_could_not_read_of_the_ci_is_not_the_ci_as_it_is(self):
-        """A scan takes what scan_ci.py writes for the AMD CI as it is, and writes a report of it. A failing job whose
-        log could not be read has no failed tests and no first error, a tracker whose state is in no form the script
-        reads has no clusters, and a workflow without a run is not there at all: each is written as far as it was
-        read, is listed, and ends the scan's form of the command with exit 4. A tracker the caller named, or a file,
-        is read or not, and says so itself."""
-        gh = scan_ci.gh
-        tracker = {"number": 45847, "title": "[Failure Tracker] PR Test (AMD)", "state": "open", "updated_at": "2026-11-23T00:00:00Z",
-                   "body": self.body(self.ENTRIES)}
-        other_form = {**tracker, "number": 45848, "body": self.body({"version": 4, "tests": []})}
-        failing = {"workflow": "Nightly Test (AMD)", "job": "acc-qwen", "job_url": "https://github.com/j", "failed_steps": ["Accuracy"],
-                   "latest": None, "failing_since": {"run_at": "2026-11-06T21:04:00Z"}, "consecutive_failures": 2, "last_success": None,
-                   "history_checked": 5}
-        unread_log = {**failing, "log_error": "HTTP Error 403: Forbidden"}
-
-        def scan(status, found, *args):
-            with tempfile.TemporaryDirectory() as tmp:
-                res = Path(tmp) / "ci.json"
-                with mock.patch.object(scan_ci, "trackers", return_value=found), mock.patch.object(scan_ci, "main_status", return_value=status), \
-                        mock.patch.object(gh, "INCOMPLETE", []), mock.patch.object(sys, "argv", ["scan_ci.py", "--out", str(res), *args]), \
-                        redirect_stderr(io.StringIO()) as err:
-                    rc = scan_ci.main()
-                return rc, json.loads(res.read_text())["incomplete"], err.getvalue()
-
-        self.assertEqual(scan(self.green([failing]), [tracker])[:2], (0, []), "all of it read")
-        rc, incomplete, said = scan(self.green([unread_log]), [tracker])
-        self.assertEqual((rc, incomplete), (4, ["the log of acc-qwen: HTTP Error 403: Forbidden"]))
-        self.assertIn("[scan_ci] NOT COMPLETE: not read whole: the log of acc-qwen: HTTP Error 403: Forbidden", said)
-        # (asked for no logs, none is missing)
-        self.assertEqual(scan(self.green([unread_log]), [tracker], "--no-logs")[:2], (0, []))
-        rc, incomplete, said = scan(self.green(), [tracker, other_form])
-        self.assertEqual(rc, 4)
-        self.assertRegex(incomplete[0], r"^the state of tracker #45848: the tracker's state is in a form scan_ci.py does not read \(version 4")
-        # a workflow of the list without a completed run on main is not in what was written
-        first, rest = scan_ci.MAIN_WORKFLOWS[0], list(scan_ci.MAIN_WORKFLOWS[1:])
-        self.assertEqual(scan(self.green(workflows=rest), [tracker])[:2], (4, ["the runs of %s: no completed run on main" % first]))
-        self.assertEqual(scan(self.green(workflows=[]), [tracker], "--workflow", "one.yml")[:2], (4, ["the runs of one.yml: no completed run on main"]))
-        # (the trackers alone: main is not read, and is not missed)
-        self.assertEqual(scan(self.green(workflows=[]), [tracker], "--no-main")[:2], (0, []))
-        self.assertEqual(scan(self.green(workflows=[]), [other_form], "--no-main")[0], 4)
-        # One tracker by its number, as a ci task reads it, and a file: read or not, the exit code is 0.
-        self.assertEqual(scan(self.green(), [other_form], "--tracker", "45848")[:2], (0, []))
 
     def test_parse_state_direct_and_wrapped(self):
         self.assertEqual(scan_ci.parse_state(self.body(self.ENTRIES)), self.ENTRIES)
@@ -5735,32 +4389,6 @@ class ScanCiTest(unittest.TestCase):
         2026-11-09T03:40:05.0000000Z ##[error]Process completed with exit code 1.
         """)
 
-    def test_the_trackers_of_a_search_in_part_are_not_the_open_trackers(self):
-        """The open Failure Trackers are found by a search. One GitHub answers in part gives a part of them: what was
-        read is written, says so, and the scan ends with exit 4, as a script does that did not collect its source."""
-        gh = scan_ci.gh
-        tracker = {"number": 45847, "title": "[Failure Tracker] PR Test (AMD)", "state": "open", "updated_at": "2026-11-23T00:00:00Z",
-                   "body": self.body(self.ENTRIES)}
-
-        def searched(part):
-            return {"total_count": 1, "incomplete_results": part, "items": [tracker]}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            res = Path(tmp) / "ci.json"
-            for part, want in ((True, 4), (False, 0)):
-                with mock.patch.object(gh, "get", return_value=searched(part)) as get, mock.patch.object(gh.time, "sleep"), \
-                        mock.patch.object(gh, "INCOMPLETE", []), mock.patch.object(scan_ci, "main_status", return_value=self.green()), \
-                        mock.patch.object(sys, "argv", ["scan_ci.py", "--out", str(res)]), redirect_stderr(io.StringIO()) as err:
-                    self.assertEqual(scan_ci.main(), want)
-                wrote = json.loads(res.read_text())
-                self.assertEqual(([x["number"] for x in wrote["trackers"]], len(wrote["incomplete"])), ([45847], 1 if part else 0))
-                self.assertEqual((get.call_count, "NOT COMPLETE" in err.getvalue()), (gh.SEARCH_TRIES if part else 1, part))
-            # A tracker named by its number is read without a search.
-            with mock.patch.object(gh, "get", return_value=tracker), mock.patch.object(gh, "INCOMPLETE", []), \
-                    mock.patch.object(sys, "argv", ["scan_ci.py", "--tracker", "45847", "--out", str(res)]), redirect_stderr(io.StringIO()):
-                self.assertEqual(scan_ci.main(), 0)
-            self.assertEqual(json.loads(res.read_text())["incomplete"], [])
-
     def test_parse_log_reads_pytest_and_run_suite(self):
         got = scan_ci.parse_log(self.LOG)
         self.assertEqual(got["failed_tests"], ["sglang/multimodal_gen/test/server/test_server_2_gpu.py::TestTwoGpu::test_gen[wan_lora]",
@@ -5776,8 +4404,7 @@ class ScanCiTest(unittest.TestCase):
                     "head_sha": "%040d" % i, "html_url": "https://github.com/r/%d" % i, "head_repository": {"full_name": repo}}
 
         def job(name, conclusion):
-            # (an id of its own for each name, the same in every run of the tests: a job is told from another by it)
-            return {"id": int(hashlib.sha1(name.encode()).hexdigest()[:12], 16), "name": name, "conclusion": conclusion, "html_url": "https://github.com/j",
+            return {"id": hash(name) % 1000, "name": name, "conclusion": conclusion, "html_url": "https://github.com/j",
                     "steps": [{"name": "Accuracy " + name, "conclusion": conclusion}]}
 
         runs = [run(8), run(7, "pull_request", "someone/fork"), run(6), run(5), run(4)]
@@ -5799,43 +4426,6 @@ class ScanCiTest(unittest.TestCase):
         self.assertEqual((f["failing_since"]["run_at"], f["last_success"]["run_at"]), ("2026-11-06T21:04:00Z", "2026-11-05T21:04:00Z"))
         self.assertEqual(f["failed_steps"], ["Accuracy acc-qwen"])
         self.assertIn("test/registered/amd/accuracy/test_qwen_eval.py", f["failed_tests"])
-        # GitHub gives a run's jobs a hundred at a time: one that fails past the first hundred is read as well.
-        many = [{**job("lane-%03d" % i, "failure" if i == 140 else "success"), "id": 10000 + i} for i in range(150)]
-
-        def paged(path, params=None):
-            if path.endswith("/runs"):
-                return {"workflow_runs": [run(8)]}
-            first = (params["page"] - 1) * params["per_page"]
-            return {"total_count": len(many), "jobs": many[first:first + params["per_page"]]}
-
-        with mock.patch.object(scan_ci.gh, "get", side_effect=paged) as read, mock.patch.object(scan_ci.gh, "text", return_value=self.LOG), \
-                mock.patch.object(scan_ci.gh, "INCOMPLETE", []) as noted:
-            got = scan_ci.main_status("sgl-project/sglang", ["nightly-test-amd.yml"])
-        self.assertEqual(([x["job"] for x in got["failures"]], got["workflows"][0]["failed_jobs"], read.call_count, noted),
-                         (["lane-140"], 1, 3, []))
-        # Fewer jobs than GitHub counts for the run are a part of them, however the reading stopped: a failing job
-        # may be among those it did not give. The run is noted, and the scan ends with exit 4 (below).
-        for answers, read_jobs in (([{"total_count": 150, "jobs": many[:100]}, {"total_count": 150, "jobs": []}], 100),
-                                   ([{"total_count": 150, "jobs": many[:100]}, {"total_count": 150, "jobs": many[90:120]},
-                                     {"total_count": 150, "jobs": []}], 120),
-                                   ([{"total_count": 3, "jobs": many[:1]}, {"total_count": 3, "jobs": []}], 1),
-                                   # (the count may differ from page to page: the largest is what the run has)
-                                   ([{"total_count": 150, "jobs": many[:100]}, {"total_count": 120, "jobs": many[100:120]},
-                                     {"total_count": 150, "jobs": []}], 120)):
-            with mock.patch.object(scan_ci.gh, "get", side_effect=list(answers)), mock.patch.object(scan_ci.gh, "INCOMPLETE", []) as noted:
-                self.assertEqual(len(scan_ci.run_jobs("sgl-project/sglang", 8)), read_jobs)
-            self.assertEqual(noted, ["the jobs of run 8: %d of %d" % (read_jobs, answers[0]["total_count"])])
-        with tempfile.TemporaryDirectory() as tmp:
-            res = Path(tmp) / "ci.json"
-            short = {"total_count": 150, "jobs": many[:100]}
-            with mock.patch.object(scan_ci.gh, "get", side_effect=lambda path, params=None: {"workflow_runs": [run(8)]} if path.endswith("/runs")
-                                   else (short if params["page"] == 1 else {"total_count": 150, "jobs": []})), \
-                    mock.patch.object(scan_ci.gh, "INCOMPLETE", []), mock.patch.object(scan_ci, "trackers", return_value=[]), \
-                    mock.patch.object(sys, "argv", ["scan_ci.py", "--workflow", "nightly-test-amd.yml", "--no-logs", "--out", str(res)]), \
-                    redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(scan_ci.main(), 4)
-            self.assertEqual(json.loads(res.read_text())["incomplete"], ["the jobs of run 8: 100 of 150"])
-            self.assertIn("NOT COMPLETE: not read whole: the jobs of run 8: 100 of 150", err.getvalue())
 
 
 class ScanIssuesTest(unittest.TestCase):
@@ -5882,107 +4472,6 @@ class ScanIssuesTest(unittest.TestCase):
                     redirect_stderr(io.StringIO()):
                 self.assertEqual(scan_issues.main(), 0)
         self.assertGreaterEqual(paginate.call_args.kwargs["max_pages"] * 100, 2001, "the pages asked for do not reach the newest comment")
-
-    def test_a_search_github_answers_in_part_is_not_all_there_is(self):
-        """GitHub says `incomplete_results` when it stopped looking before it had looked everywhere. What such a
-        search gives is a part: it is asked for again, and where it stays a part it is said to be one."""
-        gh = scan_issues.gh
-
-        def page(numbers, total=None, part=False):
-            return {"total_count": len(numbers) if total is None else total, "incomplete_results": part, "items": [{"number": n} for n in numbers]}
-
-        def search(answers, **kwargs):
-            with mock.patch.object(gh, "get", side_effect=list(answers)) as get, mock.patch.object(gh.time, "sleep"), \
-                    mock.patch.object(gh, "INCOMPLETE", []) as noted, redirect_stderr(io.StringIO()):
-                found = gh.search_issues("is:open AMD in:title", **kwargs)
-            return [i["number"] for i in found], get.call_count, list(noted)
-
-        Q, tries = ["is:open AMD in:title"], gh.SEARCH_TRIES
-        self.assertEqual(search([page([1, 2])]), ([1, 2], 1, []), "all of it, in one answer")
-        # in part once, then whole: the whole answer is what counts, and nothing is noted
-        self.assertEqual(search([page([1], part=True), page([1, 2])]), ([1, 2], 2, []))
-        # in part every time it is asked: what it gave last is taken, and the search is noted
-        self.assertEqual(search([page([1], part=True)] * tries), ([1], tries, Q))
-        # the second page in part: the search is read again from its first page, since the pages of one reading belong together
-        self.assertEqual(search([page([1, 2], total=3), page([3], total=3, part=True), page([1, 2], total=3), page([3], total=3)], per_page=2),
-                         ([1, 2, 3], 4, []))
-        # no search result at all
-        self.assertEqual(search([["not", "a", "result"]] * tries), ([], tries, Q))
-        self.assertEqual(search([["not", "a", "result"], page([1, 2])]), ([1, 2], 2, []))
-        # more results than the pages that are read: a part where all were asked for, which no asking again changes,
-        # and the best matches where they were asked for
-        self.assertEqual(search([page([1, 2], total=9), page([3, 4], total=9)], per_page=2, max_pages=2), ([1, 2, 3, 4], 2, Q))
-        self.assertEqual(search([page([1, 2], total=9)], per_page=2, max_pages=1, whole=False), ([1, 2], 1, []))
-        # Fewer items than GitHub counts, however the reading stopped: a short page, an empty one. GitHub does not
-        # always say `incomplete_results` for those.
-        self.assertEqual(search([page([1], total=3)] * tries), ([1], tries, Q), "one item of three, and no more pages to ask for")
-        self.assertEqual(search([page([1, 2], total=5), page([], total=5)] * tries, per_page=2), ([1, 2], 2 * tries, Q), "an empty page before the end")
-        self.assertEqual(search([page([1, 2], total=4), page([3], total=4)] * tries, per_page=2), ([1, 2, 3], 2 * tries, Q), "a short last page")
-        self.assertEqual(search([page([1], total=3), page([1, 2, 3], total=3)]), ([1, 2, 3], 2, []), "all of them the second time")
-        self.assertEqual(search([page([1], total=9)] * tries, per_page=2, max_pages=1, whole=False), ([1], tries, Q),
-                         "fewer of the best matches than the page asked for holds")
-        self.assertEqual(search([page([], total=0)]), ([], 1, []), "nothing found is all of nothing")
-        self.assertEqual(search([page([1], total=1)], per_page=2, max_pages=1, whole=False), ([1], 1, []), "the one match there is, is the best matches")
-        # A result that moved to the next page between two requests comes twice, and stands for no other one.
-        self.assertEqual(search([page([1, 2], total=4), page([2, 3], total=4)] * tries, per_page=2), ([1, 2, 3], 2 * tries, Q))
-        self.assertEqual(search([page([1, 2], total=3), page([2, 3], total=3)], per_page=2), ([1, 2, 3], 2, []))
-        # (the count GitHub gives may grow while the pages are read: the largest is what there is)
-        self.assertEqual(search([page([1, 2], total=3), page([3], total=4)] * tries, per_page=2), ([1, 2, 3], 2 * tries, Q))
-        # (or shrink, as when an issue is closed between two requests: the search is read again, and is whole then)
-        self.assertEqual(search([page([1, 2], total=4), page([3], total=3), page([1, 2], total=3), page([3], total=3)], per_page=2),
-                         ([1, 2, 3], 4, []))
-        self.assertEqual(search([page([1, 2], total=9, part=True)] * tries, per_page=2, max_pages=1, whole=False)[2], Q,
-                         "the best matches of a search in part are a part of them")
-        # (the linked pull requests of an issue are its best matches)
-        with mock.patch.object(gh, "search_issues", return_value=[]) as s:
-            scan_issues.linked_prs("sgl-project/sglang", 43526)
-        self.assertEqual(s.call_args.kwargs, {"per_page": 50, "max_pages": 1, "whole": False})
-
-    def test_the_issues_of_a_search_in_part_are_not_the_open_issues(self):
-        """A scan takes what scan_issues.py lists for the open AMD issues, and shares a report of them. A list from
-        a search GitHub answered in part is written all the same, says so, and ends with exit 4: a script that
-        fails did not collect its source (roles/scout.md). The search for an issue's linked pull requests is
-        another matter: the issue is there whatever it gave, so a part of them is marked on the issue and said,
-        and the list is the list of the open issues all the same."""
-        gh = scan_issues.gh
-        issue = {"number": 7, "title": "[Bug] GLM 5.3 segfault on MI300", "html_url": "https://x/7", "user": {"login": "rep"},
-                 "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-02T00:00:00Z", "comments": 0, "labels": [], "body": "b"}
-        other = {**issue, "number": 8, "title": "[Bug] ROCm: hang at TP8", "html_url": "https://x/8"}
-        rocm = "repo:sgl-project/sglang is:issue is:open ROCm in:title"
-
-        def searches(in_part):
-            def search(query, **kwargs):
-                if any(word in query for word in in_part):
-                    gh.INCOMPLETE.append(query)
-                return [issue] if "is:issue" in query and "AMD in:title" in query else [other] if query == rocm else []
-            return search
-
-        def scan(in_part, *args):
-            with tempfile.TemporaryDirectory() as tmp:
-                out = Path(tmp) / "issues.json"
-                with mock.patch.object(gh, "search_issues", side_effect=searches(in_part)), mock.patch.object(gh, "INCOMPLETE", []), \
-                        mock.patch.object(gh, "get", return_value=issue), \
-                        mock.patch.object(sys, "argv", ["scan_issues.py", "--out", str(out), *args]), redirect_stderr(io.StringIO()) as err:
-                    rc = scan_issues.main()
-                wrote = json.loads(out.read_text())
-            return rc, wrote["incomplete"], {i["number"]: i.get("linked_prs_incomplete", False) for i in wrote["issues"]}, err.getvalue()
-
-        self.assertEqual(scan([])[:3], (0, [], {7: False, 8: False}))
-        # a search that finds the issues, in part: what was found is written, and is not the open issues
-        rc, incomplete, issues, said = scan(["ROCm in:title"])
-        self.assertEqual((rc, incomplete, issues), (4, [rocm], {7: False, 8: False}))
-        self.assertIn("NOT COMPLETE", said)
-        # the search for the pull requests that cite one issue, in part: the issues are all there
-        rc, incomplete, issues, said = scan(["is:pr 8 "])
-        self.assertEqual((rc, incomplete, issues), (0, [], {7: False, 8: True}))
-        self.assertIn("the pull requests that cite #8: the linked PRs listed for them may lack one", said)
-        self.assertNotIn("NOT COMPLETE", said)
-        # both: the issues are a part, and one of those found has a part of its pull requests
-        self.assertEqual(scan(["ROCm in:title", "is:pr 7 "])[:3], (4, [rocm], {7: True, 8: False}))
-        # One issue is read by its number: it is there whole, and only its linked pull requests come from a search.
-        rc, incomplete, issues, said = scan(["is:pr 7 "], "--issue", "7")
-        self.assertEqual((rc, incomplete, issues), (0, [], {7: True}))
-        self.assertIn("the linked PRs listed for them may lack one", said)
 
     def test_cites_issue(self):
         self.assertTrue(scan_issues.cites_issue("Fixes #38849", 38849))
@@ -6125,186 +4614,6 @@ class ScanUpstreamTest(unittest.TestCase):
     def test_untagged_subject(self):
         self.assertTrue(scan_upstream.parse_subject("srt: Support FooModel (#1)")["is_feature"])
         self.assertFalse(scan_upstream.parse_subject("[Fix] srt: Add a guard (#2)")["is_feature"])
-
-    def test_a_scan_takes_what_main_got_in_the_last_days_whenever_it_was_made(self):
-        """A scan looks at the upstream changes of the last 7 days: what main got in them. `git log --since` gives
-        what was made in them, and no date in the history says when a commit reached a branch: one made earlier
-        that main got in those days as it was, by a merge or by being moved forward to it, is one main got. GitHub
-        records the branch's updates, each with the commit before it: the range starts where main was before the
-        first update of those days. Where that cannot be established, nothing is guessed from the dates."""
-        import datetime
-        now = datetime.datetime.now(datetime.timezone.utc)
-
-        def ago(days):
-            return (now - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-        def git(repo, *args, days=0):
-            env = {**os.environ, "GIT_AUTHOR_DATE": ago(days), "GIT_COMMITTER_DATE": ago(days), "GIT_CONFIG_GLOBAL": os.devnull,
-                   "GIT_CONFIG_SYSTEM": os.devnull}
-            return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
-                                   *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
-
-        def commit(repo, path, subject, days):
-            (repo / path).parent.mkdir(parents=True, exist_ok=True)
-            (repo / path).write_text("x = 1\n")
-            git(repo, "add", "-A")
-            git(repo, "commit", "-q", "-m", subject, days=days)
-            return git(repo, "rev-parse", "HEAD")
-
-        def scan(repo, updates, *args, want=0):
-            """(the scan's output, what it said, what GitHub was asked): `updates` are the pages GitHub gives, or what
-            asking it raises."""
-            out, asked = repo.parent / "upstream.json", []
-
-            def listing(path, params, max_pages):
-                asked.append((path, params))
-                if isinstance(updates, Exception):
-                    raise updates
-                yield from updates[:max_pages]
-
-            out.unlink(missing_ok=True)
-            with mock.patch.object(sys, "argv", ["scan_upstream.py", "--repo-dir", str(repo), "--out", str(out), *args]), \
-                    mock.patch.object(scan_upstream.gh, "follow", side_effect=listing), redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(scan_upstream.main(), want, err.getvalue())
-            return (json.loads(out.read_text()) if out.exists() else None), err.getvalue(), asked
-
-        def update(days, before, after, kind="pr_merge"):
-            return {"timestamp": ago(days), "activity_type": kind, "before": before, "after": after, "ref": "refs/heads/main"}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
-            repo.mkdir()
-            git(repo, "init", "-q", "-b", "main")
-            git(repo, "remote", "add", "origin", "https://github.com/o/fw.git")
-            start = commit(repo, "python/a.py", "[Fix] a guard (#1)", 20)
-            # two commits made on a branch 12 and 10 days ago; main was moved forward to them 3 days ago, as they were
-            commit(repo, "python/sglang/srt/models/glm6.py", "[Feat] Support GLM-6 (#2)", 12)
-            moved = commit(repo, "python/b.py", "[Fix] another guard (#3)", 10)
-            head = commit(repo, "python/c.py", "[Fix] a third guard (#4)", 1)   # and a pull request merged yesterday
-            week = [([update(1, moved, head), update(3, start, moved, "push"), update(9, "f" * 40, start)], False)]
-
-            by_date, said, asked = scan(repo, week, "--since", ago(7))
-            self.assertEqual((by_date["commits_scanned"], asked), (1, []), "by the day it was made, only yesterday's commit is of the last seven")
-            got, said, asked = scan(repo, week, "--days", "7")
-            self.assertEqual((got["commits_scanned"], [(c["pr"], c["kinds"]) for c in got["candidates"]]), (3, [(2, ["new_model"])]),
-                             "what main got in the last seven days: the two commits it was moved forward to, and yesterday's")
-            self.assertRegex(got["range"], r"^the last 7 days: what main of o/fw got after %s, where it was before its first update since "
-                                           r"\d{4}-\d{2}-\d{2}T[\d:]+Z, up to %s, where it has been since %s$" % (start[:12], head[:12], ago(1)))
-            # (a longer period than the days: GitHub counts back from when it answers, which is later than the days
-            # were counted, and a week read for seven days would lack what main got in their first moments)
-            self.assertEqual(asked, [("/repos/o/fw/activity", {"ref": "refs/heads/main", "time_period": "month", "per_page": 100})])
-            # (an update before those days is not of them, whatever commit it names; and the days asked for are the days read)
-            self.assertEqual(scan(repo, week, "--days", "2")[0]["commits_scanned"], 1, "after main as it was two days ago: yesterday's alone")
-            for days, period in ((1, "week"), (6, "week"), (7, "month"), (29, "month"), (30, "quarter"), (89, "quarter"), (90, "year"),
-                                 (364, "year")):
-                self.assertEqual(scan(repo, [([], False)], "--days", str(days))[2][0][1]["time_period"], period, days)
-            # What is listed is what the checkout has: it is a branch's changes only where the checkout is that
-            # branch, at a commit the record has the branch at after one of those updates. Asked for a branch that
-            # went another way (release, from where main was three days ago), the script lists nothing as its changes.
-            other = git(repo, "commit-tree", "%s^{tree}" % moved, "-p", moved, "-m", "[Fix] a release fix (#5)")
-            release = [([update(1, moved, other, "push")], False)]
-            got, said, asked = scan(repo, release, "--days", "7", "--branch", "release", want=1)
-            self.assertEqual((got, asked[0][1]["ref"]), (None, "refs/heads/release"))
-            self.assertIn("the checkout is at %s, where release of o/fw was after none of its 1 update of the last 7 days: what it has is "
-                          "not what release got in them" % head[:12], said)
-            # (a branch that got nothing in those days got nothing, wherever the checkout is)
-            self.assertEqual(scan(repo, [([update(9, moved, other)], False)], "--days", "7", "--branch", "release")[0]["commits_scanned"], 0)
-            # Nor is a checkout from before those days main as it was in them: what main got would not be listed.
-            git(repo, "checkout", "-q", "--detach", start)
-            self.assertIn("the checkout is at %s, where main of o/fw was after none of its 2 updates of the last 7 days" % start[:12],
-                          scan(repo, week, "--days", "7", want=1)[1])
-            # One made within them is main as it was then: what it got up to that commit, and the updates since,
-            # which are not in the checkout, are counted, not passed over.
-            git(repo, "checkout", "-q", "--detach", moved)
-            behind, said, asked = scan(repo, week, "--days", "7")
-            self.assertEqual(behind["commits_scanned"], 2, "the two commits main was moved forward to, not yesterday's")
-            self.assertTrue(behind["range"].endswith(", up to %s, where it has been since %s (1 later update of the branch is not in this "
-                                                     "checkout, the first of %s)" % (moved[:12], ago(3), ago(1))), behind["range"])
-            self.assertIn("1 later update of the branch is not in this checkout", said, "said where whoever runs it reads it, too")
-            # A scan fetched main when it started, and collects for so many seconds at most (--fresh): a checkout that
-            # lacks an update from longer ago is not main as the scan has to read it, and what it has is no answer.
-            got, said, asked = scan(repo, week, "--days", "7", "--fresh", "5400", want=1)
-            self.assertIsNone(got)
-            self.assertIn("the checkout is at %s, where main of o/fw was until %s: it lacks 1 later update of the branch, the first from more "
-                          "than 5400 seconds ago (--fresh). Fetch origin, and check out main as it is now" % (moved[:12], ago(1)), said)
-            # (what main got since the scan fetched it, minutes ago, is a later scan's: it is counted, and the scan goes on)
-            minutes = lambda n: (now - datetime.timedelta(minutes=n)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
-            newer = git(repo, "commit-tree", "%s^{tree}" % head, "-p", head, "-m", "[Fix] merged a moment ago (#6)")
-            just = [([{**update(0, head, newer), "timestamp": minutes(20)}] + week[0][0], False)]
-            git(repo, "checkout", "-q", "main")
-            got, said, asked = scan(repo, just, "--days", "7", "--fresh", "5400")
-            self.assertEqual(got["commits_scanned"], 3)
-            self.assertIn("(1 later update of the branch is not in this checkout, the first of %s)" % minutes(20), got["range"])
-            self.assertIn("first from more than 600 seconds ago (--fresh)", scan(repo, just, "--days", "7", "--fresh", "600", want=1)[1])
-            # (how far behind it is, is by the first update it lacks, not by the newest)
-            newest = git(repo, "commit-tree", "%s^{tree}" % head, "-p", newer, "-m", "[Fix] merged just now (#7)")
-            two = [([{**update(0, newer, newest), "timestamp": minutes(5)}, {**update(0, head, newer), "timestamp": minutes(200)}] + week[0][0], False)]
-            self.assertIn("it lacks 2 later updates of the branch, the first from more than 5400 seconds ago (--fresh)",
-                          scan(repo, two, "--days", "7", "--fresh", "5400", want=1)[1])
-            self.assertIn("(2 later updates of the branch are not in this checkout, the first of %s)" % minutes(200),
-                          scan(repo, two, "--days", "7", "--fresh", "14400")[0]["range"])
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):  # (it goes with --days, and is a number of minutes)
-                scan(repo, week, "--since", ago(7), "--fresh", "5400")
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                scan(repo, week, "--days", "7", "--fresh", "-1")
-            # (0 bounds nothing, as a scan without a limit of its own gives it)
-            self.assertIn("(2 later updates of the branch are not in this checkout", scan(repo, two, "--days", "7", "--fresh", "0")[0]["range"])
-            # (and a checkout that is main as it is lacks nothing, however little it may)
-            self.assertEqual(scan(repo, week, "--days", "7", "--fresh", "1")[0]["commits_scanned"], 3)
-            # Nothing reached main in those days: nothing to list, which is an answer.
-            quiet, said, asked = scan(repo, [([update(9, "f" * 40, start)], False)], "--days", "7")
-            self.assertEqual(quiet["commits_scanned"], 0)
-            self.assertRegex(quiet["range"], r"^the last 7 days: main of o/fw got nothing since \d{4}-\d{2}-\d{2}T[\d:]+Z$")
-            self.assertEqual(scan(repo, [([], False)], "--days", "7")[0]["commits_scanned"], 0)
-            # The branch itself is of those days: all it has.
-            new = [([update(1, moved, head), update(3, "0" * 40, moved, "branch_creation")], False)]
-            created, said, asked = scan(repo, new, "--days", "7")
-            self.assertEqual((created["commits_scanned"], "was created in them" in created["range"]), (4, True))
-            # The updates come a page at a time: the first one of those days may be pages on.
-            paged = [([update(1, moved, head)], True), ([update(3, start, moved, "push")], True), ([update(9, "f" * 40, start)], True)]
-            self.assertEqual(scan(repo, paged, "--days", "7")[0]["commits_scanned"], 3)
-            # Where what main got cannot be established, nothing is guessed from the dates: the scan of this
-            # repository fails, says why, and writes nothing that would pass for the changes of those days.
-            down = scan_upstream.urllib.error.URLError("down")
-            many = [([update(1, moved, head)], True)] * 5
-            for updates, patch, why in (
-                    (down, {}, "what the branch got in the last 7 days cannot be established: <urlopen error down>"),
-                    ([({"message": "Not Found"}, False)], {}, "GitHub gave no list of the updates of main in o/fw"),
-                    ([([{"timestamp": ago(1)}], False)], {}, "GitHub gave no list of the updates of main in o/fw"),
-                    ([([{"timestamp": ago(1), "before": start}], False)], {}, "GitHub gave no list of the updates of main in o/fw"),
-                    (many, {"UPDATE_PAGES": 2}, "main of o/fw has more updates in the last 7 days than the 200 that are read"),
-                    ([([update(1, "a" * 40, head)], False)], {}, "this checkout lacks commit aaaaaaaaaaaa, which main of o/fw was at before "
-                                                                 + ago(1) + ": fetch origin")):
-                with mock.patch.multiple(scan_upstream, UPDATE_PAGES=patch.get("UPDATE_PAGES", scan_upstream.UPDATE_PAGES)):
-                    got, said, asked = scan(repo, updates, "--days", "7", want=1)
-                self.assertIsNone(got, why)
-                self.assertIn(why, said)
-            for days in ("365", "400"):  # (no period is longer than a year)
-                got, said, asked = scan(repo, week, "--days", days, want=1)
-                self.assertEqual((got, asked), (None, []))
-                self.assertIn("--days %s is too many" % days, said)
-            # A clone cut short has not every commit of a range, and nothing says which it lacks: also where it has
-            # the commit the days start at, since a merge in between may be cut off behind it. It is not read at all.
-            for depth, updates in (("1", week), ("3", [([update(1, moved, head)], False)])):
-                short = Path(tmp) / ("short" + depth)
-                subprocess.run(["git", "clone", "-q", "--depth", depth, "file://%s" % repo, str(short)], check=True, capture_output=True)
-                git(short, "remote", "set-url", "origin", "git@github.com:o/fw.git")
-                got, said, asked = scan(short, updates, "--days", "7", want=1)
-                self.assertEqual((got, asked), (None, []), depth)
-                self.assertIn("the checkout's history is cut short (a shallow clone): it has not every commit of a range", said)
-            # (and an origin that is not on GitHub has no such record)
-            git(repo, "remote", "set-url", "origin", "https://example.com/o/fw.git")
-            got, said, asked = scan(repo, week, "--days", "7", want=1)
-            self.assertEqual((got, asked), (None, []))
-            self.assertIn("the checkout's origin is not a repository on GitHub", said)
-            for bad in ("0", "-3"):
-                with mock.patch.object(sys, "argv", ["scan_upstream.py", "--repo-dir", str(repo), "--out", "x", "--days", bad]), \
-                        redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                    scan_upstream.main()
-        for url, full in (("https://github.com/sgl-project/sglang.git", "sgl-project/sglang"), ("git@github.com:vllm-project/vllm", "vllm-project/vllm"),
-                          ("https://github.com/o/fw/", "o/fw"), ("https://gitlab.com/o/fw.git", ""), ("/local/clone", ""), ("", "")):
-            with mock.patch.object(scan_upstream, "git", return_value=mock.Mock(stdout=url + "\n", returncode=0)):
-                self.assertEqual(scan_upstream.github_repo(Path(".")), full, url)
 
 
 class AuditPlatformGatesTest(unittest.TestCase):

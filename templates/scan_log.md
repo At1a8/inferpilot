@@ -1,21 +1,18 @@
-<!-- inferpilot:daily-report -->
-# InferPilot daily report <YYYY-MM-DD> — <framework> main `<sha>`
+# InferPilot scan log <YYYY-MM-DD HH:MM:SS> UTC — <framework> main `<sha>`
 
-<!-- mode=scan artifact, shared as an issue titled "InferPilot daily report <YYYY-MM-DD>", the date of the
-     heading above, in InferPilot's repository (scripts/share_daily_report.py, or a human without its
-     token); the first line marks it as a report there, which is how a later scan of the day finds the
-     day's issue and puts its own report in its place. Public: nothing about the machine, its paths or
-     internal sources. `scripts/daily_report.py check` verifies that, the titles, the model support
-     dashboard, the scan's start in the header and the length: an issue holds 65,536 characters, of which the dashboard takes about
-     15,000 and some 500 more for each cell that changed, seldom more than 25,000 (`render` prints it),
-     so aim for about 40,000 without it. Every row links to its evidence. The report says how the
-     community is when the scan looks at it: it is compared with no earlier report, and marks nothing
-     as new. The header says when the scan started, to the second: of two scans of a day, the one that
-     started later has the day's report. Times are UTC. -->
+<!-- mode=scan artifact, shared as an issue titled "InferPilot scan log <YYYY-MM-DD HH:MM:SS> UTC", the
+     heading above up to "UTC": when the scan started. Every scan's log is an issue of its own in
+     InferPilot's repository (scripts/share_scan_log.py, or a human without its token). Public:
+     nothing about the machine, its paths or internal sources. `scripts/scan_log.py check` verifies
+     that, the titles, the model support dashboard and the length: an issue holds 65,536 characters,
+     of which the dashboard takes about 15,000 and some 500 more for each cell that changed, seldom
+     more than 25,000 (`render` prints it), so aim for about 40,000 without it. Every row links to
+     its evidence. The log says how the community is when the scan looks at it: it is compared with
+     no earlier one, and marks nothing as new. Times are UTC. -->
 
-| Scanned (UTC) | Image | Sources |
-|---|---|---|
-| <the scan's start, YYYY-MM-DD HH:MM:SS> | `<image>` (newest daily: `<newest>`, when this one is older) | ci, issues, upstream |
+| Image | Sources |
+|---|---|
+| `<image>` (newest daily: `<newest>`, when this one is older) | ci, issues, upstream |
 
 ## Summary
 
@@ -99,14 +96,14 @@ Failure Tracker clusters that main no longer shows: <list, or none>.
 
 <!-- inferpilot:model-support-dashboard -->
 <!-- Not written by hand. `python3 <inferpilot_dir>/scripts/model_support.py render --state
-     RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` puts the dashboard here, in place of this
+     RUN_DIR/model_support.json --into RUN_DIR/scan_log.md` puts the dashboard here, in place of this
      block: which sglang features each roadmap model supports on NVIDIA and on AMD
      (knowledge/model_support.md), what differs from the repository's table, which every scan starts
      from, with each platform's counts, and the tables. It prints `changed`, `since` and `counts` for
-     the Summary's line. A report without it is not shared (`scripts/daily_report.py check`, exit 7). -->
+     the Summary's line. A log without it is not shared (`scripts/scan_log.py check`, exit 7). -->
 <!-- /inferpilot:model-support-dashboard -->
 
 ## Notes
 
-<!-- What this report could not see, and what to check before acting on it: a tracker days behind main,
+<!-- What this log could not see, and what to check before acting on it: a tracker days behind main,
      a log that could not be read, a source that was left out. -->

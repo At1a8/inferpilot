@@ -93,8 +93,8 @@
 
 ## Daily community updates
 
-<!-- The scan, its daily report on AMD CI, user issues, upstream changes and the model support dashboard, and
-     the report's sharing. -->
+<!-- The scan, its scan log on AMD CI, user issues, upstream changes and the model support dashboard, and
+     the log's sharing. -->
 
 * <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
 
