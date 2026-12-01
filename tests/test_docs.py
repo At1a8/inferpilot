@@ -2613,7 +2613,8 @@ class CiAccuracyProblemTest(unittest.TestCase):
                 ("knowledge/validation_doctrine.md", "A fix with which the test still fails is measured all the same, both ways where it changes the "
                                                      "measurement"),
                 # a gate of the fix's own that still fails is the fix's failure, never the baseline's bug
-                ("roles/investigator.md", "Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `failing_test`, `accuracy_claim`"),
+                ("roles/investigator.md", "Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `regrade_repro`, "
+                                          "`failing_test`, `accuracy_claim`"),
                 # the gate of the fix's own that an integrated kernel breaks is still that kernel's
                 ("roles/investigator.md", "`kernel_regression` (below) stays the verdict for such a gate too, where it passes again with an "
                                           "integrated kernel reverted"),
@@ -3440,6 +3441,116 @@ class TriageCasesTest(unittest.TestCase):
             self.assertIn(said, src, why)
         self.assertNotIn("says for each of the others that it is not yet worked on", self.flat("knowledge/issue_triage.md"),
                          "another problem may have a fix already: the reply gives its known state")
+
+
+class TriageEvidenceTest(unittest.TestCase):
+    """What the priority and the answer of an issue rest on (knowledge/issue_triage.md §2, §4): the cookbook
+    recipe a configuration is graded against, the priority the experiments show where it is not the one Triage
+    gave, and a cause outside AMD code, which says where the fix belongs and not that AMD is unaffected."""
+
+    @staticmethod
+    def flat(path):
+        return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+
+    def test_default_or_cookbook_is_read_in_the_recipe(self):
+        for path, said in (
+                ("knowledge/issue_triage.md", "Default or cookbook is read in the cookbook, not in the report"),
+                ("knowledge/issue_triage.md", "The triage record cites the recipe (its file and launch flags) and names what the failure "
+                                              "needs that the recipe does not have"),
+                ("knowledge/issue_triage.md", "where there is no recipe for that model and platform, it says so"),
+                ("knowledge/issue_triage.md", "A new triage of an issue named here reads the recipe again: recipes change."),
+                ("roles/issue_triager.md", "Default or cookbook against specific is read in the framework's cookbook (§2)"),
+                ("templates/issue_triage.md", "the cookbook recipe compared (file, launch flags), or that there is none")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_priority_the_experiments_show_otherwise_is_taken_with_its_reason(self):
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        diag = src[src.index("const DIAG = S({"):src.index("const CLASSIFY = S({")]
+        self.assertIn("priority: { type: 'string', enum: ['P0', 'P1', 'P2', ''] },", diag, "Diagnose cannot return a priority")
+        self.assertIn("priority_reason: str,", diag, "Diagnose cannot say why")
+        self.assertIn("priority_cmd: str,", diag, "Diagnose cannot give the experiment a raise is verified on")
+        for path, said in (
+                ("knowledge/issue_triage.md", "**The priority follows what the experiments show.**"),
+                ("knowledge/issue_triage.md", "the rest of the run goes by it, the workaround a component's defect gets (§5) included"),
+                ("knowledge/issue_triage.md", "The run record keeps both."),
+                ("roles/investigator.md", "return `priority` with `priority_reason`: the rule, and the experiment that shows it"),
+                # the priority Diagnose is given is not always Triage's: an open fix PR that failed may have changed it
+                ("roles/investigator.md", "Leave them out where the experiments agree with the `priority` you are given, which is "
+                                          "Triage's, or the one without a usable fix PR (`priority_without_pr`)"),
+                ("roles/investigator.md", "Then by `priority` (the one you return, where you return one)"),
+                ("roles/investigator.md", '"priority_reason": "<the rule, and the experiment that shows it>"'),
+                # a regrade the run did not take also leaves a `priority` entry in phases: the reply goes by the record
+                ("roles/issue_triager.md", "`priority_regrade` (where the run took Diagnose's regrade: `from`, `to`, `reason`)"),
+                ("roles/issue_triager.md", "Where the run took Diagnose's regrade (`priority_regrade`), its *priority* row gives both"),
+                ("roles/issue_triager.md", "A `priority` entry in `phases` without it is a regrade the run did not take: the row keeps "
+                                           "its grade."),
+                ("templates/issue_triage.md", "where Diagnose regraded it, both, with the experiment")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_raise_is_verified_on_the_experiment_it_rests_on(self):
+        # a workaround a raise to P0 brings serves the configuration that made it a P0, so the fix is checked there
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        self.assertIn("gates.push({ gate: 'regrade_repro', cmd, expect: 'fixed' })", src, "the raise's experiment is no gate")
+        for path, said in (
+                ("knowledge/issue_triage.md", "A raise comes with that experiment's command, and the fix is verified on it as well as on "
+                                              "the reproduction (`regrade_repro`)"),
+                ("knowledge/issue_triage.md", "and so does the experiment a raise of the priority rests on (`regrade_repro`, §2)"),
+                ("roles/investigator.md", "For a raise, also `priority_cmd`, that experiment's command: the fix is verified on it as "
+                                          "well (`regrade_repro`), and a raise without it is not taken."),
+                ("roles/investigator.md", "where you raise the issue to P0, the one `priority_cmd` runs (each package's `test` covers both)"),
+                ("roles/investigator.md", '"priority_cmd": "<for a raise: the command of that experiment>"'),
+                ("roles/investigator.md", "Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `regrade_repro`, "
+                                          "`failing_test`, `accuracy_claim`"),
+                ("roles/verify_engineer.md", "`regrade_repro` (the same for the experiment Diagnose raised the priority on"),
+                ("roles/verify_engineer.md", "and `regrade_repro` where Diagnose raised the priority"),
+                ("roles/reviewer.md", "its command (`priority_regrade.cmd`) fails under the configuration §2 grades P0")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_workaround_a_regrade_brings_is_said_and_checked(self):
+        # the agent's own regrade is what unlocks a workaround for a component's defect: the PR says so and the
+        # reviewer checks the experiment, or nothing stops a priority raised to get one
+        for path, said in (
+                ("knowledge/issue_triage.md", "A workaround that exists only because Diagnose raised the issue to P0 says so in its pull "
+                                              "request, with the reason, and the reviewer checks the experiment that reason names"),
+                ("roles/pr_engineer.md", "With `component_issue` and `priority_regrade` the change is a workaround that exists only "
+                                         "because Diagnose raised the issue to P0"),
+                ("roles/pr_engineer.md", "the Motivation says so in one sentence, with what `priority_regrade.reason` shows"),
+                ("roles/reviewer.md", "`component_issue` and `priority_regrade` where the run has them"),
+                ("roles/reviewer.md", "the ledger entry `priority_regrade.reason` names exists, and its command "
+                                      "(`priority_regrade.cmd`) fails under the configuration §2 grades P0"),
+                ("roles/reviewer.md", "it is a `blocker` finding and the verdict is `blocked`: the workaround rests on a priority "
+                                      "the run did not show")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_cause_outside_amd_code_is_not_amd_being_unaffected(self):
+        rows = [line for line in (ROOT / "knowledge" / "issue_triage.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("| `not_amd` |")]
+        self.assertEqual(len(rows), 1, "knowledge/issue_triage.md §4 has no row for not_amd")
+        for said in ("the fix belongs to the framework's generic code or a third-party library",
+                     "says whether AMD users are affected, from whether that code runs on AMD and, where it does, whether the "
+                     "failing path was shown there (or does not depend on the platform) or only may be hit",
+                     "on AMD, what ran or that nothing did; a reproduction someone else reported is named as theirs",
+                     "where that code runs on AMD, the offer to check a fix there"):
+            self.assertIn(said, rows[0], "the reply for not_amd does not say it")
+        # flashinfer is a third-party library that runs on CUDA alone: AMD users do not hit what is wrong in it
+        self.assertNotIn("likely affected", rows[0])
+        for path, said in (
+                ("knowledge/issue_triage.md", "A root cause outside AMD code says where the fix belongs, not that AMD users are unaffected. "
+                                              "Where that code does not run on AMD (a CUDA-only library), they are not."),
+                # code that runs on AMD is not yet a failure shown there: the reply says which of the two it is
+                ("knowledge/issue_triage.md", "they are affected where the failing path ran on AMD or does not depend on the platform, and "
+                                              "may be where nothing has shown it there. The reply says which"),
+                ("roles/issue_triager.md", "`not_amd` says where the fix belongs; whether AMD users are affected is for its reply to say (§4)"),
+                ("roles/issue_triager.md", "A diagnosis that puts the cause outside AMD code (`not_amd_side`) is answered as `not_amd` is"),
+                ("roles/issue_triager.md", "whether AMD users are affected, from whether that code runs on AMD and, where it does, whether "
+                                           "the failing path was shown there or only may be hit"),
+                ("roles/investigator.md", "`root_cause` names the code or library and whether it runs on AMD, and whether the failing "
+                                          "path ran there or does not depend on the platform")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+        for path in ("knowledge/issue_triage.md", "roles/issue_triager.md"):
+            self.assertNotIn("they hit the failure as well", self.flat(path), "a cause in a CUDA-only library is not one AMD users hit")
+            self.assertNotIn("they hit it wherever that code runs on AMD", self.flat(path),
+                             "code that runs on AMD is not a failure shown there")
 
 
 class DetachedRunTest(unittest.TestCase):

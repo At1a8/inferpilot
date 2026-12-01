@@ -932,6 +932,11 @@ const SPINOFF = S({
 const DIAG = S({
   verdict: { type: 'string', enum: ['fix_needed', 'baseline_bug', 'not_amd_side', 'inconclusive'] },
   root_cause: str,
+  // only where an experiment shows the failure under a configuration issue_triage.md §2 grades otherwise than
+  // Triage did, with the rule and that experiment; for a raise, also that experiment's command
+  priority: { type: 'string', enum: ['P0', 'P1', 'P2', ''] },
+  priority_reason: str,
+  priority_cmd: str,
   work_packages: WPS,
   known_issue: obj,
   summary: str,
@@ -3296,12 +3301,45 @@ async function runIssue() {
     note('Diagnose', 'fail', 'no diagnosis');
     return finish('blocked', 'Diagnose');
   }
+  // Triage graded the configuration the report gave; the experiments can show the failure under one graded
+  // otherwise (sglang #46831: P1 for a flag, then the same abort at the default). The rest of the run, the
+  // workaround a component's defect gets included, goes by what they show. A regrade without its reason is not one,
+  // and a raise is not one without the command of its experiment either: the fix is verified on that configuration
+  // too (regrade_repro), not only on the one reported. The priority before it may already be priority_without_pr's,
+  // not Triage's. The PR engineer and the reviewer get priority_regrade: a workaround it brings says why it exists,
+  // and its reason is checked. Recorded before the verdict, so that a run ending here names the root cause last.
+  const regrade = String(dg.priority || '').trim();
+  let untaken = '';
+  if (regrade && regrade !== C.priority) {
+    const why = String(dg.priority_reason || '').trim();
+    const cmd = String(dg.priority_cmd || '').trim();
+    const rank = (p) => (['P0', 'P1', 'P2'].includes(p) ? Number(p[1]) : 9);
+    const raise = rank(regrade) < rank(C.priority);
+    if (why && (cmd || !raise)) {
+      note('Diagnose', 'priority', `${C.priority} before Diagnose, ${regrade} after it: ${why}`);
+      C.priority_regrade = R.priority_regrade = { from: C.priority, to: regrade, reason: why, ...(raise ? { cmd } : {}) };
+      C.priority = R.priority = regrade;
+      if (raise && cmd !== reproCmd) gates.push({ gate: 'regrade_repro', cmd, expect: 'fixed' });
+    } else {
+      note('Diagnose', 'priority', why
+        ? `${regrade} returned without the command of the experiment that shows it: the run stays ${C.priority}`
+        : `${regrade} returned without the rule and the experiment for it: the run stays ${C.priority}`);
+      untaken = regrade;
+    }
+  }
   note('Diagnose', dg.verdict, dg.root_cause);
   // A component is recorded only with a diagnosis that establishes the root cause: one that is inconclusive, or
   // that puts the cause outside AMD code, names no component for a human to file an issue with.
   const noDraft = ['fix_needed', 'baseline_bug'].includes(dg.verdict) ? componentCause(dg, dg.summary) : '';
   if (noDraft) {
     note('Diagnose', 'fail', noDraft);
+    return finish('blocked', 'Diagnose');
+  }
+  // A P0 the diagnosis lowered without what it rests on stays P0, but the diagnosis planned for the grade it
+  // returned: for a component's defect that is no workaround, and no workaround is not a finding that none serves.
+  if (untaken && dg.verdict === 'fix_needed' && C.component_issue && C.priority === 'P0' && !(dg.work_packages || []).length) {
+    note('Diagnose', 'fail', `the diagnosis planned for ${untaken}, which the run did not take: the issue stays P0, which gets a `
+      + 'workaround for a component\'s defect, and the diagnosis gave none; a human decides whether one serves');
     return finish('blocked', 'Diagnose');
   }
   // What the framework does about a component's defect goes by the priority: only a P0 gets a workaround here.

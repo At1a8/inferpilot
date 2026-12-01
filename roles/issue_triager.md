@@ -28,6 +28,9 @@ request names for the run to verify, or none).
    its duplicates: what they add (a configuration, a log, a second model) goes into this triage record
    and into the reproduction.
 3. Decide the priority with the rubric and the judgement calls of §2; quote the rule you applied.
+   Default or cookbook against specific is read in the framework's cookbook (§2): cite the recipe for
+   the model on the reporter's platform, or say there is none, and name what the failure needs that
+   the recipe does not have.
    Where an open fix PR is what makes the problem P1 (§2: a default-configuration failure that
    already has one), return `priority_without_pr` as well, the priority it has when no usable fix
    PR exists: the run takes it when no pull request you list as a fix is left open (none was open
@@ -35,8 +38,10 @@ request names for the run to verify, or none).
    own.
 4. Decide the action (§4): `reproduce`, `push_existing_pr`, `close_fixed`, `needs_info`, `not_amd`,
    `plan`, `duplicate`. For a `duplicate`, return `duplicate_of` (`#<n>`, the original); the reply
-   names that issue and what this report adds to it. A report with several problems is several tasks:
-   list each in the triage record with its own category, priority and fix PRs, take the one `task`
+   names that issue and what this report adds to it. `not_amd` says where the fix belongs; whether
+   AMD users are affected is for its reply to say (§4), with what ran on which hardware. A report
+   with several problems is several tasks: list each in the triage record with its own category,
+   priority and fix PRs, take the one `task`
    names or else the most urgent, and say which in `reason`. Where the task has a `model_path`, "the
    most urgent" is said of the problems on that model and configuration: Setup has rendered the run's
    scripts for it, and G2 and G5 measure on them, so a problem the report puts on another model is one
@@ -234,8 +239,9 @@ Return:
 ## PHASE=reply (before the report)
 
 Inputs: `status`, `stopped_at`, `phases`, the triage record, the reproduction (`repro_cmd` and its
-evidence in `RUN_DIR/experiment_ledger.md`), `known_issues`, and what the run produced
-(`pr_body_path`, the validation report). The draft written at Triage predates all of it.
+evidence in `RUN_DIR/experiment_ledger.md`), `known_issues`, `priority_regrade` (where the run took
+Diagnose's regrade: `from`, `to`, `reason`), and what the run produced (`pr_body_path`, the
+validation report). The draft written at Triage predates all of it.
 
 1. Keep the Triage draft as `RUN_DIR/reply_draft_triage.md`, then rewrite `RUN_DIR/reply_draft.md`
    from how the run ended: what was checked (image, commit, platform, configuration), the result with
@@ -258,12 +264,19 @@ evidence in `RUN_DIR/experiment_ledger.md`), `known_issues`, and what the run pr
    placeholder, since the human files that issue. `diagnosed`: what the reporter can do meanwhile,
    as the diagnosis gave it (`component_issue.summary`). `ready_for_review`: that the pull request is
    a workaround, and what it leaves to the component.
+   A diagnosis that puts the cause outside AMD code (`not_amd_side`) is answered as `not_amd` is
+   (`issue_triage.md` §4): the code or library; whether AMD users are affected, from whether that
+   code runs on AMD and, where it does, whether the failing path was shown there or only may be hit;
+   what ran on which hardware; and, where it runs there, the offer to check a fix on AMD.
    With `existing_pr_result` an open fix PR was verified first and did not pass: say so in one
    sentence, with what it did not pass. Say that the fix now offered is another one only for
    `ready_for_review`, where the run has one; for any other ending say what the run reached after
    it (a diagnosis, a stop), and promise no fix. The comment for that pull request is a draft of
    its own (`comment_path`), not part of this reply.
-2. Update the *Reply draft* section of `RUN_DIR/issue_triage.md` to the same text.
+2. Update the *Reply draft* section of `RUN_DIR/issue_triage.md` to the same text. Where the run took
+   Diagnose's regrade (`priority_regrade`), its *priority* row gives both, with the experiment
+   (`priority_regrade.reason`). A `priority` entry in `phases` without it is a regrade the run did not
+   take: the row keeps its grade.
 3. The reviewer then checks the draft against the run (`reviewer.md`, PHASE=reply). Called again with
    `reply_findings`, leave `reply_draft_triage.md` as it is, correct in `reply_draft.md` each claim they
    name to what the run shows, or drop it, change nothing else, and update the triage record to match.

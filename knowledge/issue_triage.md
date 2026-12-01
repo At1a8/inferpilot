@@ -36,6 +36,13 @@ Judgement calls, decided once so they are applied the same way every time:
 
 - A roadmap deliverable that is itself an opt-in feature (e.g. DCP for GLM-5.x) counts as default when
   it fails in the feature's standard usage (e.g. `--tp-size 8 --dcp-size 8`).
+- Default or cookbook is read in the cookbook, not in the report: the recipe for the model on the
+  reporter's platform (sglang: `docs/cookbook/` in the task worktree) decides it. The triage record
+  cites the recipe (its file and launch flags) and names what the failure needs that the recipe does not
+  have; where there is no recipe for that model and platform, it says so, and the framework's defaults
+  decide. sglang #48483 needs `--moe-runner-backend gluon` with EP>1; in November 2026 the GLM-5.3 recipe
+  for MI355X had EP 4 and no Gluon, so P1 held, but the record said "not the default or cookbook one"
+  without the recipe. A new triage of an issue named here reads the recipe again: recipes change.
 - A cookbook recipe the reporter changed (e.g. multi-GPU recipe run at TP1) stays P0 until the
   original recipe is shown not to fail; if only the changed setting fails, it becomes P1.
 - A default-configuration failure that already has an open fix PR is P1: the work left is to verify
@@ -44,9 +51,26 @@ Judgement calls, decided once so they are applied the same way every time:
   precision difference without a measured loss is P1 until someone measures it.
 - "AMD side" means AMD-specific code paths in the framework and AMD-maintained stacks (aiter, MoRI,
   ROCm, the ROCm build of PyTorch). Generic framework code and third-party libraries (flashinfer,
-  Mooncake, UCX) are not, unless the failure only occurs on AMD.
+  Mooncake, UCX) are not, unless the failure only occurs on AMD. A root cause outside AMD code says
+  where the fix belongs, not that AMD users are unaffected. Where that code does not run on AMD (a
+  CUDA-only library), they are not. Where it does (the generic serving path), the code running there is
+  not yet the failure: they are affected where the failing path ran on AMD or does not depend on the
+  platform, and may be where nothing has shown it there. The reply says which (`not_amd`, §4).
 - Already fixed but still open, feature requests and developer-tool problems are listed with P2 and
   an action of *close*, *plan* or *hand over*.
+
+**The priority follows what the experiments show.** Triage grades the configuration the report gives.
+Where a later experiment shows the failure under a configuration the rubric grades otherwise (the
+default one, where Triage had a specific one; or only a narrower one than the report's), the
+investigator returns the priority that configuration has, with the rule and the experiment, and the
+rest of the run goes by it, the workaround a component's defect gets (§5) included. A raise comes with
+that experiment's command, and the fix is verified on it as well as on the reproduction
+(`regrade_repro`): the configuration that raised the issue is one the fix has to serve. The run record
+keeps both. A workaround that exists only because Diagnose raised the issue to P0 says so in its pull
+request, with the reason, and the reviewer checks the experiment that reason names (`pr_engineer.md`,
+`reviewer.md`). sglang #46831 (November 2026) was graded P1 as needing `--mem-fraction-static` 0.87 or
+more; Diagnose ran it without the flag, at sglang's own 0.91, and it aborted the same way, which makes
+it a P0.
 
 ## 3. State checks before any work
 
@@ -66,7 +90,7 @@ Judgement calls, decided once so they are applied the same way every time:
 | `push_existing_pr` | an open fix PR exists | on the user's word (`apply_prs`): verify it on AMD hardware, rebase, add the missing test, report results on the PR; where it does not pass, the comment says so and the run fixes the failure itself |
 | `close_fixed` | the fix is merged and covers every point | verification on main and a closing comment draft |
 | `needs_info` | the report cannot be reproduced as written | a reply asking for the exact command, image and commit |
-| `not_amd` | the root cause is outside AMD code | a reply saying so, with the evidence |
+| `not_amd` | the root cause is outside AMD code (§2): the fix belongs to the framework's generic code or a third-party library | a reply that names that code or library and says whether AMD users are affected, from whether that code runs on AMD and, where it does, whether the failing path was shown there (or does not depend on the platform) or only may be hit; what ran on which hardware (on AMD, what ran or that nothing did; a reproduction someone else reported is named as theirs); and, where that code runs on AMD, the offer to check a fix there once there is one |
 | `plan` | feature request | a dispatch entry (`dispatch.md`) and a reply with the plan or the reason |
 | `duplicate` | another open issue reports the same failure | a reply that names that issue, and what this report adds to it (a configuration, a log, a second model) |
 
@@ -184,7 +208,8 @@ same ones.
   for long-running crashes (e.g. a segfault after about a million served tokens) define the soak test
   and its length up front.
 - "Not reproduced" is a result: state the environment, the duration and the counts.
-- A reproduction becomes an extra verification gate for the fix (`issue_repro`). Besides it, the
+- A reproduction becomes an extra verification gate for the fix (`issue_repro`), and so does the
+  experiment a raise of the priority rests on (`regrade_repro`, §2). Besides them, the
   existing tests of the modules the fix touches still pass. G0 (`validation_doctrine.md`) only when the
   fix is behind a feature's switch: most fixes have none, and on the reported configuration main fails,
   so there is nothing to turn off and no baseline to compare with.

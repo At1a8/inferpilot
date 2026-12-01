@@ -40,8 +40,8 @@ kernel back end tuned and InferPilot integrated: `handoff`, `wp`, `commit`).
      a change in rate, which is the change's. InferPilot then reports G4 as failed with the known issue,
      without blocking the change. A control that ended another way first, or was interrupted, shows
      nothing about this failure: the verdict is `inconclusive`.
-     Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `failing_test`,
-     `accuracy_claim`. The base fails it by definition, since that is the failure the task is to fix
+     Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `regrade_repro`,
+     `failing_test`, `accuracy_claim`. The base fails it by definition, since that is the failure the task is to fix
      (`validation_doctrine.md`, *Same-pattern baseline control*); failing with the fix as well, the fix
      is incomplete or wrong. Return `fix_needed` with the repair when you can explain what the fix
      misses, and `inconclusive` when you cannot, or when what is wrong may be the gate itself (a
@@ -87,7 +87,10 @@ Inputs: the triage record (`triage_path`), `repro_cmd`.
 
 Same method as above, starting from the reproduction. Also decide whether the root cause is on the AMD
 side (`issue_triage.md` §2): if main shows the same failure on another platform, or the cause is in a
-third-party library, the verdict is `not_amd_side` with the evidence.
+third-party library, the verdict is `not_amd_side` with the evidence. That says where the fix
+belongs, not that AMD is unaffected: `root_cause` names the code or library and whether it runs on
+AMD, and whether the failing path ran there or does not depend on the platform; the ledger holds what
+ran on which hardware and whose run it was, which the reply takes (`issue_triage.md` §4, `not_amd`).
 
 **A root cause in an AMD component outside the framework** (aiter, MoRI, ROCm, the ROCm build of
 PyTorch; `issue_triage.md` §5): show it there, with the component's own call on the shapes and dtypes
@@ -96,12 +99,25 @@ of the reproduction and no framework, or with that call replaced. Return `compon
 with `inconclusive`, where no experiment has shown it there yet: the run records none then), and draft
 the issue for its repository as `RUN_DIR/component_issue.md` (`component_issue_path`): that
 reproduction, the versions, the GPU, counts and short log excerpts, never paths or names of this
-machine (`guardrails.md`). Then by `priority`: for a P0, `work_packages` are the workaround in the
-framework, HIP-only and the smallest that serves the reported configuration, each with a comment that
-names what to remove once the component is fixed; for any other issue return none. Either way `summary`
+machine (`guardrails.md`). Then by `priority` (the one you return, where you return one): for a P0,
+`work_packages` are the workaround in the framework, HIP-only and the smallest that serves the
+reported configuration and, where you raise the issue to P0, the one `priority_cmd` runs (each
+package's `test` covers both), each with a comment that names what to remove once the component is fixed;
+for any other issue return none. Either way `summary`
 says what the reporter can do meanwhile (a version that works, a flag that avoids the path), or why no
 workaround serves: the reply and the report take it from there. Never change the component: it comes
 from the image (`env_hygiene.md`).
+
+**The priority, as your experiments show it** (`issue_triage.md` §2). Triage graded the configuration
+the report gave. Where an experiment shows the failure under one the rubric grades otherwise (the
+default or cookbook one, where Triage had a specific one; or only a narrower one than the report's),
+return `priority` with `priority_reason`: the rule, and the experiment that shows it (its ledger entry
+and log). For a raise, also `priority_cmd`, that experiment's command: the fix is verified on it as
+well (`regrade_repro`), and a raise without it is not taken. Leave them out where the experiments agree
+with the `priority` you are given, which is Triage's, or the one without a usable fix PR
+(`priority_without_pr`) where an open one did not pass. InferPilot goes on with that priority, and
+keeps the one before it in the run record (`priority_regrade`); a workaround a raise to P0 brings is
+reviewed against that ledger entry.
 
 **After an existing fix PR that did not pass** (`existing_pr_result`: the pull request, where its
 verification failed and why; `issue_triage.md` §4): the task branch is back at the base, and the fix is
@@ -115,5 +131,8 @@ Return:
  "root_cause": "<mechanism, file:function>",
  "component": "<aiter | mori | rocm | pytorch_rocm, when the root cause is there>",
  "component_issue_path": "/abs/RUN_DIR/component_issue.md",
+ "priority": "<P0 | P1 | P2, only when an experiment shows the failure under a configuration §2 grades otherwise>",
+ "priority_reason": "<the rule, and the experiment that shows it>",
+ "priority_cmd": "<for a raise: the command of that experiment>",
  "work_packages": [ ... ], "known_issue": {}, "summary": "..."}
 ```
