@@ -225,14 +225,14 @@ same ones.
   `client_script`: no slower than the base beyond the noise band, or than the same stand-in for a base
   that cannot serve; with neither, its numbers are reported and not judged. A `performance` issue is
   measured whatever its fix changes: the number the reproduction states comes back.
-- **A pass on main supports `close_fixed` only next to a control that fails.** Run the same command in
-  the same container on the tree without the fix: the fixing commit's parent, or main with only the fix
-  disabled locally where the fix landed with the code it guards (Bisect cannot find that one; `git log
-  -S` can). sglang #39441: main passed 8/8, main without only the row split failed 5/8. An environment
-  gap the fix PR names, or a candidate the triage called unrelated, is bracketed the same way, not
-  assumed (#51119 aborted with no RDMA device; the parent of #45722 failed with #45850's signature).
-  Where the control passes too, main passing is no evidence; the gate also checks the trigger the fix
-  removed (#46829: the `waves_per_eu` the config requests).
+- **A pass on main supports `close_fixed` only next to a control that fails with the reported symptom.**
+  Run the same command in the same container on the tree without the fix: the fixing commit's parent, or
+  main with only the fix disabled locally where the fix landed with the code it guards (Bisect cannot find
+  that one; `git log -S` can). sglang #39441: main passed 8/8, main without only the row split failed 5/8.
+  An environment gap the fix PR names, or a candidate the triage called unrelated, is bracketed the same
+  way, not assumed (#51119 aborted with no RDMA device; the parent of #45722 failed with #45850's
+  signature). Where the control passes too, main passing is no evidence; the gate also checks the trigger
+  the fix removed (#46829: the `waves_per_eu` the config requests).
 - **Match the load before concluding.** A crash the reporter saw on one request can need queued load
   elsewhere: sglang #41299, reported on an MI350X VF for a single 32k prompt, on the reporter's commit
   and bare metal passed 6 sequential 32k prompts and crashed 3 of 3 times with 32 of them at concurrency
