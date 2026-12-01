@@ -495,7 +495,7 @@ class WeeklyReportTest(unittest.TestCase):
 
 
 class ScanLogTest(unittest.TestCase):
-    """The scan's scan log: checked before it is shared, found again once shared. Read only."""
+    """A scan's log: checked before it is shared. The check reads no network."""
 
     def test_repo_from_url(self):
         for url in ("https://github.com/At1a8/inferpilot.git", "git@github.com:At1a8/inferpilot.git", "https://github.com/At1a8/inferpilot"):
