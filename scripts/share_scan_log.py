@@ -10,6 +10,10 @@ its own: the script opens one titled as the log's heading, "InferPilot scan log 
 the scan started), with the whole file as its body. It looks at no issue that is there already: a scan run again,
 on the same day or at any other time, opens another.
 
+One issue for one scan's log, all the same: what the script opened for a file it writes beside it
+(<file>.issue.json), and run again for that file it prints that issue and posts nothing. The director's phase is
+tried again when an attempt of it fails, and the attempt that failed may have shared the log already.
+
 It posts with GITHUB_TOKEN, the token every GitHub script of InferPilot uses, which opens issues here with Issues:
 read and write on this repository (README step 1). Without the token, or with one that cannot open issues (exit
 2), or on any other failure (exit 1), the log stays a file for a human to share. Where GitHub did not answer (a
@@ -56,6 +60,17 @@ def main(argv=None) -> int:
     except OSError as e:
         print("share_scan_log: %s" % e, file=sys.stderr)
         return 1
+    # What an earlier run of this script opened for this file: it is the file's issue, and no second one is opened.
+    record = a.file + ".issue.json"
+    try:
+        with open(record, encoding="utf-8") as f:
+            before = json.load(f)
+    except (OSError, ValueError):
+        before = None
+    if isinstance(before, dict) and before.get("url"):
+        print("share_scan_log: this log is shared already, %s (%s): nothing is posted again" % (before["url"], record), file=sys.stderr)
+        print(json.dumps(before))
+        return 0
     rc = scan_log.verdict(scan_log.check(body, scan_log.this_host()))
     if rc:
         print("share_scan_log: not shared; fix what scan_log.py check lists, then run it again", file=sys.stderr)
@@ -90,7 +105,14 @@ def main(argv=None) -> int:
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         failure = str(e) or type(e).__name__
     else:
-        print(json.dumps({"url": issue.get("html_url", ""), "number": issue.get("number"), "title": title}))
+        opened = {"url": issue.get("html_url", ""), "number": issue.get("number"), "title": title}
+        try:
+            with open(record, "w", encoding="utf-8") as f:
+                json.dump(opened, f)
+        except OSError as e:
+            print("share_scan_log: the issue is open, but %s could not be written (%s): run again for this file, the "
+                  "script would open another" % (record, e), file=sys.stderr)
+        print(json.dumps(opened))
         return 0
     print("share_scan_log: %s: GitHub did not answer, and the issue may have been opened all the same. Look for \"%s\" among "
           "the issues of %s before running this again, which opens another" % (failure, title, repo), file=sys.stderr)

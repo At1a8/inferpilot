@@ -8,7 +8,8 @@
      of which the dashboard takes about 15,000 and some 500 more for each cell that changed, seldom
      more than 25,000 (`render` prints it), so aim for about 40,000 without it. Every row links to
      its evidence. The log says how the community is when the scan looks at it: it is compared with
-     no earlier one, and marks nothing as new. Times are UTC. -->
+     no earlier one, and marks no row as new (the mark in section 5's tables is the script's, for a
+     cell that differs from the repository's table). Times are UTC. -->
 
 | Image | Sources |
 |---|---|

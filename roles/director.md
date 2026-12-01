@@ -406,7 +406,9 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   RUN_DIR/scan_log.md`, never by hand, then run it again), then opens an issue titled as the log's
   heading, `InferPilot scan log <the scan's start> UTC`, with the whole file as its body. Every
   scan's log is an issue of its own: the script looks at no issue that is there already. It prints
-  the issue's URL: return it as `scan_log_url`, and open the report with it.
+  the issue's URL: return it as `scan_log_url`, and open the report with it. Run again for the
+  same file (an attempt of yours after one that failed), it opens no second issue: it kept what it
+  opened beside the log, and prints that.
   - Exit 2 (no `GITHUB_TOKEN`, or one that cannot open issues there) or 1 (another failure):
     `scan_log_url` stays empty. Open the report with where the scan log is and how a human shares
     it: with the same command once the token is set, or by hand, as a new issue with the log's

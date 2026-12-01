@@ -29,8 +29,9 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`.
    states read and its leads decided. Change no cell of it. When the file is not there, make it
    without the code: `python3 <inferpilot_dir>/scripts/model_support.py refresh --out
    RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to
-   the next scan (with `--no-github`, when that fails as well, it is the repository's table as it
-   is); say so in the log's Notes. `scout_notes` is what the scout said of its collection: a step
+   the next scan. Exit 4 means that it wrote the file with what it could read: keep it. Only where
+   it wrote no file, run it once more with `--no-github`, which gives the repository's table as it
+   is. Either way say so in the log's Notes. `scout_notes` is what the scout said of its collection: a step
    that did not end well, what a source could not read, why it left no dashboard. What a reader of
    the scan log should know of it goes into the log's Notes, and a section whose source was not
    scanned, or could not be read, says so rather than look empty.
@@ -50,7 +51,9 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`.
    dashboard, which you do not write: leave the template's block for it as it is. The header names
    the image from `RUN_DIR/image.txt`, and the newest daily one when it is older. The log says how
    things are, and is compared with no earlier one: there is no earlier scan log to read, so mark
-   nothing as new, and list nothing as resolved or closed since. It is written to be made public:
+   no row as new, and list nothing as resolved or closed since. (In section 5 the script marks the
+   cells that differ from the repository's table, `*new*` by its legend: that is against the table,
+   not against an earlier scan.) It is written to be made public:
    nothing about this machine or its owner, no key or
    token, no hostnames, no local paths (`/data`, `/mnt`, `/home`, `/workspace`, `/sgl-workspace`, ...),
    weights only as `model_path=<weights>`, no internal sites or names; that and the local detail stay in

@@ -168,7 +168,9 @@ judgement:
    decided is not lost: the report names the lead, and the next scan lists it again.
 5. **Scan log** (`render`). The dispatcher has the dashboard written into the scan log: the cells that
    differ from the table the scan started from (step 1), each with its evidence, each platform's
-   counts, the tables with those cells marked *new*, and the leads the scan did not decide. It
+   counts, the tables with those cells marked (`*new*`, which the section's legend gives as changed
+   since the repository's table: it is the difference from the table, in every scan until the
+   table has it, and no comparison with an earlier scan), and the leads the scan did not decide. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
    changed, up to 25,000 while the tables leave room for that: with more cells changed than fit, they
    are given with their pull requests alone, then by name, then by their number, the tables staying

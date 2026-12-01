@@ -517,7 +517,11 @@ names it. Every scan's log is an issue of its own: a scan run again, on the same
 another, and looks at none that is there. Without a token, run
 `python3 scripts/share_scan_log.py exp/scan_<time>/scan_log.md` once the token is set (with
 `--dry-run` it checks the log and shows the issue it would open), or open an issue by hand, titled
-as the log's heading and with the file as its text. A scan
+as the log's heading and with the file as its text, once
+`python3 scripts/scan_log.py check exp/scan_<time>/scan_log.md` passes: a director that failed may
+have left a log that names something of this machine. Where the run says that the log may be shared
+already, look at the repository's issues first. Run again for the same file, the script opens no
+second issue: it keeps the one it opened beside the log, in `scan_log.md.issue.json`. A scan
 whose Dispatch failed shares nothing: the log it left may be partial.
 
 Before you push, read every changed line and re-run the PR's tests and measurements yourself, as the

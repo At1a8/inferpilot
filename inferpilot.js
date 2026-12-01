@@ -1569,11 +1569,12 @@ function nextSteps(status, at) {
       + 'checking it (exit 7 says how a log gets its model support dashboard); by hand, open an issue in InferPilot\'s repository '
       + `titled as the log's heading, with the file as its text, once python3 ${INFERPILOT}/scripts/scan_log.py check ${file} passes `
       + '(README step 5)';
-    // A director that timed out may still be running, and may still share it: a second issue would say the same.
+    // The log may be shared all the same: by a director that timed out and is still running, or by one whose post
+    // GitHub took and did not answer. A second issue would say the same: whoever shares it looks first.
+    const look = 'look at the issues of InferPilot\'s repository for one titled as the log\'s heading, and where there is none, share it';
     user.push(TIMED_OUT_CALLS.has('director:report')
-      ? `the director timed out and may still share ${file}: once it has stopped, look at the issues of InferPilot's repository, `
-        + `and where the log is not there, share it: ${how}`
-      : `share ${file}: ${how}`);
+      ? `the director timed out and may still share ${file}: once it has stopped, ${look}: ${how}`
+      : `${file} was not shared, as far as the run knows: ${look}: ${how}`);
   }
   if (R.reply_draft_path) {
     const left = R.reply_findings || [];

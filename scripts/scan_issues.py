@@ -16,7 +16,8 @@ every comment in full (`all_comments`), since a triage reads what was reported, 
   scan_issues.py --out issues.json [--md issues.md] [--with-comments] [--no-prs] [--limit N]
   scan_issues.py --issue 38849 --with-comments --out issue.json
 
-GitHub may answer a search in part (`incomplete_results`, or fewer items than it counts). Two kinds of search
+GitHub may answer a search in part (`incomplete_results`, fewer items than it counts, a page that cannot be
+read): what was read is kept. Two kinds of search
 are made, and a part of each is another matter. The searches that find the issues: where one did not give all
 there is, they are listed under `incomplete`, with what was found all the same, and the script ends with exit
 4: the issues are a part of the open AMD ones, which a scan does not take for all of them. The search for an
@@ -131,8 +132,9 @@ def reply_status(comments: list[dict], reporter: str) -> dict:
 
 
 def linked_prs(repo: str, number: int) -> list[dict]:
-    # (the best matches, not all: a number is in many pull requests, and the one that cites the issue is among the first)
-    items = gh.search_issues(f"repo:{repo} is:pr {number} in:title,body", per_page=50, max_pages=1, whole=False)
+    # (the first page of matches: the pull request that cites the issue is among the first. Where GitHub counts more
+    # than the page holds, or the page cannot be read, the search is a part, and the issue is marked for it.)
+    items = gh.search_issues(f"repo:{repo} is:pr {number} in:title,body", per_page=50, max_pages=1, keep=True)
     out = []
     for it in items:
         if it.get("number") == number:
@@ -181,11 +183,11 @@ def collect(repo: str, issue: int | None, limit: int | None) -> list[dict]:
         return [{**gh.get(f"/repos/{repo}/issues/{issue}"), "found_in": "issue"}]
     seen: dict[int, dict] = {}
     for kw in TITLE_KEYWORDS:
-        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:title"):
+        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:title", keep=True):
             seen.setdefault(it["number"], {**it, "found_in": "title"})
     # GitHub's search matches loosely; a body hit counts only where a GPU name is really there
     for kw in BODY_KEYWORDS:
-        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:body"):
+        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:body", keep=True):
             if it["number"] not in seen and gpu_lines(it.get("body", "")):
                 seen[it["number"]] = {**it, "found_in": "body"}
     items = sorted(seen.values(), key=lambda i: i["number"])

@@ -16,18 +16,21 @@ scanned before, an hour ago or on this very day, here or in another container: i
 whether to, and skips nothing for a scan log that is there already. And it starts from nothing an
 earlier scan left: it reads no scan log, no queue and no dashboard, neither under `exp_root` nor
 among the issues of InferPilot's repository, it takes no window of time from its caller, and it
-marks nothing as new or as seen before. The same scan gives the same log in any container, and
-every scan's log is shared as an issue of its own.
+marks nothing as new or as seen before against an earlier scan. The same scan gives the same log in
+any container, and every scan's log is shared as an issue of its own.
 
 **A step that fails does not stop the scan.** Run each command that collects once (the fetch of
 step 2, every script of step 3 with the clone or fetch of each of `upstream_repos`, and `refresh` in
 step 4). A step ends well with exit 0. `scan_issues.py` and `scan_ci.py` end with exit 4 where
-GitHub gave a part of a search or of a run's jobs, or a failing job's log or a tracker's state could
-not be read (a log needs `GITHUB_TOKEN`): they write what they read all the same, and `incomplete`
-in their JSON lists what is missing. `model_support.py refresh` ends with exit 4 where it could not
-read all the dashboard needs, and writes what it has. Do not run a step again: go on with what there
-is, and say in `notes` which step did not end well and what it said. The dispatcher writes that into
-the scan log's Notes, so that a reader knows what the log could not see.
+GitHub gave a part of a search or of a run's jobs, or did not answer a request for them, or a
+failing job's log or a tracker's state could not be read (a log needs `GITHUB_TOKEN`): they write
+what they read all the same, and `incomplete` in their JSON lists what is missing.
+`model_support.py refresh` ends with exit 4 where it could not read all the dashboard needs, and
+writes what it has. Do not run a step again: go on with what there is, and say in `notes` which step
+did not end well and what it said. (Within a step, a script waits and sends a request again by
+itself where GitHub limits its requests or cannot be reached, as every script that reads GitHub
+does: that is not yours to do or to undo.) The dispatcher writes that into the scan log's Notes, so
+that a reader knows what the log could not see.
 
 1. Choose `RUN_DIR=<exp_root>/scan_<time>`, `<time>` from one reading of the clock, `date -u
    +%Y%m%d-%H%M%SZ` (UTC): when the scan started, which its log is titled with. Take the machine
