@@ -520,7 +520,8 @@ account can write, and says so.
 Where it says `exists` or `newer` instead, or fails (exit 8, exit 1), write nothing: that day's
 report, or a later day's, stays as it is, and this one stays a file. A scan that looks at a part of the day
 shares nothing: one whose `sources` leave out `ci`, `issues` or `upstream`, one that could not
-collect one of them, or one given a window of its own (`since`). Its report is not the day's. A scan
+collect one of them, one given a window of its own (`since`), or one that could not read the
+reports shared before, and so compares with none. Its report is not the day's. A scan
 whose Dispatch failed shares nothing: the report it left may be partial. Its first line, a hidden marker, lets the next scan, in any container, find it
 there and mark what changed since. Only an issue opened by an account that can write to the repository
 counts as a report: anyone can open an issue there.

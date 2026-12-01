@@ -37,7 +37,12 @@ from the newest dashboard among the five (step 4).
 
 When there is none (`[]`), or the command fails (GitHub could not be read), the scan has no
 previous report: it marks nothing as seen before, `since` is 7 days ago, and the dashboard starts
-from the repository's table. Say in `notes` that the command failed. Say there as well what it writes on
+from the repository's table. The two are told apart in your answer: `shared_reports` is `"read"`
+where the command answered, also with `[]` (the first scan there is has no report before it), and
+`"unread"` where it failed. Say in `notes` that it failed. The scan goes on either way, but a
+report made without the reports that are there is not the day's: shared, it would put a window of
+7 days and the repository's table in the place of the day's report, and before the next day's
+scan. The run keeps it a file. Say there as well what it writes on
 stderr when it does answer: where GitHub does not say what an account may do in the repository, it
 leaves a member's or a collaborator's report out, and the scan may be going on from an older one.
 Either way the scan is not stopped: whether its report then is to be scanned again is the user's to
@@ -48,7 +53,7 @@ judge.
    task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire --run-dir RUN_DIR --mode
    scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another task holds it: create
    nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, `sources_collected: []`,
-   with the holder in `notes`. Otherwise create `RUN_DIR`, save the shared reports of earlier days into it
+   `shared_reports: "unread"`, with the holder in `notes`. Otherwise create `RUN_DIR`, save the shared reports of earlier days into it
    (`RUN_DIR/shared/`, above), and copy the first of them into it as `RUN_DIR/previous_report.md`
    when there is one: the dispatcher marks what changed against it. Record
    the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
@@ -167,5 +172,6 @@ Return:
 {"lock": "acquired | busy", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
  "sources_collected": ["<each source asked for whose scan ended well: ci, issues, upstream, ...>"],
+ "shared_reports": "<read: the command that reads the shared reports answered, also with none | unread: it failed>",
  "dashboard_outdated": false, "notes": "<what failed or was left out, or empty>"}
 ```

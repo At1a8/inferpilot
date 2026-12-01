@@ -1372,9 +1372,12 @@ class ShareDailyReportTest(unittest.TestCase):
             self.assertEqual((rc, out), (1, ""))
             # GitHub did not say what a member or a collaborator may do there: their issues were not counted, and
             # the day's report may be one of them. Nothing is said that somebody would then do by hand.
-            for found in ({}, day):
+            # (whatever the look found: an issue it would call the day's, as the one to replace, as the one that says
+            # the same or holds a later scan's report, or as a later day's, may not be the one that is)
+            for found in ({}, day, {**day, "body": self.REPORT}, {**day, "body": self.started("2026-11-23 23:59:59", "later\n")},
+                          {**day, "date": "2026-11-24"}):
                 rc, out, err, posted = self.share(shared=found, flags=["--dry-run"], token=token, unsaid=True)
-                self.assertEqual((rc, out, posted, self.updated), (1, "", [], []), found)
+                self.assertEqual((rc, out, posted, self.updated, self.reads), (1, "", [], [], []), found)
                 self.assertIn("which issues of At1a8/inferpilot are reports cannot be told", err)
                 self.assertRegex(err, r"Write nothing by hand on this answer; with such a token: python3 .*daily_report\.md "
                                       r"--repo At1a8/inferpilot --dry-run\n$")
@@ -5269,7 +5272,8 @@ class ScanCiTest(unittest.TestCase):
                     "head_sha": "%040d" % i, "html_url": "https://github.com/r/%d" % i, "head_repository": {"full_name": repo}}
 
         def job(name, conclusion):
-            return {"id": hash(name) % 1000, "name": name, "conclusion": conclusion, "html_url": "https://github.com/j",
+            # (an id of its own for each name, the same in every run of the tests: a job is told from another by it)
+            return {"id": int(hashlib.sha1(name.encode()).hexdigest()[:12], 16), "name": name, "conclusion": conclusion, "html_url": "https://github.com/j",
                     "steps": [{"name": "Accuracy " + name, "conclusion": conclusion}]}
 
         runs = [run(8), run(7, "pull_request", "someone/fork"), run(6), run(5), run(4)]
@@ -5292,7 +5296,7 @@ class ScanCiTest(unittest.TestCase):
         self.assertEqual(f["failed_steps"], ["Accuracy acc-qwen"])
         self.assertIn("test/registered/amd/accuracy/test_qwen_eval.py", f["failed_tests"])
         # GitHub gives a run's jobs a hundred at a time: one that fails past the first hundred is read as well.
-        many = [job("lane-%03d" % i, "failure" if i == 140 else "success") for i in range(150)]
+        many = [{**job("lane-%03d" % i, "failure" if i == 140 else "success"), "id": 10000 + i} for i in range(150)]
 
         def paged(path, params=None):
             if path.endswith("/runs"):
@@ -5300,9 +5304,34 @@ class ScanCiTest(unittest.TestCase):
             first = (params["page"] - 1) * params["per_page"]
             return {"total_count": len(many), "jobs": many[first:first + params["per_page"]]}
 
-        with mock.patch.object(scan_ci.gh, "get", side_effect=paged) as read, mock.patch.object(scan_ci.gh, "text", return_value=self.LOG):
+        with mock.patch.object(scan_ci.gh, "get", side_effect=paged) as read, mock.patch.object(scan_ci.gh, "text", return_value=self.LOG), \
+                mock.patch.object(scan_ci.gh, "INCOMPLETE", []) as noted:
             got = scan_ci.main_status("sgl-project/sglang", ["nightly-test-amd.yml"])
-        self.assertEqual(([x["job"] for x in got["failures"]], got["workflows"][0]["failed_jobs"], read.call_count), (["lane-140"], 1, 3))
+        self.assertEqual(([x["job"] for x in got["failures"]], got["workflows"][0]["failed_jobs"], read.call_count, noted),
+                         (["lane-140"], 1, 3, []))
+        # Fewer jobs than GitHub counts for the run are a part of them, however the reading stopped: a failing job
+        # may be among those it did not give. The run is noted, and the scan ends with exit 4 (below).
+        for answers, read_jobs in (([{"total_count": 150, "jobs": many[:100]}, {"total_count": 150, "jobs": []}], 100),
+                                   ([{"total_count": 150, "jobs": many[:100]}, {"total_count": 150, "jobs": many[90:120]},
+                                     {"total_count": 150, "jobs": []}], 120),
+                                   ([{"total_count": 3, "jobs": many[:1]}, {"total_count": 3, "jobs": []}], 1),
+                                   # (the count may differ from page to page: the largest is what the run has)
+                                   ([{"total_count": 150, "jobs": many[:100]}, {"total_count": 120, "jobs": many[100:120]},
+                                     {"total_count": 150, "jobs": []}], 120)):
+            with mock.patch.object(scan_ci.gh, "get", side_effect=list(answers)), mock.patch.object(scan_ci.gh, "INCOMPLETE", []) as noted:
+                self.assertEqual(len(scan_ci.run_jobs("sgl-project/sglang", 8)), read_jobs)
+            self.assertEqual(noted, ["the jobs of run 8: %d of %d" % (read_jobs, answers[0]["total_count"])])
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Path(tmp) / "ci.json"
+            short = {"total_count": 150, "jobs": many[:100]}
+            with mock.patch.object(scan_ci.gh, "get", side_effect=lambda path, params=None: {"workflow_runs": [run(8)]} if path.endswith("/runs")
+                                   else (short if params["page"] == 1 else {"total_count": 150, "jobs": []})), \
+                    mock.patch.object(scan_ci.gh, "INCOMPLETE", []), mock.patch.object(scan_ci, "trackers", return_value=[]), \
+                    mock.patch.object(sys, "argv", ["scan_ci.py", "--workflow", "nightly-test-amd.yml", "--no-logs", "--out", str(res)]), \
+                    redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(scan_ci.main(), 4)
+            self.assertEqual(json.loads(res.read_text())["incomplete"], ["the jobs of run 8: 100 of 150"])
+            self.assertIn("NOT COMPLETE: GitHub did not give all there is of the jobs of run 8: 100 of 150", err.getvalue())
 
 
 class ScanIssuesTest(unittest.TestCase):

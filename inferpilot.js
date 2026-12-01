@@ -1230,17 +1230,23 @@ const DAILY_SOURCES = ['ci', 'issues', 'upstream'];
 // its window from: what the window left out would be in no report. It stays a file, and nobody is told to share
 // it. A source counts as collected only where the scout names it so (`sources_collected`), and a window as the
 // day's only where none was given: whether a `since` in the caller's words starts before the previous report's
-// scan is nothing this run can tell.
-function partOfTheDay(sources, collected, since) {
+// scan is nothing this run can tell. So with a scan that could not read the reports shared before (`unread`):
+// it goes on, as one with no previous report does, with a window of 7 days and the dashboard from the
+// repository's table, and its report would put that in the place of the day's and before the next day's scan,
+// without the decisions the dashboard carried and without what lies before the window. A scan that read them
+// and found none is the first one, and its report is the day's.
+function partOfTheDay(sources, collected, since, unread) {
   const out = DAILY_SOURCES.filter((s) => !sources.includes(s));
   const lost = DAILY_SOURCES.filter((s) => sources.includes(s) && !collected.includes(s));
   const why = [out.length ? `it left out ${out.join(', ')}` : '', lost.length ? `it could not collect ${lost.join(', ')}` : '',
-    since ? `its window was given (since ${since})` : ''].filter(Boolean).join(', and ');
+    since ? `its window was given (since ${since})` : '',
+    unread ? 'it could not read the reports shared before, and compares with none of them' : ''].filter(Boolean).join(', and ');
   return why && `${why}, and a day's report covers ${DAILY_SOURCES.join(', ')} since the previous report`;
 }
 const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy'] }, run_dir: str, candidates_path: str,
-  counts: obj, sources_collected: strs, notes: str, dashboard_outdated: bool },
-['lock', 'run_dir', 'candidates_path', 'sources_collected']);
+  counts: obj, sources_collected: strs, shared_reports: { type: 'string', enum: ['read', 'unread'] }, notes: str,
+  dashboard_outdated: bool },
+['lock', 'run_dir', 'candidates_path', 'sources_collected', 'shared_reports']);
 // dispatch.md §6: a task of this many GPU hours or more is long, to start apart from the queue. The estimate
 // decides it even where the dispatcher's own mark disagrees with its numbers.
 const LONG_GPU_H = 6;
@@ -3866,9 +3872,10 @@ async function runScan() {
   C.run_dir = col.run_dir;
   C.candidates_path = col.candidates_path;
   // Whether what this scan writes is a day's report, which is shared, or a look at a part of the day (partOfTheDay):
-  // by the sources it was asked for, those of them the scout collected, and the window it was given.
+  // by the sources it was asked for, those of them the scout collected, the window it was given, and whether
+  // the reports shared before were read (only the scout's word that they were counts).
   const named = (list) => (Array.isArray(list) ? list : []).map((s) => String(s).trim().toLowerCase());
-  R.daily_report_partial = partOfTheDay(named(sources), named(col.sources_collected), since);
+  R.daily_report_partial = partOfTheDay(named(sources), named(col.sources_collected), since, col.shared_reports !== 'read');
   // The model support dashboard as this scan leaves it (scripts/model_support.py): the scout brings it up to date
   // there, and the dispatcher has it written into the daily report, where it is kept: the next scan goes on from
   // that report, and no scan writes the repository's table.

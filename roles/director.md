@@ -443,9 +443,9 @@ artifact path produced so far.
 - `scan` with `share_daily_report` false: share nothing. Its Dispatch failed or timed out, and a
   daily report it left may be partial; or what it wrote is not a day's report, and
   `daily_report_partial` says why: the scan left out a source the day's report covers (a scan of
-  `ci` alone, say), could not collect one, or was given a window of its own (`since`). Shared, such a
-  report would take the place of a whole one of the day, and be what the next day's scan compares
-  with. Say where the report is, if there is one, and why it was not shared.
+  `ci` alone, say), could not collect one, was given a window of its own (`since`), or could not
+  read the reports shared before and so compares with none. Shared, such a report would take the
+  place of a whole one of the day, and be what the next day's scan compares with. Say where the report is, if there is one, and why it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
   the request, the words it was read from) so a human can check them, and the scripts: which were
   the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's

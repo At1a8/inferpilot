@@ -313,6 +313,15 @@ def main(argv=None) -> int:
                     "for the look at the issues, and so for --dry-run")
         print("share_daily_report: cannot read the reports shared in %s (%s)%s; %s" % (repo, e, unsigned, later), file=sys.stderr)
         return 1
+    # What a dry run says is what somebody may then do by hand, or leave undone. Where GitHub did not say what a
+    # member or a collaborator may do in the repository, their issues were not counted (daily_report.writes): the
+    # day's report may be one of them. An issue named on such a look, as the one to replace, as the one that has
+    # this report already or a later scan's, may be the wrong one, and a new issue a second one. Nothing is said.
+    if a.dry_run and asked.get("said"):
+        print("share_daily_report: which issues of %s are reports cannot be told: GitHub does not say what a member or a "
+              "collaborator may do there without a GITHUB_TOKEN whose account can write to it (README step 1). Write "
+              "nothing by hand on this answer; with such a token: %s --dry-run" % (repo, again), file=sys.stderr)
+        return 1
     replace = None  # the issue this report takes the place of: that day's, where a scan of the day shared one before
     if shared.get("date") == date:
         if not isinstance(shared.get("number"), int):  # nothing to write to
@@ -330,14 +339,6 @@ def main(argv=None) -> int:
               % (shared["date"], shared.get("url", ""), date), file=sys.stderr)
         return 1
     if a.dry_run:
-        # What is said here is what somebody may then do by hand. Where GitHub did not say what a member or a
-        # collaborator may do in the repository, their issues were not counted (daily_report.writes): the day's
-        # report may be one of them, and a new issue would be a second one, or the issue named here the wrong one.
-        if asked.get("said"):
-            print("share_daily_report: which issues of %s are reports cannot be told: GitHub does not say what a member or a "
-                  "collaborator may do there without a GITHUB_TOKEN whose account can write to it (README step 1). Write "
-                  "nothing by hand on this answer; with such a token: %s --dry-run" % (repo, again), file=sys.stderr)
-            return 1
         if replace:
             # The look the command takes at the issue just before it writes to it (put): the reports were looked
             # through a moment ago, and the issue may have a later scan's report since, or be no report of the day

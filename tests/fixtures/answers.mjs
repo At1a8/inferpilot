@@ -73,7 +73,7 @@ export const DEFAULTS = {
   // (the sources a scan asks for when it names none, and those the scenarios name: a scenario of a source that
   // was not collected says so itself)
   'scout:collect': (ins) => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`, counts: { upstream: 3, issues: 32, ci: 76, hardware: 5 },
-    sources_collected: ins.sources || [] }),
+    sources_collected: ins.sources || [], shared_reports: 'read' }),
   'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`, top: [{ rank: 1, task: 'GLM-5.3 DCP crash', type: 'bug', level: 'L1', priority: 'P0', source: 'issues',
     task_def: { mode: 'issue', task: 'https://github.com/sgl-project/sglang/issues/38849', framework_dir: '/sgl-workspace/sglang' } }], matrix_changes: 2 }),
   'kernel_liaison:package': (ins) => ({ task_dir: `${RUN}/kernel/${ins.handoff.id}/task`, mode: 'optimize', target_language: 'hip',
