@@ -122,10 +122,11 @@ needs no judgement:
    is an issue of an account that can write to InferPilot's repository: the owner, every collaborator
    of a repository a person owns, and in an organization's those GitHub says may write. Anyone can
    open an issue there, and the dashboard is kept nowhere else. The scout reads the shared reports
-   once, when the scan starts. Where they cannot be read, or GitHub does not say what an account may
-   do (it answers a token that can itself write there), or the issues are too many to read as far as
-   the last reports, which report is the last cannot be told, and the scan does not start. One that
-   says it was made at a time that has not come is passed over. The rows and columns the table has
+   once, when the scan starts. Where they cannot be read, the scan goes on with the reports of its own
+   container; where GitHub does not say what an account may do (it answers a token that can itself
+   write there), a member's or a collaborator's issue is not counted. Neither stops a scan: whether
+   its report is to be scanned again is the user's to judge, and a scan run again updates it. One
+   that says it was made at a time that has not come is passed over. The rows and columns the table has
    got since the report start from the table's cells, and for them the reading below starts at the
    time the table was read; where that cannot be read whole, the report carries them, and the next
    scan reads again. What the scan reports as changed is changed against that. A report

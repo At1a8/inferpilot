@@ -25,13 +25,9 @@ shared report's header does not say. Another container may have scanned since th
 the same day too: the model support dashboard goes on from the previous report, and from an older one
 it would lose the cells and the leads the newer one decided.
 
-When that command fails, scan nothing: without the shared reports the scan would go on from an older
-report, or from the table as it started, and its own report would take the newer one's place. Exit
-6: it cannot tell whose issues are reports, and so not which report is the last (GitHub says what an
-account may do in an organization's repository only to a `GITHUB_TOKEN` that can write there). Any
-other failure: GitHub could not be read. Create nothing and return `lock: "blocked"`, `run_dir: ""`,
-`candidates_path: ""`, with what the script said in `notes`. (Whenever you create no run directory,
-remove the directory the reports were saved in.)
+When that command fails (GitHub could not be read), the scan goes on with the reports under
+`exp_root` alone: say so in `notes`. Whether its report then is to be scanned again is the user's to
+judge. (Whenever you create no run directory, remove the directory the reports were saved in.)
 
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
    than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger
@@ -43,8 +39,8 @@ remove the directory the reports were saved in.)
    --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another
    task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, with
    the holder in `notes`. Otherwise create `RUN_DIR`, move the shared reports you saved into it as
-   `RUN_DIR/shared/`, and copy the previous report into it as `RUN_DIR/previous_report.md` when there
-   is one: the dispatcher marks what changed against it. Record
+   `RUN_DIR/shared/` (where there are any), and copy the previous report into it as
+   `RUN_DIR/previous_report.md` when there is one: the dispatcher marks what changed against it. Record
    the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
    <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code
    and GitHub, so an older image does not stop it.
@@ -139,7 +135,7 @@ remove the directory the reports were saved in.)
 Return:
 
 ```json
-{"lock": "acquired | busy | skipped | blocked", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
+{"lock": "acquired | busy | skipped", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
  "recent": {"at": "<UTC time of the recent report>", "url": "<its issue, or empty>", "run_dir": "<or empty>"},
  "dashboard_outdated": false, "notes": "<what failed or was left out, or empty>"}

@@ -567,54 +567,43 @@ class DailyReportTest(unittest.TestCase):
         get, asked = self.github(mine + [self.issue(6, "2026-11-19", author="MEMBER", login="colleague")], may, owner="User")
         with mock.patch.object(daily_report, "get", get):
             self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose", "colleague"]))
-        # GitHub answers a token that can itself write there. Without one it does not say, and where such an
-        # account's issue would be among the last reports, which report is the last cannot be told: an older one in
-        # its place would start a scan from a dashboard that the newer one has moved on from.
+        # GitHub answers a token that can itself write there. Without one it does not say: the account is not known
+        # to write, its issue is no report, and that is said once. It stops nothing: whether a scan's report is then
+        # to be scanned again is the user's to judge.
         for status in (401, 403):
             get, asked = self.github(twice + [self.issue(5, "2026-11-19", author="COLLABORATOR", login="admin"), self.issue(4, "2026-11-18")], may, status)
-            with mock.patch.object(daily_report, "get", get), self.assertRaisesRegex(
-                    daily_report.Unverified, r"does not say what committer may do in At1a8/inferpilot \(HTTP %d.*issue #9 of 2026-11-22" % status):
-                daily_report.latest("At1a8/inferpilot")
-            # Also where the newest report is the owner's: a scan may go on from the ones before it, where the
-            # newest carries no dashboard, and those are not known.
-            get, asked = self.github([self.issue(10, "2026-11-23")] + twice, may, status)
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 1)], [10], "the one asked for is known")
-                for call in (lambda: daily_report.latest("At1a8/inferpilot"), lambda: daily_report.shared("At1a8/inferpilot", 2)):
-                    with self.assertRaises(daily_report.Unverified):
-                        call()
-            # Where the last five are the owner's, they are the answer.
-            owners = [self.issue(20 + n, "2026-11-2%d" % (3 + n)) for n in range(daily_report.LAST)]
-            get, asked = self.github(owners + twice, may, status)
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 24)
-            # The command says so with an exit of its own: it read GitHub, and what it read does not say.
+            with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [4], status)
+            self.assertEqual(err.getvalue().count("GitHub does not say what an account may do in At1a8/inferpilot (HTTP %d" % status), 1,
+                             "said once, for however many accounts")
+            self.assertIn("a member's or a collaborator's is not counted", err.getvalue())
             get, asked = self.github(twice, may, status)
-            with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue()), (6, ""))
-            self.assertIn("read them with a token that can write to the repository", err.getvalue())
+            with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+                self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue().strip()), (0, "{}"),
+                                 "the command answers: none that it can count")
         # Whatever an account is called: what was asked about it is kept apart from what was asked about the
         # repository, so that no account's name passes for an answer.
-        for login in ("status", "owner", "account"):
+        for login in ("status", "owner", "account", "said"):
             named = [self.issue(9, "2026-11-22", author="MEMBER", login=login), self.issue(4, "2026-11-18")]
             for status in (401, 403):
                 get, asked = self.github(named, may, status)
-                with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.Unverified, msg=(login, status)):
-                    daily_report.latest("At1a8/inferpilot")
+                with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()):
+                    self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, (login, status))
             get, asked = self.github(named, {login: "read"})
             with mock.patch.object(daily_report, "get", get):
                 self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, login)
-        # Only a plain yes is a yes: whatever else comes back for an account, its issue is not known to be a report.
-        get, asked = self.github(named, may)
-        for answer in (403, "write", 1, {}):
-            with mock.patch.object(daily_report, "get", get), mock.patch.object(daily_report, "writes", lambda repo, issue, asked, a=answer: a), \
-                    self.assertRaises(daily_report.Unverified, msg=answer):
-                daily_report.latest("At1a8/inferpilot")
+            get, asked = self.github(named, {login: "write"})
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9, login)
+        # Only a plain yes is a yes.
+        for answer in ("write ", "WRITE", "maintain", 1, None):
+            get, asked = self.github(named, {named[0]["user"]["login"]: answer})
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, answer)
         # GitHub that does not answer at all is no answer: the reports cannot be read.
         get, asked = self.github(twice, may, 502)
         with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.urllib.error.HTTPError):
             daily_report.latest("At1a8/inferpilot")
-        self.assertTrue(issubclass(daily_report.Unverified, OSError), "to whoever shares a report it is a failure to read the reports")
 
     def test_the_last_reports_shared_are_given_newest_first_each_as_a_file(self):
         """The newest report is not always one a scan's dashboard can go on from: a scan whose Dispatch failed
@@ -647,8 +636,7 @@ class DailyReportTest(unittest.TestCase):
     def test_the_issues_are_read_as_far_as_a_report_among_the_last_can_be(self):
         """The issues come newest first, a hundred at a time, and a repository has any number of them. An issue
         opened before a day is no report of that day or of a later one: once the last reports asked for are found
-        and the issues go back beyond the day of the oldest of them, no issue further on can be among them. Where
-        the reading cannot get that far, the answer is not known, and is not given as if it were."""
+        and the issues go back beyond the day of the oldest of them, no issue further on can be among them."""
         def other(n, day):
             return {"number": n, "title": "an issue", "body": "", "created_at": "2026-%02d-%02dT00:00:00Z" % (10 + (day > 0), day or 31)}
 
@@ -662,7 +650,7 @@ class DailyReportTest(unittest.TestCase):
         # the first page is enough only when it goes back beyond the day of the older one.
         reports = [self.issue(9, "2026-11-25"), self.issue(8, "2026-11-24")]
         issues = reports + [other(1000 + k, 24) for k in range(98)] + [other(2000 + k, 23) for k in range(100)] + [other(3000 + k, 0) for k in range(150)]
-        for limit, pages_read, numbers in ((2, 2, [9, 8]), (1, 1, [9]), (3, 4, [9, 8]), (0, 4, [9, 8])):
+        for limit, pages_read, numbers in ((2, 2, [9, 8]), (1, 1, [9]), (3, 4, [9, 8]), (0, 4, [9, 8])):  # (latest asks for one)
             del calls[:]
             with mock.patch.object(daily_report, "get", paged(issues)):
                 self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", limit)], numbers, limit)
@@ -673,14 +661,12 @@ class DailyReportTest(unittest.TestCase):
         late["created_at"] = "2026-11-26T09:00:00Z"
         with mock.patch.object(daily_report, "get", paged([late] + [other(1000 + k, 25) for k in range(99)] + reports)):
             self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9)
-        # As many pages as it is given, and then it does not know: a newer report may be further on.
-        with mock.patch.object(daily_report, "get", paged(issues)), self.assertRaisesRegex(
-                daily_report.Unverified, "the newest 200 issues of At1a8/inferpilot were read without reaching the 5 last reports"):
-            daily_report.latest("At1a8/inferpilot", pages=2)
-        with mock.patch.object(daily_report, "get", paged(issues)), self.assertRaisesRegex(daily_report.Unverified, "without reaching the end of them"):
-            daily_report.shared("At1a8/inferpilot", pages=3)
+        # As many pages as it is given, and no more: what it found among them is the answer.
+        del calls[:]
         with mock.patch.object(daily_report, "get", paged(issues)):
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 2, pages=2)], [9, 8], "far enough is enough")
+            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 3, pages=2)], [9, 8])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", pages=1)["number"], 9)
 
     def test_repo_from_url(self):
         for url in ("https://github.com/At1a8/inferpilot.git", "git@github.com:At1a8/inferpilot.git", "https://github.com/At1a8/inferpilot"):
@@ -810,11 +796,15 @@ class DailyReportTest(unittest.TestCase):
         self.assertEqual((got["date"], got["number"]), ("2026-11-23", 7), "the latest date, though the older report was shared later")
         # Nor is the first page that holds a report the last word. The issues come in the order they were opened
         # in: a report of the 20th shared late sits before the one of the 22nd, a page further on.
-        fill = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": ""} for k in range(99)]
-        stale = self.issue(120, "2026-11-20", created="T09:00:00Z")
-        with mock.patch.object(daily_report, "get", side_effect=[[stale] + fill, [late, newest]]) as get:
+        fill = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": "", "created_at": "2026-11-24T00:00:00Z"} for k in range(99)]
+        stale = {**self.issue(120, "2026-11-20"), "created_at": "2026-11-24T09:00:00Z"}
+        with mock.patch.object(daily_report, "get", side_effect=[[stale] + fill, [newest, late]]) as get:
             got = daily_report.latest("At1a8/inferpilot")
         self.assertEqual((get.call_count, got["number"], got["date"]), (2, 7, "2026-11-23"))
+        # (An issue that does not say when it was opened is none to stop at: the reading goes on.)
+        undated = [{k: v for k, v in f.items() if k != "created_at"} for f in fill]
+        with mock.patch.object(daily_report, "get", side_effect=[[stale] + undated, [newest, late]]) as get:
+            self.assertEqual((daily_report.latest("At1a8/inferpilot")["number"], get.call_count), (7, 2))
 
     def test_it_never_writes(self):
         src = (Path(__file__).resolve().parent.parent / "scripts" / "daily_report.py").read_text()
