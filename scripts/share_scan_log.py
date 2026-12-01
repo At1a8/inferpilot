@@ -12,7 +12,10 @@ on the same day or at any other time, opens another.
 
 One issue for one scan's log, all the same: what the script opened for a file it writes beside it
 (<file>.issue.json), and run again for that file it prints that issue and posts nothing. The director's phase is
-tried again when an attempt of it fails, and the attempt that failed may have shared the log already.
+tried again when an attempt of it fails, and the attempt that failed may have shared the log already. One run at a
+time works on a log, from reading that record to writing it (a lock on the log itself), so two that overlap do not
+both post. A record that is there and cannot be read, or names no issue, is no leave to post: the script stops
+(exit 1) and says to look at the repository's issues.
 
 It posts with GITHUB_TOKEN, the token every GitHub script of InferPilot uses, which opens issues here with Issues:
 read and write on this repository (README step 1). Without the token, or with one that cannot open issues (exit
@@ -24,6 +27,7 @@ would open, and posts nothing. Standard library only.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import http.client
 import json
 import os
@@ -54,20 +58,36 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
     ap.add_argument("--dry-run", action="store_true", help="check it and show the issue it would open")
     a = ap.parse_args(argv)
-    later = "share it by hand (README step 5), or later with: python3 %s %s" % (sys.argv[0], a.file)
     try:
-        body = open(a.file, encoding="utf-8").read()
+        log = open(a.file, encoding="utf-8")
     except OSError as e:
         print("share_scan_log: %s" % e, file=sys.stderr)
         return 1
+    with log:
+        # One run at a time for a log, from reading its record to writing it: two that overlap would both find no
+        # record, and both post. The lock is on the log itself, and goes when it is closed, or with the process.
+        fcntl.flock(log, fcntl.LOCK_EX)
+        return share(a, log.read())
+
+
+def share(a, body: str) -> int:
+    later = "share it by hand (README step 5), or later with: python3 %s %s" % (sys.argv[0], a.file)
     # What an earlier run of this script opened for this file: it is the file's issue, and no second one is opened.
+    # Only a record that is not there says that none was: one that cannot be read may be of an issue that is open.
     record = a.file + ".issue.json"
     try:
         with open(record, encoding="utf-8") as f:
             before = json.load(f)
-    except (OSError, ValueError):
+        if not (isinstance(before, dict) and before.get("url")):
+            raise ValueError("it names no issue")
+    except FileNotFoundError:
         before = None
-    if isinstance(before, dict) and before.get("url"):
+    except (OSError, ValueError) as e:
+        print("share_scan_log: not shared; %s is there and cannot be read (%s), so the log may be shared already. Look for it "
+              "among the issues of the repository; where it is not there, remove that file and run this again" % (record, e),
+              file=sys.stderr)
+        return 1
+    if before:
         print("share_scan_log: this log is shared already, %s (%s): nothing is posted again" % (before["url"], record), file=sys.stderr)
         print(json.dumps(before))
         return 0
@@ -110,8 +130,8 @@ def main(argv=None) -> int:
             with open(record, "w", encoding="utf-8") as f:
                 json.dump(opened, f)
         except OSError as e:
-            print("share_scan_log: the issue is open, but %s could not be written (%s): run again for this file, the "
-                  "script would open another" % (record, e), file=sys.stderr)
+            print("share_scan_log: the issue is open, but %s could not be written (%s): look at the repository's issues "
+                  "before this is run again for the file" % (record, e), file=sys.stderr)
         print(json.dumps(opened))
         return 0
     print("share_scan_log: %s: GitHub did not answer, and the issue may have been opened all the same. Look for \"%s\" among "

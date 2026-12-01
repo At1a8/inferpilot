@@ -413,8 +413,9 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
     `scan_log_url` stays empty. Open the report with where the scan log is and how a human shares
     it: with the same command once the token is set, or by hand, as a new issue with the log's
     heading as its title and the whole file as its body. Where the script says that GitHub did not
-    answer, the issue may have been opened all the same: say so first, so that a human looks at the
-    repository's issues before sharing it again, and do not run the command again for it.
+    answer, or that its record of the issue cannot be read, the issue may have been opened all the
+    same: say so first, so that a human looks at the repository's issues before sharing it again,
+    and do not run the command again for it.
 - `scan` with `share_scan_log` false (its Dispatch failed or timed out): share nothing, since a scan
   log it left may be partial; say where it is, if there is one, and that it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from

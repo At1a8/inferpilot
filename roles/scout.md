@@ -54,7 +54,8 @@ that a reader knows what the log could not see.
      first errors), and the Failure Trackers, which can be days behind main.
    - `issues`: `python3 <inferpilot_dir>/scripts/scan_issues.py --out RUN_DIR/issues.json`. An issue
      it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that
-     cite it: say in its `evidence` that a linked pull request may be missing.
+     cite it, or none where the request for them failed: say in its `evidence` that a linked pull
+     request may be missing.
    - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --since
      "7 days ago" --out RUN_DIR/upstream.json` — the commits of the last 7 days on main: merged
      PRs, CUDA-first features and new CUDA-only gates. For each of `upstream_repos`, keep a blobless
