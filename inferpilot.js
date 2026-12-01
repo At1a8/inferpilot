@@ -203,6 +203,23 @@ const callersModelWord = (raw) => (modelWord(raw.text_model) === null ? modelWor
 // follow from the gate and for the gate itself: " true " is on wherever it is read, and a list or an object
 // that reads "true" once it is made a string turns nothing on.
 const stressWord = modelWord;
+// Whose word the definition's stress is, in the words of a provenance: given (the field, set in the call), user
+// (an answer) or inferred (what the Intake read from the words of a request), in the order the definition takes
+// them (intakeStage); '' where the definition has none. The run says this itself, and the Intake's account of it
+// is not taken: the Intake is a model, and whose word started a load of more than two days is not left to it.
+const stressFrom = (def, given, answers) => (!('stress' in def) ? '' : 'stress' in given ? 'given' : 'stress' in answers ? 'user' : 'inferred');
+// Where each field came from is the Intake's to say (provenance), but for stress, which is the run's.
+const sourced = (provenance, def, given, answers) => {
+  const from = stressFrom(def, given, answers);
+  const others = Object.fromEntries(Object.entries(provenance || {}).filter(([k]) => k !== 'stress'));
+  return from ? { ...others, stress: from } : others;
+};
+// What the run says of that word in its log, before anything starts.
+const STRESS_SAID = {
+  given: 'set in the call',
+  user: 'set by an answer',
+  inferred: "read by the Intake from the request, a model's reading and not the user's word",
+};
 // The pull requests a task names for the run to apply (apply_prs), as the words they were given in. The user's
 // word is what the caller gave: the field or, where the field is blank, the answer. What the Intake read into a
 // request is its reading, not that word (existingFix).
@@ -437,7 +454,10 @@ async function intakeStage(raw) {
   // that on (next.rerun_with), and the stop the request's words name, which the Intake reads again, does not
   // come back over it. An answer does: an empty field is also how a value the run asked about makes room for one.
   if (typeof raw.stop_after === 'string' && !raw.stop_after.trim() && !('stop_after' in answers)) given.stop_after = '';
-  if (!request && missingFields({ ...answers, ...given }).length === 0) return { args: { ...raw, ...answers, ...given } };
+  // A definition that is complete starts as it is, without the Intake. Its record has no account of the Intake's,
+  // and the run's own word on whose its stress is (sourced).
+  const whole = { ...answers, ...given };
+  if (!request && missingFields(whole).length === 0) return { args: { ...raw, ...whole }, provenance: sourced({}, whole, given, answers) };
   enter('Intake');
   // A value of stress that is no such word is not given to the Intake, which could only copy it into an answer
   // that its schema refuses: the check below asks about it.
@@ -463,10 +483,13 @@ async function intakeStage(raw) {
   if (!request) delete read.stress;
   const merged = { ...read, ...answers, ...given };
   const questions = [...put, ...missingFields(merged).filter((q) => !put.some((a) => a.field === q.field))];
-  const provenance = (res && res.provenance) || {};
+  // Where each field came from is the Intake's account, but for stress: whose word that is, the run says itself
+  // (stressFrom), whatever the Intake wrote for it, in the record of a run that starts and of one that stops here.
+  const provenance = sourced(res && res.provenance, merged, given, answers);
   // What the Intake assumed is in the run's log before anything starts, each line once, and the report lists the
   // same. Where it read stress from the words of a request it says so there (intake.md): a load of more than two
-  // days is in the log, with the words it was read from, before it starts.
+  // days is in the log, with the words it was read from, before it starts. That the gate is on, and whose word
+  // turned it on, the run says itself where it starts (STRESS_FROM), whether the Intake wrote such a line or not.
   const assumptions = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim()).filter(Boolean))];
   assumptions.forEach((a) => log(`[inferpilot] the Intake assumes: ${a}`));
   const stopped = (status, summary, extra) => {
@@ -532,6 +555,11 @@ let wordAgainstSetup = false;
 // long-context load of more than 48 hours (the task's client on long prompts: validation_doctrine.md). On only
 // for the word the check of the definition read as true (stressWord, missingFields).
 const STRESS = stressWord(A.stress) === true;
+// Whose word turned it on (stressFrom): given, user or inferred, in a run that has a Verify to run G3 in. The run
+// says it in its log before anything starts, and the report is given it with the gate's verdict; the result
+// records it for every definition (provenance.stress). A scan runs no Verify, and says nothing of a stress it
+// was given.
+const STRESS_FROM = STRESS && (ROUTES[MODE] || []).includes('Verify') ? START.provenance.stress : '';
 // One task per machine (scripts/run_lock.py): a run that wrote nothing in its run directory for twice
 // its longest agent call, one given the most time it can get, has died, and its lock may be taken over.
 // With stress on that call is a Verify round with G3, unless the user gave a timeout: that stays the limit.
@@ -1337,6 +1365,8 @@ async function finish(status, at) {
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, attention: R.attention,
         spinoffs: R.spinoffs,
+        // With stress on, whose word turned the gate on: the report says it with G3's verdict.
+        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
         // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
           dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),
@@ -3828,6 +3858,13 @@ async function runScan() {
 const RUNNERS = { feature: runFeature, issue: runIssue, ci: runCi, perf: runPerf, scan: runScan };
 log(`[inferpilot] mode=${MODE} inferpilot_dir=${INFERPILOT} framework=${C.framework}${C.framework_dir ? ` (${C.framework_dir})` : ''}`);
 if (ROUTES[MODE]) logRoute(ROUTES[MODE]);
+// A load of more than two days is said before anything starts, by the run itself, with whose word turned it on.
+// What the Intake read from a request is a model's reading: the line says so, and how the task runs without the
+// gate, while nothing has started.
+if (STRESS_FROM) {
+  log(`[inferpilot] stress is on, ${STRESS_SAID[STRESS_FROM]}: Verify runs G3, the workload stress test, the client kept up for more `
+    + `than 48 hours against one server${STRESS_FROM === 'inferred' ? '. stress=false, in the call or as an answer, runs the task without it' : ''}`);
+}
 if (C.container) log(`[inferpilot] container=${C.container}`); // the runner stops what the run started there
 try {
   return await RUNNERS[MODE]();

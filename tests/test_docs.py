@@ -1374,8 +1374,9 @@ class StressGateTest(unittest.TestCase):
         self.assertNotRegex(src, r"\bstability\s*:|\.stability\b|['\"]stability['\"]", "inferpilot.js still reads stability")
         # the check of a definition and the start without the Intake are the ones every definition has
         self.assertIn("\nfunction missingFields(a) {\n", src, "the check of a definition is given something beside the definition")
-        self.assertIn("  if (!request && missingFields({ ...answers, ...given }).length === 0) return { args: { ...raw, ...answers, "
-                      "...given } };\n", src, "a definition that is complete does not start as it is")
+        self.assertIn("  const whole = { ...answers, ...given };\n"
+                      "  if (!request && missingFields(whole).length === 0) return { args: { ...raw, ...whole }, "
+                      "provenance: sourced({}, whole, given, answers) };\n", src, "a definition that is complete does not start as it is")
         # no document names one: not the roles, the knowledge, the templates, the READMEs or the scripts. A feature
         # skill's record has keys of its own by those names (expects: long_context, stability), which are no fields
         named = re.compile(r"long_context_script|`long_context`|`stability`|\b(?:long_context|stability)\s*[:=]\s*(?:true|false)\b")
@@ -1448,6 +1449,95 @@ class StressGateTest(unittest.TestCase):
                 ("README.zh-CN.md", "这个字段可以由用户直接给出，也可以由 Intake 从 request 里理解出来：压测、长上下文测试、稳定性或 soak 测试，"
                                     "要的都是它")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_run_with_stress_on_says_so_before_anything_starts_and_whose_word_turned_it_on(self):
+        """G3 holds the machine for more than two days. A run that has it on says so in its log before anything
+        starts, by itself and not through the Intake's assumptions, with whose word turned it on: the field set in
+        the call, an answer, or the Intake's reading of a request, which it calls a model's reading and says how to
+        run without. The result records the word (provenance.stress, the run's own and not the Intake's), and the
+        report is given it. The documents a user and the roles read say the same."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        for line, broken in (
+                # whose word it is follows the order the definition is put together in: the field, an answer, the Intake's reading
+                ("const stressFrom = (def, given, answers) => (!('stress' in def) ? '' : 'stress' in given ? 'given' : 'stress' in answers "
+                 "? 'user' : 'inferred');\n",
+                 "whose word the definition's stress is is read in another order than the definition takes its fields in"),
+                # the run's word stands in the place of the Intake's, and the rest of the Intake's account is kept
+                ("const sourced = (provenance, def, given, answers) => {\n"
+                 "  const from = stressFrom(def, given, answers);\n"
+                 "  const others = Object.fromEntries(Object.entries(provenance || {}).filter(([k]) => k !== 'stress'));\n"
+                 "  return from ? { ...others, stress: from } : others;\n"
+                 "};\n", "the Intake's account of where stress came from is taken, or the rest of its account is lost"),
+                ("  const provenance = sourced(res && res.provenance, merged, given, answers);\n",
+                 "a run the Intake defined records the Intake's word on where stress came from"),
+                ("  if (!request && missingFields(whole).length === 0) return { args: { ...raw, ...whole }, provenance: sourced({}, whole, "
+                 "given, answers) };\n", "a run that starts without the Intake records nothing of whose word its stress is"),
+                # what the run says of each word; the Intake's reading is said as a model's
+                ("const STRESS_SAID = {\n"
+                 "  given: 'set in the call',\n"
+                 "  user: 'set by an answer',\n"
+                 "  inferred: \"read by the Intake from the request, a model's reading and not the user's word\",\n"
+                 "};\n", "the line does not say whose word it is, or takes the Intake's reading for the user's"),
+                # only in a run that has a Verify to run G3 in: a scan says nothing of a stress it was given
+                ("const STRESS_FROM = STRESS && (ROUTES[MODE] || []).includes('Verify') ? START.provenance.stress : '';\n",
+                 "the word is not the one the run's record has, or a run without a Verify says that Verify runs G3"),
+                ("if (STRESS_FROM) {\n"
+                 "  log(`[inferpilot] stress is on, ${STRESS_SAID[STRESS_FROM]}: Verify runs G3, the workload stress test, the client kept "
+                 "up for more `\n"
+                 "    + `than 48 hours against one server${STRESS_FROM === 'inferred' ? '. stress=false, in the call or as an answer, "
+                 "runs the task without it' : ''}`);\n"
+                 "}\n", "a run with stress on does not say so, or does not say how a task runs without a gate a model read"),
+                ("        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),\n", "the report is not given whose word turned the gate on")):
+            self.assertIn(line, src, broken)
+        # before anything starts: after the route, which names Verify, and before the mode's runner
+        said = src.index("if (STRESS_FROM) {\n  log(`[inferpilot] stress is on, ")
+        self.assertLess(src.index("if (ROUTES[MODE]) logRoute(ROUTES[MODE]);\n"), said, "the line comes before the route it speaks of")
+        self.assertLess(said, src.index("  return await RUNNERS[MODE]();\n"), "the line comes after the run has started")
+        # the report call is the one that is given the word: no other role is
+        self.assertEqual(src.count("stress_from"), 1, "another call than the report's is given the word, or none is")
+        self.assertLess(src.index("    const rep = await call('director', 'report',\n"), src.index("{ stress_from: STRESS_FROM }"))
+        self.assertLess(src.index("{ stress_from: STRESS_FROM }"), src.index("      MODE === 'scan' ? SCAN_REPORT : REPORT);\n"))
+        for path, said in (
+                ("knowledge/validation_doctrine.md", "Whichever it is, the run says in its log before anything starts that the gate is on "
+                                                     "and whose word turned it on, the field set in the call, an answer or the intake's "
+                                                     "reading of the request, and its result and its report record that word"),
+                ("knowledge/validation_doctrine.md", "The run says it itself, and takes nobody's account of it: two days that a model read "
+                                                     "out of a request are seen as that while nothing has started, and `stress=false` then "
+                                                     "runs the task without them"),
+                ("templates/task_definition.md", "A run with the gate on says so in its log before anything starts, with whose word turned it "
+                                                 "on: the field set in the call, an answer, or the intake's reading of the request"),
+                ("templates/task_definition.md", "That reading is a model's and not yours: `stress=false`, in the call or as an answer, runs "
+                                                 "the task without the gate"),
+                ("templates/task_definition.md", "The result records the word (`provenance.stress`: `given`, `user` or `inferred`, which the "
+                                                 "run sets itself, whatever the intake's account says), and the report says it with G3's "
+                                                 "verdict"),
+                ("roles/director.md", "Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, with `stress` on "
+                                      "`stress_from` (whose word turned G3 on)"),
+                ("roles/director.md", "Say with it whose word turned the gate on (`stress_from`), whether the run got as far as G3 or not: "
+                                      "`given`, the field set in the call; `user`, an answer to a question of the run's; `inferred`, the "
+                                      "intake's reading of the request"),
+                ("roles/director.md", "The last is a model's reading and not the user's word: say so in those words, so that whoever reads "
+                                      "the report knows whether the user or a model's reading asked for a load of more than two days"),
+                ("roles/intake.md", "Where `stress` came from it says itself, whatever you write for it: with the gate on, its log says "
+                                    "before anything starts whose word turned it on, and of a `stress` you read from the request, that it "
+                                    "is your reading and not the user's word"),
+                ("README.md", "A run with it on says so in its log before anything starts, with whose word turned it on: the field set in "
+                              "the call, an answer, or the Intake's reading of the request, which is a model's reading and not yours "
+                              "(`stress=false` runs the task without it). Its result records that word (`provenance.stress`), and its "
+                              "report says it"),
+                ("README.zh-CN.md", "开启时，运行会在一切开始之前在日志里写明它已开启、是谁开启的：调用时给的字段、对提问的回答，还是 Intake 对 "
+                                    "request 的理解；最后一种是模型的理解，不是你说的话（给 `stress=false` 就不跑它）。结果里记有是谁开启的"
+                                    "（`provenance.stress`），报告里也会写明")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+        # the report has a place for it: the row of the gate
+        row = [line for line in (ROOT / "templates" / "validation_report.md").read_text(encoding="utf-8").splitlines()
+               if line.startswith("| G3 |")]
+        self.assertEqual(row, ["| G3 | with `stress` on: the load the client kept up, and whose word turned the gate on (the field set in "
+                               "the call, an answer, or the intake's reading of the request, which is a model's reading); else `not run: "
+                               "not asked` | | | | |"], "the validation report's row for G3 has no place for whose word turned it on")
+        # the three words are the ones a provenance has, as the Intake is told them
+        self.assertIn("`provenance` says where each field came from: `given` (set in the call), `user` (an answer), `inferred` (the request "
+                      "or a check), `default`", self.flat("roles/intake.md"))
 
     def test_g3_is_one_test_and_runs_no_long_context_test_beside_its_load(self):
         """Long context is the load's own: the client's prompts. No role is given a long-context test to run, the

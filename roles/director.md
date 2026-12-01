@@ -386,8 +386,9 @@ feature's own metric with no value to compare it with is reported, and is not a 
 
 ## PHASE=report (every mode, every outcome)
 
-Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
-`share_daily_report`, `dashboard_outdated` and `long_corrected`, and every artifact path produced so far.
+Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, with `stress` on
+`stress_from` (whose word turned G3 on), for a scan `share_daily_report`, `dashboard_outdated` and
+`long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
   When it is not empty, open the report with it: what is left, where, and the command that cleans it.
@@ -439,7 +440,11 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   answer lengths and the concurrency (the verify engineer's `gates`, the ledger). It runs once in a
   run: when the branch's head is a later commit, say near the top that the code handed over has not
   been through G3, and since which commit. A G3 that failed where the baseline failed too is reported
-  as failed, with the known issue.
+  as failed, with the known issue. Say with it whose word turned the gate on (`stress_from`),
+  whether the run got as far as G3 or not: `given`, the field set in the call; `user`, an answer to
+  a question of the run's; `inferred`, the intake's reading of the request. The last is a model's
+  reading and not the user's word: say so in those words, so that whoever reads the report knows
+  whether the user or a model's reading asked for a load of more than two days.
 - A Design phase with the verdict `auto_approved` (`auto_approve_design`): no human approved the
   design. Say so near the top, with what the architect wanted a human to review, so the PR's reviewer
   checks it there.
