@@ -78,6 +78,10 @@ Add the regression test that would have caught it (unit test, or a validation ca
 then re-run the gate that failed and G0 or, for a change without a switch, the existing tests of the
 modules it touches, judged against the tree without the change (`validation_doctrine.md`).
 
+A test of an env default that a hook fills has to observe the env while the hook's value is in place
+(wrap the real hook), and has to fail on the parent: sglang #50416's test failed there with
+`True is not false`.
+
 ## Stop rules
 
 - After ~5 experiments that did not narrow the hypothesis space, return to step 1: re-run the controls in
@@ -91,6 +95,17 @@ modules it touches, judged against the tree without the change (`validation_doct
 - Concluding from one clean run that a change "fixed" an intermittent failure.
 - A checker that flagged a reused request slot as corrupted state (keyed by slot, not request id).
 - Assuming a flag disabled a feature that is auto-enabled.
+- Sizing a memory-headroom fix from the peak of one prompt. A reserve sized from a single 16384-token
+  extend passed the reproduction and crashed the task's own benchmark, whose repeated prefill waves with a
+  cache flush between them need more. When the failure is memory exhaustion, measure the need on the task's
+  client workload and make that workload part of the reproduction gate.
+- A long soak that never fills the pools a hypothesis needs. A reuse or eviction bug (state slots,
+  radix-cache eviction) is not exercised while the pools have room: read peak pool usage from the
+  server log, and when it stays low, shrink the pool (`--max-mamba-cache-size`, `--max-total-tokens`)
+  instead of soaking longer. One soak ran 214 min with peak mamba usage 0.25 and KV 0.46 on a 288 GB
+  GPU; capping both took them to 0.65 and 0.93.
+- Naming a reproduction script's logs by the time to the second. Two server runs started in parallel in
+  the same second wrote one log (sglang #49250); add the arm or the pid to the name.
 - `pkill -f "<pattern>"` inside `bash -lc "..."` matching and killing the shell that runs it — use a
   pattern like `'[s]glang serve'`.
 - Looking for a process by the wrong name (`sglang serve` vs `sglang.launch_server`) and concluding the

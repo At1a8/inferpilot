@@ -387,6 +387,10 @@ How to tell them apart quickly:
   baseline rate; one clean run after three failing runs is not evidence.
 - Heavy verification (device-wide syncs after every kernel, CPU waits) changes timing and can hide a
   bug. A clean run with heavy checks on proves nothing about the run without them.
+- On a small model gsm8k's own noise is larger than G2's 1-point budget. Qwen2.5-0.5B-Instruct on two
+  trees whose BF16 path is the same (sglang #50386, a fix to the INT8 path only): six sampled runs spread
+  0.3965-0.4284, with the two trees' medians 2.19 points apart, and greedy runs 1.51 points apart. On
+  such a model measure a same-code pair of arms first, and judge the fix's gap against theirs.
 
 ## Same-pattern baseline control (the rule that would have saved the most time)
 
@@ -416,6 +420,11 @@ A debugging check that reports a false positive costs as much as a missed bug.
 - Validate a new check on a known-good run before trusting it on a failing one.
 - Prefer checks that count into a device tensor and are read at a coarse interval over checks that sync
   the device every step.
+- A fix of several commits: run the gate on each commit in turn. A gate that already passes on the
+  first does not check what the later ones add, so add a scenario that fails without them. sglang
+  #49602 (the AMD nightly reporting a pass with skipped jobs): the reproduction passed on the first
+  commit alone; the added scenario exits 0 ("All passed") on the parent, 0 with only a warning on the
+  first commit, and 1 with the error on the last.
 
 ## Suites used on the reference stack
 

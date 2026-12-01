@@ -125,6 +125,28 @@ Each entry: what to look for, how to fix it, evidence from the reference stack (
 - **Fix:** layer-wise transfer overlapped with compute, prefetch and write-back on their own streams,
   KV reuse across agentic turns in PD mode.
 
+### 2.10 Results held behind an eager launch (overlap scheduler)
+
+- **Look for:** a batch that is done on the GPU but whose result is processed only after
+  `run_batch(next batch)` returns. On ROCm, sglang's prefill runs eagerly (no prefill graph by default
+  off CUDA), so launching a prefill takes about as much host time as the prefill itself. A finished
+  result held behind that launch costs a whole prefill. The usual tell is that, in a burst sent to an
+  idle server, the first request's TTFT at N >= 2 is about one prefill longer than at N = 1.
+- **Fix:** process the result before the next launch only where nothing could overlap anyway (the
+  running batch is empty after an idle gap). Keep the overlap in back-to-back prefills, chunked
+  prefill, MLP-sync (DP attention) and non-generation models. Keep it HIP-only and behind a switch.
+  First confirm it with a timing probe of the overlap loop: is the result ready before scheduling, and
+  how long does the next `run_batch` take?
+- **Evidence:** sgl-project/sglang#50920, Qwen3.8-Flash-Next-FP8, TP2/EP2 with EAGLE on MI355X, main
+  `8355306d9a`. The first admitted request's median TTFT at N = 2/4/8 was 200.1/196.9/206.4 ms vs
+  104.3 ms at N = 1 (2048 tokens). The probe showed the result ready and the next launch taking
+  94-97 ms of host time. The fix brought N >= 2 back to 99.5-102.4 ms vs 104.0 ms at N = 1, and steady
+  load (ISL 1024 / OSL 256 / conc 16) was -1.0% by median, inside the base's 2.6% spread. A
+  prefill-only stream (OSL 1) gained 24-25% in req/s. Processing early costs the following launch its
+  overlap: +8 ms on the last group of a 4096x8 burst in the trial. At 4096 tokens the next extend's
+  launch also took 146-150 ms instead of 97 ms while the previous prefill was still running: a blocking
+  call inside `run_batch` is suspected, unconfirmed.
+
 ## 3. Applying existing PRs
 
 Short-term path for performance: take a candidate PR (an upstream PR not yet effective on AMD, an

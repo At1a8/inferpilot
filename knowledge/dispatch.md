@@ -47,6 +47,7 @@ Starting points only; check the current framework code before relying on a row.
 | DeepEP | MoRI-EP |
 | Mooncake / NIXL transfer | MoRI-IO, Mooncake with HIP support |
 | NCCL, custom all-reduce | RCCL, `AiterCustomAllreduce`, quick all-reduce |
+| `sgl_kernel.int8_scaled_mm` (ROCm's `sgl_kernel` registers no op for it) | `torch._int_mm` with a Triton epilogue for the scales; ROCm's `torch._int_mm` rejects M ≤ 16, so pad to 17 rows (sglang #50386) |
 | hardware features (TMA, NVLink-specific paths, NVFP4) | no direct equivalent: redesign (e.g. NVFP4 → MXFP4 conversion) |
 
 ## 4. Common enablement moves

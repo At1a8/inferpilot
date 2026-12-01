@@ -18,8 +18,8 @@ first. This file lists what differs on ROCm, skill by skill. Checked against sgl
   or `HIP_LAUNCH_BLOCKING=1`; `AMD_LOG_LEVEL=4` adds the HIP runtime's log around the failing launch.
 - A device fault prints `Memory access fault by GPU node-<n> ...` and writes `gpucore.<pid>.gpu` files
   (tens of GB each, `../env_hygiene.md`); `rocgdb` reads them.
-- As on CUDA, tensors are not dumped while a graph is captured: reproduce with `--disable-cuda-graph`
-  to get the inputs.
+- As on CUDA, tensors are not dumped while a graph is captured: reproduce with
+  `--disable-decode-cuda-graph --disable-prefill-cuda-graph` to get the inputs.
 
 ## debug-distributed-hang
 
@@ -65,9 +65,9 @@ first. This file lists what differs on ROCm, skill by skill. Checked against sgl
 
 ## sglang-multi-graph-check
 
-- HIP graphs are captured through `torch.cuda.graph`; the flags (`--cuda-graph-max-bs`,
-  `--disable-cuda-graph`) and the checks are the same. What changes replay behaviour on ROCm is in
-  `rocm.md` (the write-after-read barrier is off by default).
+- HIP graphs are captured through `torch.cuda.graph`; the flags (`--cuda-graph-max-bs-decode`,
+  `--disable-decode-cuda-graph`, and their prefill pairs) and the checks are the same. What changes
+  replay behaviour on ROCm is in `rocm.md` (the write-after-read barrier is off by default).
 
 ## add-jit-kernel, add-sgl-kernel, kernel-organization
 

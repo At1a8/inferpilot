@@ -103,6 +103,12 @@ DeepSeek-V4.1 on ROCm uses `layers/attention/deepseek_v4_backend_hip_radix.py`:
 - Graph-safe feature code: no host syncs, no data-dependent shapes, all buffers allocated before capture,
   host bindings (e.g. host-pool addresses known only after HiCache attaches) passed through device
   tensors written later.
+- SGLang 1.0 renamed the graph flags. `--cuda-graph-max-bs` is rejected as ambiguous
+  (`--cuda-graph-max-bs-decode`, `--cuda-graph-max-bs-prefill`), `--disable-cuda-graph` is removed
+  (`--disable-decode-cuda-graph --disable-prefill-cuda-graph`), and other removed flags such as
+  `--enable-dp-attention` (now `--attn-dp-size <N>`) fail the launch and name their replacement
+  (`REMOVED_FLAGS` in `server_args.py`). Translate a launch line copied from an issue on an older
+  release first: sglang #27194's run lost three launches to these.
 
 ## 7. DeepSeek-V4.1 specifics that features run into
 
@@ -113,3 +119,14 @@ DeepSeek-V4.1 on ROCm uses `layers/attention/deepseek_v4_backend_hip_radix.py`:
   `is_deepseek_v4` holds for V4.1.
 - Compressed KV and indexer pools are addressed by full-token slot (`slot = loc // ratio`); one full page
   maps to a fixed number of indexer pages per ratio.
+
+## 8. MoE routing and EP dispatch
+
+- `transform_select_experts_inputs` (`eplb/expert_location_dispatch.py`) may replace the correction
+  bias (fake EP dispatch zeroes it), and `select_experts` (`layers/moe/topk.py`) has to use the bias it
+  returns. On main of 2026-11-21 `select_experts` took `topk_config.correction_bias_for_dtype(...)`, a
+  cached cast of the real bias, so fake dispatch still routed on the real bias where it is bf16
+  (sglang #44897; fix PR #44909, open then).
+- To see which experts are selected, launch with `--expert-distribution-recorder-mode stat
+  --expert-distribution-recorder-buffer-size -1`. The recorder's endpoints need an admin key: set
+  `SGLANG_ADMIN_API_KEY` before the launch.

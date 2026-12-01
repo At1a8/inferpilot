@@ -162,7 +162,22 @@ belongs to a host user, and the rules below are about those.
 
 - GPU memory faults leave core dumps (`gpucore.<pid>.gpu`, tens of GB each) in the working directory.
   Check after any fault and delete them once the fault is understood.
+- Weights on NFS load from the page cache only when this container's cgroup holds them: a host with
+  terabytes of buff/cache can still read a shard at ~76 s. Before a large model's server starts, read
+  every shard (and the draft's) in parallel (`dd if=<shard> of=/dev/null bs=16M`, 16-24 at once: 116-161 s
+  for 1.5 TB of shards); the same pre-warm during a slow load cut it to ~5 s per shard,
+  and a startup past the health-poll limit measured nothing.
 - Containers may lack host tools (e.g. `rg`); scripts that run inside the container should use `grep`.
+- RDMA needs the device nodes, not only the sysfs entries: a container started without
+  `--device=/dev/infiniband` (or `--privileged`) still lists the RNICs in `/sys/class/infiniband`, but
+  `ibv_devices` lists none, and Mooncake logs `No RDMA devices found` and quietly moves every transfer
+  it would have sent over RDMA to TCP. A task about an RDMA or disaggregation transfer path checks
+  `ibv_devices` inside the container before Reproduce, and its reproduction counts the transport
+  Mooncake chose (`chosen=rdma` at `MC_LOG_LEVEL=TRACE`) and fails as not exercised when it is zero.
+  Seen on sglang #45849 (2026-11-28): 0 rdma, 728928 hip and 64320 tcp routes in 8 rounds, no failure,
+  and the reported path never ran. Its first run (2026-11-21) passed `TestDisaggregationPrefillPPAccuracy`
+  with the #48699 aux-over-TCP workaround removed (GSM8K 0.955 on 200 questions): with `Found 0 HCAs`
+  in the log, aux had gone over TCP, the workaround's own route.
 - Generated build outputs (e.g. hipified `*.hip` files from JIT builds) show up as untracked files; never
   `git add -A`.
 
