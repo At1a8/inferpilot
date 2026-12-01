@@ -25,21 +25,23 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    needs, then the smaller effort, then the larger gain. Mark a task of 6 GPU hours or more `long`
    (GPU hours as §6 defines them: the wall hours the task holds its GPUs).
 4. Model support dashboard (`knowledge/model_support.md`): the scout left it at `model_support_path`
-   (`RUN_DIR/model_support.json`), its pull requests' states read and its leads decided. Change no cell
-   of it. When the file is not there, make it without the code: `python3
+   (`RUN_DIR/model_support.json`), its pull requests' states read and its leads decided. Change no
+   cell of it. When the file is not there, make it without the code: `python3
    <inferpilot_dir>/scripts/model_support.py refresh --previous RUN_DIR/previous_report.md --out
    RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to the
    next scan (with `--no-github`, when that fails as well, it is the dashboard as it was); say so in
    the report's Notes. Either way give it, after `RUN_DIR/previous_report.md`, the reports before that
-   one as the scout's step 4 has them, in any order: the last ones shared, which the scout saved when it
-   started (`RUN_DIR/shared/*.md`), and the `daily_report.md` of the scans before under `exp_root`. It goes on
-   from the newest dashboard among them: its first line says which report it started from, and one
-   that starts from the repository's table though a report has the dashboard loses what was decided
-   since. `scout_notes` is what the
-   scout said of its collection, why it left no dashboard among it. When your `dashboard_outdated` is
-   true (the scout's own `refresh` stopped with `Update the InferPilot checkout`), or yours stops so
-   (exit 1), make no dashboard, in no other way either: the report says in its Notes that this
-   checkout's table is older than the one the last report was written with. Skip step 7, return
+   one as the scout's step 4 has them, in any order: the last ones shared, which the scout saved when
+   it started (`RUN_DIR/shared/*.md`), and the `daily_report.md` of the scans before under `exp_root`.
+   It goes on from the newest dashboard among them: its first line says which report it started from,
+   and one that starts from the repository's table though a report has the dashboard loses what was
+   decided since. `scout_notes` is what the scout said of its collection, why it left no dashboard
+   among it. What it says of the shared reports (they could not be read, or one was left out because
+   GitHub did not say whether its account can write) goes into the report's Notes: the dashboard may
+   have gone on from an older report than the last one shared. When your `dashboard_outdated` is true
+   (the scout's own `refresh` stopped with `Update the InferPilot checkout`), or yours stops so (exit
+   1), make no dashboard, in no other way either: the report says in its Notes that this checkout's
+   table is older than the one the last report was written with. Skip step 7, return
    `dashboard_outdated: true`, and leave the exit 7 of step 8 as it is: that report is not to be
    shared, by the director or by hand.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the

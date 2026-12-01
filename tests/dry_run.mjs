@@ -5183,6 +5183,10 @@ const scenarios = [
       // the reports a dashboard goes on from where the previous one has none: those shared, saved as files
       ['scout', 'daily_report.py shared --out-dir "$(mktemp -d)"'], ['scout', 'move the shared reports you saved into it as `RUN_DIR/shared/`'],
       ['dispatcher', 'which the scout saved when it started (`RUN_DIR/shared/*.md`)'],
+      // what the scan could not read of the shared reports, or did not count, is said: in the scout's notes, and in the report's
+      ['scout', 'Say there as well what it writes on stderr when it does answer'],
+      ['dispatcher', 'What it says of the shared reports (they could not be read, or one was left out'],
+      ['dispatcher', 'goes into the report\'s Notes'],
       ['scout', 'whose account can write there'], ['director', 'whose account cannot write to the repository']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);

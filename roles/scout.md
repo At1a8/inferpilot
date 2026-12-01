@@ -26,8 +26,11 @@ the same day too: the model support dashboard goes on from the previous report, 
 it would lose the cells and the leads the newer one decided.
 
 When that command fails (GitHub could not be read), the scan goes on with the reports under
-`exp_root` alone: say so in `notes`. Whether its report then is to be scanned again is the user's to
-judge. (Whenever you create no run directory, remove the directory the reports were saved in.)
+`exp_root` alone: say so in `notes`. Say there as well what it writes on stderr when it does answer:
+where GitHub does not say what an account may do in the repository, it leaves a member's or a
+collaborator's report out, and the scan may be going on from an older one. Either way the scan is
+not stopped: whether its report then is to be scanned again is the user's to judge. (Whenever you
+create no run directory, remove the directory the reports were saved in.)
 
 0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
    than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger
