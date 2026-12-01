@@ -556,8 +556,8 @@ let wordAgainstSetup = false;
 // for the word the check of the definition read as true (stressWord, missingFields).
 const STRESS = stressWord(A.stress) === true;
 // Whose word turned it on (stressFrom): given, user or inferred, in a run that has a Verify to run G3 in. The run
-// says it in its log before anything starts, and its context has it beside stress, for the report to say with
-// the gate's verdict; the result records it for every definition (provenance.stress). A scan runs no Verify, and
+// says it in its log before anything starts, and the report, alone of the roles, is given it to say with the
+// gate's verdict; the result records it for every definition (provenance.stress). A scan runs no Verify, and
 // says nothing of a stress it was given.
 const STRESS_FROM = STRESS && (ROUTES[MODE] || []).includes('Verify') ? START.provenance.stress : '';
 // One task per machine (scripts/run_lock.py): a run that wrote nothing in its run directory for twice
@@ -599,7 +599,6 @@ const C = {
   sweep: SWEEP,
   tune: TUNE,
   stress: STRESS,
-  stress_from: STRESS_FROM, // whose word turned the gate on, for the report to say with G3's verdict
   confirm_leads: CONFIRM_LEADS,
   assumptions: START.assumptions || [],
   kernel_backend: KERNEL_BACKEND,
@@ -1366,6 +1365,9 @@ async function finish(status, at) {
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, attention: R.attention,
         spinoffs: R.spinoffs,
+        // With stress on, whose word turned the gate on: the report says it with G3's verdict, and no other role
+        // has anything to do with it.
+        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
         // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
           dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),

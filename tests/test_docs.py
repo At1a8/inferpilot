@@ -1487,19 +1487,18 @@ class StressGateTest(unittest.TestCase):
                  "    + `than 48 hours against one server${STRESS_FROM === 'inferred' ? '. stress=false, in the call or as an answer, "
                  "runs the task without it' : ''}`);\n"
                  "}\n", "a run with stress on does not say so, or does not say how a task runs without a gate a model read"),
-                ("  stress: STRESS,\n"
-                 "  stress_from: STRESS_FROM, // whose word turned the gate on, for the report to say with G3's verdict\n",
-                 "the report is not given whose word turned the gate on")):
+                ("        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),\n", "the report is not given whose word turned the gate on")):
             self.assertIn(line, src, broken)
         # before anything starts: after the route, which names Verify, and before the mode's runner
         said = src.index("if (STRESS_FROM) {\n  log(`[inferpilot] stress is on, ")
         self.assertLess(src.index("if (ROUTES[MODE]) logRoute(ROUTES[MODE]);\n"), said, "the line comes before the route it speaks of")
         self.assertLess(said, src.index("  return await RUNNERS[MODE]();\n"), "the line comes after the run has started")
-        # the word goes with the context every role is given, beside the gate's own field, and from nowhere else:
-        # the report has it whatever its call is given besides
+        # the report's call is the one that is given the word: the context every role is given has none of it
+        self.assertEqual(src.count("stress_from"), 1, "another call than the report's is given the word, or none is")
+        self.assertLess(src.index("    const rep = await call('director', 'report',\n"), src.index("{ stress_from: STRESS_FROM }"))
+        self.assertLess(src.index("{ stress_from: STRESS_FROM }"), src.index("      MODE === 'scan' ? SCAN_REPORT : REPORT);\n"))
         context = re.search(r"\nconst C = \{(.*?)\n\};", src, re.S).group(1)
-        self.assertIn("\n  stress_from: STRESS_FROM,", context, "the context has no word of whose the gate is")
-        self.assertEqual(src.count("stress_from"), 1, "the word is given to the roles twice, or another one is")
+        self.assertNotIn("stress_from", context, "every role is given whose word turned the gate on, where the report alone says it")
         for path, said in (
                 ("knowledge/validation_doctrine.md", "Whichever it is, the run says in its log before anything starts that the gate is on "
                                                      "and whose word turned it on, the field set in the call, an answer or the intake's "
