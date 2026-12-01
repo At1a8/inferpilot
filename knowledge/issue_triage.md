@@ -227,68 +227,47 @@ same ones.
   measured whatever its fix changes: the number the reproduction states comes back.
 - **A pass on main supports `close_fixed` only next to a control that fails.** Run the same command in
   the same container on the tree without the fix: the fixing commit's parent, or main with only the fix
-  disabled (locally, never committed) where the fix landed with the code it guards, so that no main
-  commit has the bug and Bisect cannot find it (`git log -S` can). The control has to show the reported
-  symptom. sglang #39441: main passed 8/8 cases; main with only the row split disabled failed 5/8 on the
-  reported allocation (`torch.empty(16260, 237568)`, 14.39 GiB). An environment gap the fix PR names is a
-  hypothesis to test, not a reason to stop: for sglang #51119 the triage expected the abort to need RDMA,
-  and the pre-fix tree aborted without any RDMA device. A candidate fix the triage called unrelated is
-  bracketed the same way: the parent of #45722 failed 2/2 with #45850's signature. Where the control
-  passes as well, the bug no longer fires on this stack and main passing is no evidence: the gate then
-  also checks the trigger the fix removed. sglang #46829: the uncapped `waves_per_eu=4` hand config
-  compiled 3/3 on Triton 3.8 / ROCm 10.0 at the pre-fix commit, so the gate reads the `waves_per_eu`
-  the config requests (exit 0 on main, 2 on the pre-fix commit).
+  disabled locally where the fix landed with the code it guards (Bisect cannot find that one; `git log
+  -S` can). sglang #39441: main passed 8/8, main without only the row split failed 5/8. An environment
+  gap the fix PR names, or a candidate the triage called unrelated, is bracketed the same way, not
+  assumed (#51119 aborted with no RDMA device; the parent of #45722 failed with #45850's signature).
+  Where the control passes too, main passing is no evidence; the gate also checks the trigger the fix
+  removed (#46829: the `waves_per_eu` the config requests).
 - **Match the load before concluding.** A crash the reporter saw on one request can need queued load
   elsewhere: sglang #41299, reported on an MI350X VF for a single 32k prompt, on the reporter's commit
   and bare metal passed 6 sequential 32k prompts and crashed 3 of 3 times with 32 of them at concurrency
   16. Run the reporter's pattern and a queued one before writing "not reproduced". A capacity-pressure
-  bug needs the pressure as well: shrink the pool, replay a realistic trace, and state the operating
-  point. sglang #50416: at the reporter's `--swa-full-tokens-ratio 0.1`, synthetic sessions on MI355X did
-  not collapse the SWA prefix hits; 0.02 under an agentic trace replay did in one run (hit rate 0.5032
-  with the switch unset, 0.7957 set, same tree).
-- **Check which path main takes for the reporter's command.** Main may route it away from the
-  configuration the report names, so the reporter's own command passing on main proves nothing about
-  that path. sglang #41152: since #45295, main turns the hybrid SWA pool off for Gemma 3 on aiter
-  (`_hybrid_swa_memory_backend_disable`, logged as "Disable hybrid SWA memory for ... on the aiter
-  attention backend"), so the triage's "main runs this on the hybrid pool" was wrong. Read the server
-  log and the effective `server_args=` line before concluding. Then force the reported path back on
-  to test it, and report both results.
-- **Cover each backend, with and without speculative decoding.** A grammar or sampling bug can depend on
-  both. sglang #49250 (ignore_eos requests ending when their grammar terminates): llguidance passed on
-  main without speculative decoding and failed 3/3 with NGRAM, while xgrammar failed both ways. One
-  backend without spec would have called llguidance unaffected.
-- **A CI failure is reproduced in the CI job's environment.** A test fixture can set what the job needs
-  only under CI: sglang's AMD disaggregation fixture sets `UCX_NET_DEVICES=<HCAs>:1,lo` only with
-  `SGLANG_IS_IN_CI=1`, and the same main passed with it and failed with the reported `NIXL_ERR_BACKEND`
-  without it (sglang #45850, KI-011). A bug in the workflow's own logic (a job's `if:`, a `${{ }}`
-  expression) can be reproduced offline: render the step with GitHub's semantics and run it in bash. The
-  replay is faithful only when the rendered step is byte-identical to the one in the real run's log on
-  the reporter's commit (sglang #49602, run 42704398541).
+  bug needs the pressure too: shrink the pool, replay a realistic trace, and state the operating point
+  (sglang #50416 showed in one run at `--swa-full-tokens-ratio 0.02` under an agentic trace replay, not
+  at the reporter's 0.1 with synthetic sessions).
+- **Check which path main takes for the reporter's command.** Main may route it away from the reported
+  configuration, so the command passing on main proves nothing about that path. Read the server log and
+  the effective `server_args=` line, force the reported path back on, and report both results. sglang
+  #41152: since #45295 main turns the hybrid SWA pool off for Gemma 3 on aiter.
+- **Cover each backend, with and without speculative decoding.** sglang #49250: llguidance passed on main
+  without spec and failed 3/3 with NGRAM, while xgrammar failed both ways.
+- **A CI failure is reproduced in the CI job's environment.** A fixture can set what the job needs only
+  under CI: sglang's AMD disaggregation fixture sets `UCX_NET_DEVICES` only with `SGLANG_IS_IN_CI=1`, and
+  main failed with the reported `NIXL_ERR_BACKEND` without it (#45850, KI-011). A bug in the workflow's
+  own logic (`if:`, `${{ }}`) replays offline in bash once the rendered step is byte-identical to the
+  one in the real run's log (#49602).
 - **When the reporter's image cannot run here,** run the reporter's commit from a worktree on the
   current image: one runtime for both trees isolates the framework change. An old commit may not import
   on a new image (sglang v0.5.18 on transformers 5.19: `ValueError: 'qwen3_asr' is already used by a
-  Transformers config`). When that is the only error, wrap `AutoConfig.register` in the reproduction
-  script so it passes `exist_ok=True`. This changes only config registration. Run main with and without
-  the wrapper as a control: matching results show it leaves the outcome alone. sglang #38710 needed this:
-  v0.5.19 failed, v0.5.21 and main passed, and main's control matched. That run only resolved server
-  arguments; a reproduction that loads a model whose config the wrapper replaces cannot rely on it. When
-  no such workaround runs, only main is tested, and the report says so. Do not swap the reporter's older
-  Triton into the current image instead: Triton 3.7.0 next to torch 2.11+rocm10.0 segfaults at import
-  (sglang #46829).
-- **An import failure under an unwritable HOME reproduces without a mount namespace.** Where the
-  container refuses `unshare -m`, run as a non-root uid (`setpriv --reuid=65534`) with a mode-555 HOME:
-  the same frames fail, with Errno 13 instead of the reporter's Errno 30 (sglang #49230: main failed
-  3/3, the fix passed 3/3). `env -i` strips the ROCm library paths, so torch fails first on
-  `libamd_smi.so`; and the sglang package import fails first in torch's inductor cache dir, so load the
-  module alone (`runpy`) or make the torch, Triton and XDG caches writable.
-- **A failure decided by the request's shape needs no server to show it on main.** When the report's
-  symptom comes from how the serving layer turns a request into sampling parameters (a 400 from request
-  validation, a constraint silently dropped), call that function directly on the tree under test, CPU
-  only, with the reporter's request fields. sglang #47167 (tools + a JSON-schema format with
-  `tool_choice: "auto"`): calling `to_sampling_params` of `ChatCompletionRequest` and `ResponsesRequest`
-  in `entrypoints/openai/protocol.py` for a structural-tag, an EBNF and no parser grammar showed all
-  four reported behaviours on main with no model or GPU, enough to grade it `not_amd`. Such a check is
-  device-independent; the reply says the end-to-end script was not rerun on AMD.
+  Transformers config`). When that is the only error, have the reproduction script pass `exist_ok=True`
+  to `AutoConfig.register`, and run main with and without that as a control (sglang #38710: v0.5.19
+  failed, v0.5.21 and main passed, main's control matched); it does not hold where the model loaded has
+  a config it replaces. Otherwise only main is tested, and the report says so. Do not swap the
+  reporter's older Triton into the current image: Triton 3.7.0 next to torch 2.11+rocm10.0 segfaults at
+  import (#46829).
+- **An import failure under an unwritable HOME reproduces without a mount namespace:** run as a non-root
+  uid (`setpriv --reuid=65534`) with a mode-555 HOME; the same frames fail, with Errno 13 instead of
+  the reporter's 30 (sglang #49230: main failed 3/3, the fix passed 3/3). Keep the ROCm library paths (no
+  `env -i`), and load the module alone, since the package import fails first in torch's cache dir.
+- **A failure decided by the request's shape needs no server to show it on main.** Call the function that
+  turns the request into sampling parameters directly, CPU only, with the reporter's fields. sglang
+  #47167: `to_sampling_params` of `ChatCompletionRequest` and `ResponsesRequest` showed all four reported
+  behaviours on main, enough for `not_amd`; the reply says the end-to-end script was not rerun on AMD.
 - **"Works at batch 1" can be a broadcast hiding the bug.** Copying a 1-row result into a buffer
   padded to more rows succeeds silently; 2 rows up to the padding raise. sglang #53652: on ROCm with
   AITER off, the native FP8 quant fallbacks copied an M-row result into the 17-row buffer
@@ -301,12 +280,9 @@ same ones.
   `--cuda-graph-max-bs-decode 2 --max-running-requests 1`, which crashed at capture on v0.5.21, captures
   bs [1] only on main and starts; raising `--max-running-requests` to 2 brought the capture crash back.
   The capture log line names the sizes.
-- **Identify each output by the order it was produced, not by what it contains.** A property that tells
-  two outputs apart on one tree can flip on another. sglang #39092 (graph capture traces mislabelled): a
-  gate that took the trace with more kernel launches for the sparse (DSA) graph misjudged main, where
-  the dense graph launched more (1472 against 1409), while on the reporter's commit it was the other way
-  (1630 against 1735). Matching each trace's `ProfilerStep#` to the known capture order worked on both
-  trees: 3 of 4 traces mislabelled on the reporter's commit, 8 of 8 correct on main.
+- **Identify each output by the order it was produced, not by what it contains.** sglang #39092: taking
+  the trace with more kernel launches as the sparse (DSA) graph's held on the reporter's commit and not
+  on main; matching each trace's `ProfilerStep#` to the capture order worked on both.
 - **A GPU fault can leave the server up with a hung scheduler.** The gate needs a per-request timeout
   and a scan of the server log for fault lines, not only a liveness check.
 - **The same gfx architecture is not the same kernel.** aiter keys its tuned MoE kernels on the gfx name
@@ -316,14 +292,10 @@ same ones.
   before calling a reproduction faithful. Record bare metal or VF too: sglang #41299 and #38849 both
   came from VFs.
 - **Another ISA is not the reporter's codegen.** A report from an RDNA part (gfx11xx, gfx115x) or a
-  compiler this image lacks can be cheap to try here, since the reporter's kernel script runs on any GPU.
-  But a clean result on Instinct says nothing about the reporter's machine. sglang #48967 (MLA Triton
-  decode NaN on gfx1151, Triton 3.6.0 / ROCm 7.13 nightly) ran 520 kernel seed-runs on gfx950 / Triton 3.8.0,
-  on main and on the reporter's commit with the reporter's launch config, plus a serving arm, and all were
-  clean. A repro that passes on main cannot gate a fix, so the run ends `not_reproduced`, with nothing
-  verified, not even a gated open fix PR. The reply asks the reporter to rerun on current main and names
-  the machine the next run needs. Say this in Triage, before Reproduce, so nobody expects a fix from
-  this machine.
+  compiler this image lacks is cheap to try here, but a clean result on Instinct says nothing about the
+  reporter's machine, and a repro that passes on main gates no fix. sglang #48967 (gfx1151): 520 clean
+  kernel seed-runs on gfx950 ended `not_reproduced`, nothing verified. Say so in Triage; the reply asks
+  for a rerun on current main and names the machine the next run needs.
 - **A root cause in an AMD component outside the framework** (aiter, MoRI, ROCm, the ROCm build of
   PyTorch) is that component's to fix. Show it there first: the component's own call fails without the
   framework, on the shapes and dtypes of the reproduction, or the failure is gone with that call

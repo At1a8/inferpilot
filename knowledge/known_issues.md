@@ -80,76 +80,37 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 
 ## KI-006 — sglang main on ROCm (gfx950): unit tests that fail on main itself
 
-- **Symptom:** in `test/registered/`, on an untouched worktree of main (`1be399bd11`, 2026-11-14), one
-  GPU visible, one pytest process per file:
-  - `unit/server_args/test_server_args.py`: 4 subtests of `TestMuseSparkLaunchDefaults` (the
-    blackwell and hopper platform cases), the same 4 on main `1918da6349` (2026-11-22: 4 failed, 370
-    passed in the file; issue run for sglang#50416);
-  - `unit/spec/test_eagle_post_verify_graphs.py`: 4 (`test_forced_acceptance*`, `test_fused_accept_greedy`,
-    `test_greedy`);
-  - `unit/spec/test_eagle_draft_sampling.py`: 2 (`ValueError: Pointer argument ... cannot be accessed
-    from Triton (cpu tensor?)`), seen on main `552e16968b` (2026-11-16);
-  - `unit/spec/test_verify_target_probs.py`: 2 (`test_matches_full_vocab_temperature[151936-top_ks5/6-True-cuda]`);
-  - `kernels/ops/speculative/test_draft_sampling.py`: 3; `kernels/ops/speculative/test_speculative_sampling.py`: 7;
-  - `unit/spec/test_dflash_mla.py`: the process aborts (`Fatal Python error: Aborted`) in
-    `test_matches_specforge_reference`, which also ends a combined pytest run of the directory;
-  - collection errors: `unit/spec/test_uno_tree_sparse_sampling.py`, `unit/spec/test_weight_update_runners.py`
-    (no `flashinfer` on ROCm), `kernels/ops/speculative/test_dspark_npu_dispatch.py`.
-- **Excluded:** a feature branch (FLy) showed the same failures with the same counts.
-- **Workaround:** run files one per process and judge a change only by failures the untouched worktree
-  does not have.
-- **Also on main `93edbeb3a1` (2026-11-21), image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261120`, on the
-  untouched base and on a fix's branch alike (issue run for sglang#49250, `logs/unit_WP1_neighbours.log`,
-  `logs/unit_WP1_servingchat_base.log`, `logs/unit_WP1_servingchat_head.log`):**
-  - `unit/entrypoints/openai/test_serving_chat.py::ServingChatTestCase::test_streaming_created_is_stable_across_chunks`,
-    subtest `spec='inkling'`: `No module named 'tml_renderers'`. Cause not confirmed: only the CUDA
-    package file lists `tml-renderers`.
-- **Also on main `8d4ad5230c` (2026-11-28), image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127`, one pytest
-  process per file, the same 118 FAILED lines on the untouched parent and on a branch that changes only
-  the HIP native FP8 quant fallbacks (issue run for sglang#53652, `logs/g0_FIX1_parent.log`,
-  `logs/g0_FIX1_commit.log`, `logs/pr/unit_base_*.log`):**
-  - `kernels/ops/quantization/test_per_tensor_quant_fp8.py`: 33 failed, with `SGLANG_USE_AITER=1` and `=0`
-    alike. The JIT build fails with `invalid input constraint 'l' in asm` at `sgl_kernel/atomic.cuh:40-64`
-    (NVPTX inline asm without a HIP guard). No upstream issue or PR found;
-  - `kernels/ops/quantization/test_per_token_quant_fp8.py`: 26 failed, `Tensor match failed ...
-    dtype=float8_e4m3fn` at `per_token_quant_fp8.cuh:144`. Tracked upstream by sglang PR #41277 (open);
-  - `unit/layers/quantization/test_compressed_tensors_w8a8_fp8.py`: 1 failed,
-    `TestCompressedTensorsFp8ApplyInto::test_matches_apply_and_returns_output`, `NameError: name
-    'per_token_group_quant' is not defined` at `fp8_kernel.py:631`. Tracked upstream by sglang PR #51389
-    (open). First seen on main `9fc0e2a6ba` (2026-11-20): 1 failed, 64 passed, 1 skipped in the file on
-    the base and on a fix's branch alike (issue run for sglang#50386, `logs/unit_WP2_featureoff_base.log`);
-  - `unit/layers/quantization/test_fp8_blockwise_linear_backends.py`: collection error, no `flashinfer`;
-  - so the per-tensor and per-token JIT tests give no signal on gfx950: judge a change to the
-    quantization code by them only against the untouched worktree.
-- **Also on main `8355306d9a` (2026-11-28), the same image, `pytest -q --continue-on-collection-errors
-  test/registered/unit/managers test/registered/unit/test_environ.py -rfE` in one process: 10 failed and
-  12 errors (1617 passed), with identical FAILED/ERROR lines on a base worktree and on a fix's tree with
-  its switch off (issue run for sglang#50920, ledger "G0 final"):**
-  - `test_hisparse_unit.py`: 11 setup errors; `test_hisparse_hicache_buffer.py`: 4 failures and 4
-    subtest failures, all `ValueError: config namespace 'exec' not published` (listed in the CI-failures
-    tracking issue sglang#17050);
-  - `test_mm_process_config.py`: 2 failures (`test_attention_dp_uses_only_the_routed_scheduler_group`,
-    `test_consumer_slot_uses_global_tp_rank`), `parallel topology is inconsistent (set by override)`.
-    They pass when the file runs alone, so an earlier test probably leaks a topology override
-    (unconfirmed);
-  - `test_disagg_idle_step_counters.py`: collection error, `No module named 'parameterized'` (a test
-    dependency missing from the image);
-  - `test_async_shm_materializer.py::test_byte_fallback_and_receive_admission` fails in the full suite
-    only when it runs from the image's own checkout; it passes alone and from a worktree elsewhere;
-  - without `--continue-on-collection-errors` collection stops the run. Two such suites started at the
-    same time make every `test_hisparse_unit.py` setup fail with `EADDRINUSE` on port 29599: run base and
-    change one after the other.
-- **Also on main `bae1c401a4` (2026-11-29), one pytest process per file, the same failures on the untouched
-  base and on a branch over it (issue run for sglang#38709, PR G0 slices):**
-  - `unit/test_model_overrides.py`: pytest counts 15 failed (`TestGoldenModelOverrides`: 6 tests plus
-    subtests of `test_nemotron_h_overrides_at_callable_level` and `test_sm100_leaves_awq_gptq_quantization_to_the_loader`;
-    `TestBoundaryParallelismResolution::test_context_parallel_model_support`: 2 subtests);
-  - `unit/attention/test_triton_sparse_mla_prefill.py`: pytest counts 12 failed (`TestTritonSparseMLAValidator`:
-    5 tests plus 7 subtests of `test_union_tile_must_be_a_power_of_two_of_at_least_16`);
-  - `unit/server_args/test_server_args.py::TestMuseSparkLaunchDefaults::test_minimal_local_recipe_resolves_through_the_full_pipeline`:
-    4 subtests, `ValueError: modelopt_fp4 quantization is currently not supported in ROCm` (a CUDA-recipe
-    test that does not skip on ROCm).
-- **Status:** open as of 2026-11-29.
+- **Symptom:** the files below fail on an untouched worktree of main (MI355X, rocm10 MI35x images,
+  2026-11-14 to 11-29), and the same way on branches over it.
+- **Workaround:** run each file in its own pytest process, base and change one after the other, and count
+  only the failures the base does not have. In one process `test_dflash_mla.py` aborts the run and
+  `test_mm_process_config.py` fails after other `unit/managers` files; two suites at once collide on port
+  29599 (`EADDRINUSE`).
+- **Status:** open as of 2026-11-29. "First seen" is the first main a run checked.
+
+| File, under `test/registered/` | Failures | First seen (main, 2026) | Upstream |
+|---|---|---|---|
+| `unit/server_args/test_server_args.py` | 4 `TestMuseSparkLaunchDefaults` subtests: a CUDA recipe (`modelopt_fp4`) that does not skip on ROCm | `1be399bd11` 11-14 | |
+| `unit/spec/test_eagle_post_verify_graphs.py` | 4 | `1be399bd11` 11-14 | |
+| `unit/spec/test_eagle_draft_sampling.py` | 2: `Pointer argument ... cannot be accessed from Triton` | `552e16968b` 11-16 | |
+| `unit/spec/test_verify_target_probs.py` | 2 | `1be399bd11` 11-14 | |
+| `kernels/ops/speculative/test_draft_sampling.py` | 3 | `1be399bd11` 11-14 | |
+| `kernels/ops/speculative/test_speculative_sampling.py` | 7 | `1be399bd11` 11-14 | |
+| `unit/spec/test_dflash_mla.py` | aborts the process | `1be399bd11` 11-14 | |
+| `unit/spec/test_uno_tree_sparse_sampling.py` | collection error | `1be399bd11` 11-14 | |
+| `unit/spec/test_weight_update_runners.py` | collection error: no `flashinfer` | `1be399bd11` 11-14 | |
+| `kernels/ops/speculative/test_dspark_npu_dispatch.py` | collection error | `1be399bd11` 11-14 | |
+| `unit/entrypoints/openai/test_serving_chat.py` | the `spec='inkling'` subtest: no `tml_renderers`, which only the CUDA package lists | `93edbeb3a1` 11-21 | |
+| `unit/layers/quantization/test_compressed_tensors_w8a8_fp8.py` | 1: `per_token_group_quant` is not defined | `9fc0e2a6ba` 11-20 | PR #51389 |
+| `kernels/ops/quantization/test_per_tensor_quant_fp8.py` | 33: the JIT build fails on NVPTX inline asm without a HIP guard | `8d4ad5230c` 11-28 | none found |
+| `kernels/ops/quantization/test_per_token_quant_fp8.py` | 26: fp8 tensor mismatch | `8d4ad5230c` 11-28 | PR #41277 |
+| `unit/layers/quantization/test_fp8_blockwise_linear_backends.py` | collection error: no `flashinfer` | `8d4ad5230c` 11-28 | |
+| `unit/managers/test_hisparse_unit.py`, `test_hisparse_hicache_buffer.py` | 11 setup errors, 4 failures: `config namespace 'exec' not published` | `8355306d9a` 11-28 | issue #17050 |
+| `unit/managers/test_mm_process_config.py` | 2, only after other files in one process | `8355306d9a` 11-28 | |
+| `unit/managers/test_disagg_idle_step_counters.py` | collection error: no `parameterized` | `8355306d9a` 11-28 | |
+| `unit/managers/test_async_shm_materializer.py` | 1, only in a full run from the image's own checkout | `8355306d9a` 11-28 | |
+| `unit/test_model_overrides.py` | 15 | `bae1c401a4` 11-29 | |
+| `unit/attention/test_triton_sparse_mla_prefill.py` | 12 | `bae1c401a4` 11-29 | |
 
 ## KI-007 — sglang main on ROCm: GLM-5.x (DSA) at TP8/DCP8 aborts every rank at the default memory fraction
 
@@ -169,9 +130,9 @@ Format: symptom · reproduction · what was excluded · workaround · status.
   0 alloc retries, until free memory fell to 0.123 GB and every rank aborted on the 4th wave. With torch
   capped 20 GB below the device total, the same load passed 3/3 with 6 retries and at least 2.40 GB free.
   (`platforms/rocm.md`, *Device memory*.)
-- **Reproduction:** without any change, on the base and on the latest main above, at server defaults: the
-  issue_repro gate of the run for sglang#38709 (one 1024/256 request, then waves at concurrency 16). It
-  aborted on every main commit the run tried, on two images.
+- **Reproduction:** without any change, on both mains above, at server defaults: one 1024/256 request,
+  then waves of 16 concurrent 1024-token prompts. It aborted on every main commit the issue run for
+  sglang#38709 tried, on two images.
 - **Excluded:** the filed tilelang unpack error of #38709. Since #44322 main refuses tilelang DSA with DCP
   on ROCm at launch, with a `ValueError` naming the backend. A run without DCP, on the same model and
   backend, served (earlier main commits only; it was not re-run on `bae1c401a4`).
@@ -187,9 +148,9 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 
 ## KI-008 — sglang main on ROCm (gfx950): GPU memory access fault in DFlash2 fused candidate selection
 
-- **Stack:** sglang main `ce448abd` (and `77ea0150`), image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127`,
-  Kimi-K3.1-Pro + Kimi-K3.1-Dflash2-Preview draft, TP8, 8x MI355X (gfx950); no feature change (the
-  task's branch had no commits).
+- **Stack:** sglang main `ce448abdd4` (and `77ea015074`), image
+  `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261127`, Kimi-K3.1-Pro + Kimi-K3.1-Dflash2-Preview draft, TP8,
+  8x MI355X (gfx950); no feature change (the task's branch had no commits).
 - **Symptom:** a few minutes into an agentic long-prompt load, right after a fresh multi-chunk admission
   with 9-10 requests running, every rank dies on `HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION` in
   `triton_poi_fused_cat_expand_index_mul_slice_unsqueeze_0` (DFlash2 CandidateSelector `_score_edges`,
@@ -197,7 +158,7 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 - **Reproduction:** the launch of sglang#49274 (DFLASH, 8 draft tokens, block verification, fp8_e4m3
   draft KV, mamba `extra_buffer_lazy`, `--max-running-requests 32`, `--cuda-graph-max-bs-decode 64`)
   with the default env, where fused candidates are on for gfx950: 5 of 5 runs faulted within about
-  2-3 min (4 on `77ea0150`, 1 on `ce448abd`, at 2.1 min).
+  2-3 min (4 on `77ea015074`, 1 on `ce448abdd4`, at 2.1 min).
 - **Excluded:** no fault with fused candidates on at 4 running requests: the unchanged cookbook MI355X
   DFLASH recipe c4 (MRR 4, decode graphs to 4; 20.2 min, 815 responses) and the same launch with
   `--max-running-requests 4 --cuda-graph-max-bs-decode 4` (12.4 min, 376 responses). Which of the two
@@ -210,7 +171,7 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 
 ## KI-009 — sglang before #51525 on ROCm 10 MI35x images: NIXL PD aborts on a duplicate LLVM option
 
-- **Stack:** image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261119` (aiter `581579ab5`), MI35x, with sglang
+- **Stack:** image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261119` (aiter `581579ab51`), MI35x, with sglang
   older than `f6726b4caa` (sglang #51525), the image's own sglang `b1970bc473` included. An older tree
   aborts the same way on the 2026-11-20 rocm10 image (sglang#45850's run, at `8cd3c494a3`).
 - **Symptom:** PD disaggregation over NIXL aborts at the first aiter JIT op with the LLVM error
@@ -229,16 +190,16 @@ Format: symptom · reproduction · what was excluded · workaround · status.
 
 ## KI-010 — aiter MLA decode on gfx950: fp8 KV cache with `SGLANG_AITER_MLA_PERSIST=0` gives garbage
 
-- **Stack:** sglang main `518dd30af2` and `ea442ff4ab` (2026-11-20) and the reporter's `21dae9b1`, aiter
-  `581579ab5` (image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261119`), DeepSeek-V2-Lite-Chat, TP1,
+- **Stack:** sglang main `518dd30af2` and `ea442ff4ab` (2026-11-20) and the reporter's `21dae9b17e`, aiter
+  `581579ab51` (image `rocm/sgl-dev:v0.5.23-rocm10-mi35x-20261119`), DeepSeek-V2-Lite-Chat, TP1,
   `--attention-backend aiter --kv-cache-dtype fp8_e4m3`, decode CUDA graph on, gfx950.
 - **Symptom:** with `SGLANG_AITER_MLA_PERSIST=0`, GSM8K questions sent one at a time score 0/50, with 8 to
   24 of the 50 outputs degenerate (`number of the number of the ...`).
 - **Cause:** the stage-2 split merge granularity (`mgc` 64) does not match stage 1's 128-token blocks, so
   stage 2 merges partials that were never written. An op probe with NaN-poisoned scratch: relative error
   1.000 on stock aiter, 0.021-0.026 with `mgc` 128.
-- **Reproduction:** without any change, the issue_repro gate of the run for sglang#51278 on main; it also
-  failed on the reporter's commit.
+- **Reproduction:** without any change, the launch above and 50 GSM8K questions sent one at a time, on
+  main and on the reporter's commit (issue run for sglang#51278).
 - **Excluded:** each of the three conditions alone. On `518dd30af2` the default persistent path with fp8
   KV scored 24/50, bf16 KV with `PERSIST=0` 25/50, and fp8 KV with `PERSIST=0` without the decode graph
   29/50, none with a degenerate output.

@@ -44,10 +44,10 @@ generations. Hardware tables for kernel work belong to the kernel back end.
   `empty_cache()`). When the shapes of eager steps vary (extend batches of 15360, 15362, 15396, 15595
   tokens), it adds a segment for each new size. Its reserved pool then grows into the headroom left for
   non-torch memory while the live peak stays flat: +4.8 GB, 0 alloc retries, free 4.475 → 0.123 GB, then
-  the abort (sglang#38709 run, GLM-5.3 TP8/DCP8, D4/D8/D10/D12). A static `mem_fraction_static` only
+  the abort (sglang#38709 run, GLM-5.3 TP8/DCP8). A static `mem_fraction_static` only
   moves the wave at which this happens. Capping torch below the device total
   (`torch.cuda.set_per_process_memory_fraction`) keeps the headroom: torch frees its cache and retries at
-  the cap (the same load passed 3/3 with 6 retries and at least 2.40 GB free, D5/D9/D11/D13).
+  the cap (the same load passed 3/3 with 6 retries and at least 2.40 GB free).
 - To tell this apart from a leak or a real peak, log for each GPU at every forward: torch reserved, the
   live peak (`max_memory_allocated`, reset per step), `num_alloc_retries`, and device free memory
   (`mem_get_info`). This case shows reserved stepping up, a flat live peak, 0 retries and free falling
