@@ -5,11 +5,13 @@ edits go to a pull request on InferPilot's own repository (step 6), which a huma
 nothing reaches main, or the next run, without that.
 
 Read: `knowledge/feature_skills/README.md`, `knowledge/known_issues.md`, `knowledge/dispatch.md`,
-`knowledge/composability.md`, `knowledge/reward_hacks.md`, the run's report, ledger and review.
+`knowledge/composability.md`, `knowledge/reward_hacks.md`, the run's report, ledger and review; after
+a scan, §4 of `model_support.md`, beside them.
 
 ## PHASE=learn (every outcome)
 
-Inputs: `status`, `report_path`, `phases`, `known_issues`.
+Inputs: `status`, `report_path`, `phases`, `known_issues`; after a scan, `model_support_path`, the
+scan's model support dashboard.
 
 1. **Known issues:** add every entry in `known_issues` to `knowledge/known_issues.md` (next `KI-` number;
    symptom · reproduction · excluded · workaround · status), or update the status of an existing entry
@@ -27,6 +29,28 @@ Inputs: `status`, `report_path`, `phases`, `known_issues`.
    `composability.md` only when the run proved it. A reward hack the reviewer confirmed as `new`
    (`RUN_DIR/review.md`) goes into `reward_hacks.md` with the next id: the hack, its tell, the check
    that killed it, and the run that found it.
+   **Model support dashboard:** after a scan, `python3 <inferpilot_dir>/scripts/model_support.py save
+   --state <model_support_path>` writes what the scan found into the repository's table, the file
+   every scan starts from (`model_support.md` §4, step 6; the command prints which file, as `store`):
+   merged, it is where the scans after it start. Run it when the scan's dashboard is there, and change
+   no cell yourself. It prints what it did. `saved` false: no cell differs, and it left the table
+   alone. `unconfirmed`: cells it left as the table has them, since their pull request merged and no
+   reader confirmed on main what that was taken to mean. `undecided`, `dropped`: the leads no reader
+   decided, and how many more the scan listed than a dashboard keeps: with either, the table keeps
+   the time it was read at. In the description, give the cells that changed as `python3
+   <inferpilot_dir>/scripts/model_support.py render --state <model_support_path>` prints them under
+   *Progress since* (the rows with *Was*, *Now* and *Evidence*): copy those rows as they are, since
+   their links and numbers are written so that GitHub takes none of them for a reference of this
+   repository or a mention upstream; and say what `unconfirmed`, `undecided` and `dropped` give.
+   Exit 1: it says why, most often that the table is not the one the scan started from; leave the
+   file as it is and say so in `notes`.
+   When step 6 ends without a pull request, whatever the reason, put the table back as the checkout
+   had it: `git -C <inferpilot_dir> checkout -- <store>`, the file the command printed as `store`. A
+   scan starts from the table as main has it, in this container as in any other; what this scan
+   found is in `RUN_DIR/knowledge.patch` where step 6 saved one, and the next scan finds it again.
+   Where step 6 ends with exit 4 and names that file, the table on main is no longer the one this
+   checkout has: put it back in the same way, run step 6 once more for your other changes, and say
+   in `notes` that the InferPilot checkout is behind main.
 4. **Method:** at most a few lessons that generalize, each added to the method document it belongs to.
    **Framework skills:** when a scan's `RUN_DIR/skills.json` reports drift, update
    `knowledge/frameworks/<framework>/skills.md`: drop a skill the framework removed; map a new one to a

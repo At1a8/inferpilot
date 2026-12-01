@@ -63,8 +63,9 @@ Where that stands, from sglang's history and issues (October 2026):
 scan also makes the model support dashboard (`scripts/model_support.py`,
 `knowledge/model_support.md`): which sglang features each roadmap model supports, each feature on its
 own, on NVIDIA and on AMD, as main and its pull requests show. Its scan log carries the dashboard
-with what differs from the repository's table. A scan looks at the community as it is: it starts from
-nothing an earlier scan left, and says in its log what it could not collect.
+with what differs from the repository's table, and its curator proposes that for the table, which
+moves when a human merges the pull request. A scan looks at the community as it is: it starts from
+nothing an earlier scan left but what was merged, and says in its log what it could not collect.
 
 ## 4. Modules → InferPilot
 
@@ -226,8 +227,8 @@ CI pass rate, review rounds).
 Implemented: the orchestration with five modes and pluggable kernel back ends (none, geak as an outside program, command), an
 intake from plain-words requests, 17 roles, the migrated knowledge base and templates, the framework's own skills referenced in place with
 ROCm notes,
-the task-collection and audit scripts, the model support dashboard that every scan keeps and its daily
-report carries, InferPilot's own runner for use outside Claude Code (Claude and
+the task-collection and audit scripts, the model support dashboard that every scan makes, its scan
+log carries and its curator proposes for the repository's table, InferPilot's own runner for use outside Claude Code (Claude and
 Cursor CLI backends), a dry run of every control path on it, offline unit
 tests. Not yet: shared server control and A/B runners (the director writes a launch script per run),
 cells of the ecosystem matrix shown by a run (the dashboard holds what the code and its pull requests

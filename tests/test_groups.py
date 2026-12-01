@@ -188,7 +188,9 @@ class SelectionTest(unittest.TestCase):
             "inferpilot/bootstrap.py": set(), "tests/test_bootstrap.py": set(), "tests/backend_parity.mjs": set(),
             "roles/scout.md": {"scan"}, "scripts/scan_upstream.py": {"scan"}, "scripts/_github.py": {"issue", "ci", "scan"},
             "knowledge/feature_skills/some-skill/SKILL.md": {"feature"}, "knowledge/kernels/some/x.md": {"kernel"},
-            # The dashboard's table, which no role names: a scan's tests read it, and an edit by hand runs them.
+            # The dashboard's table, which no role names by its path: a scan's tests read it, and a change to it,
+            # the curator's pull request or an edit by hand, runs them. (The curator is given the command that writes
+            # it, and not the file: every task ends with the curator, and the table would reach them all.)
             "knowledge/model_support.json": {"scan"}, "knowledge/model_support.md": {"scan"},
             "roles/intake.md": ALL, "runtime/engine.mjs": ALL, "tests/dry_run.mjs": ALL, "tests/fixtures/answers.mjs": ALL,
             ".github/workflows/tests.yml": ALL, ".github/actions/setup/action.yml": ALL, "tests/groups.json": ALL,

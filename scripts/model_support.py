@@ -9,6 +9,7 @@ from the repository's table, and its scan log carries it.
     python3 scripts/model_support.py skip --state RUN_DIR/model_support.json --lead L2 L5 --why "about GLM-5.2, which has no row"
     python3 scripts/model_support.py render --state RUN_DIR/model_support.json --into RUN_DIR/scan_log.md
     python3 scripts/model_support.py check RUN_DIR/scan_log.md
+    python3 scripts/model_support.py save --state RUN_DIR/model_support.json
     python3 scripts/model_support.py save
 
 refresh: starts from the repository's table (knowledge/model_support.json), as every scan does, and writes the
@@ -40,13 +41,20 @@ section back, under its heading or before its Notes), and prints what the report
 `since` and `counts`; without it the section is printed.
 check: exit 7 when a report has no dashboard that reads back, which a report must have to be shared
 (scripts/scan_log.py check asks the same).
-save: writes knowledge/model_support.json again as it is kept, a cell on a line, after an edit by hand (a new row or
-column, with its cells). No scan writes that file: it is the definition, and the table every scan starts from. What
-a scan finds beyond it is in that scan's report, and is found again by the next one until the table has it.
+save --state: writes what a scan found into knowledge/model_support.json, the definition and the table every scan
+starts from. That is the curator's change, which goes into the run's pull request: the table moves when a human
+merges it, and no scan reads another's dashboard before that. It takes the scan's cells, but for one whose pull
+request merged and no reader confirmed on main what that was taken to mean, which stays as the table has it; and
+the time and the commits the scan read at, unless a lead of the scan is undecided: then the table keeps its own, so
+that the next scan lists that lead again (the same when the scan listed more leads than a dashboard keeps, `dropped`).
+It writes nothing when no cell differs, and refuses a scan that did not start from the table as it is now (exit 1).
+It prints what it did: `saved`, `cells`, and what it left as it was, `unconfirmed`, `undecided` and `dropped`.
+Without --state it writes the file again as it is kept, a cell on a line, after an edit by hand (a new row or
+column, with its cells).
 
 It reads GitHub through _github, which reads GITHUB_TOKEN, and posts nothing. Exit 1 when a file cannot be read or
-written, 2 when set is given a model, platform, feature or cell it cannot read, 4 when refresh could not read all it
-needs. Standard library only.
+written, or save is given a scan that did not start from the table, 2 when set is given a model, platform, feature
+or cell it cannot read, 4 when refresh could not read all it needs. Standard library only.
 """
 from __future__ import annotations
 
@@ -1352,6 +1360,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
         # What no scan decides must not grow with every report, which an issue's length bounds: the oldest leads of
         # the first platform go, and the report names them, so that a reader can still take them up.
         more = len(leads) - KEPT_LEADS
+        state["dropped"] = more  # nobody decided them: the table is not written as read past them (table_from)
         state["notes"].append("%d lead%s beyond the %d a dashboard keeps %s dropped, the oldest: %s%s." % (
             more, "" if more == 1 else "s", KEPT_LEADS, "was" if more == 1 else "were",
             ", ".join(l["ref"] for l in leads[KEPT_LEADS:KEPT_LEADS + 60]), " and %d more" % (more - 60) if more > 60 else ""))
@@ -1471,6 +1480,34 @@ def refresh(store: Dashboard, previous="", repo_dir: str = "", github: bool = Tr
     return dash, state
 
 
+def table_from(store: Dashboard, dash: Dashboard, state: dict) -> tuple:
+    """The repository's table as a scan found it (save --state), with what it leaves as the table has it: the cells
+    whose pull request merged and no reader confirmed on main what that was taken to mean, and the leads no reader
+    decided. Such a cell stays as it was, and the next scan finds it moved again. With a lead undecided the table keeps
+    the time and the commits it was read at: a scan lists what happened since then, and a later time would pass that
+    lead by. The leads a scan listed beyond those a dashboard keeps (state["dropped"]) are undecided too, and no
+    reader was shown them. A scan that did not start from this table as it is now is refused: its cells are those of
+    an older one, and would put out what the table has got since."""
+    same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)  # noqa: E731
+    if (state.get("base_from") != "the repository's table" or not same(state.get("base"), store.cells_json())
+            or not same({**dash.definition(), "as_of": None}, {**store.definition(), "as_of": None})
+            or (state.get("base_as_of") or {}).get("pulls") != store.as_of["pulls"]):
+        raise Unreadable("%s is not the table this scan started from (it started from %s, read %s): the scan's cells would "
+                         "put out what the table has got since. Scan again, from the table as it is" % (
+                             store.where, state.get("base_from") or "no table", spoken((state.get("base_as_of") or {}).get("pulls", ""))))
+    table, unconfirmed, left = copy.deepcopy(store), [], undecided(state)
+    for c in changes(state, dash):
+        if c["unconfirmed"]:
+            unconfirmed.append(c["key"])
+        else:
+            table.put(c["key"], c["now"])
+    if not left and not state.get("dropped"):
+        apart = dash.as_of.get("commits_at") not in (None, "", dash.as_of["pulls"])
+        table.as_of = {"pulls": dash.as_of["pulls"], "commits": dict(dash.as_of["commits"]),
+                       **({"commits_at": dash.as_of["commits_at"]} if apart else {})}
+    return table, unconfirmed, left
+
+
 def to_json(dash: Dashboard, state: dict) -> dict:
     return {**dash.definition(), "cells": dash.cells_json(), "generated_at": state.get("generated_at") or now(), **state}
 
@@ -1481,7 +1518,8 @@ def read_state(path: str) -> tuple:
     except (OSError, ValueError) as e:
         raise Unreadable("%s cannot be read: %s" % (path, e))
     dash = Dashboard(d, str(path))
-    return dash, {k: d[k] for k in ("base", "base_as_of", "base_from", "log", "leads", "pulls", "notes", "grown", "generated_at") if k in d}
+    return dash, {k: d[k] for k in ("base", "base_as_of", "base_from", "log", "leads", "pulls", "notes", "grown", "dropped",
+                                    "generated_at") if k in d}
 
 
 def write_state(path: str, dash: Dashboard, state: dict) -> None:
@@ -1653,7 +1691,9 @@ def main(argv=None) -> int:
     c = sub.add_parser("check", help="does a report carry a dashboard that reads back?")
     c.add_argument("file")
     c.add_argument("--store", default=str(STORE))
-    v = sub.add_parser("save", help="after an edit by hand: write the repository's file again as it is kept, a cell on a line")
+    v = sub.add_parser("save", help="the repository's table as a scan found it (--state), for the curator's pull request; "
+                                    "without it, the file again as it is kept after an edit by hand")
+    v.add_argument("--state", default="", help="the scan's dashboard, RUN_DIR/model_support.json")
     v.add_argument("--store", default=str(STORE))
     a = ap.parse_args(argv)
     try:
@@ -1683,10 +1723,22 @@ def main(argv=None) -> int:
             got = read_report(text, load_store(a.store))
             print(json.dumps({"pulls": got["as_of"]["pulls"], "cells": len(got["seen"]), "leads": len(got["leads"])}))
             return 0
-        if a.cmd == "save":  # after an edit by hand: the file as it is kept, a cell on a line. No scan writes it.
+        if a.cmd == "save" and not a.state:  # after an edit by hand: the file as it is kept, a cell on a line
             dash = load_store(a.store)
             Path(a.store).write_text(store_text(dash), encoding="utf-8")
             print(json.dumps({"store": a.store, "cells": len(dash.cells)}))
+            return 0
+        if a.cmd == "save":  # what a scan found, for the curator's pull request: no scan reads it before it is merged
+            store = load_store(a.store)
+            dash, state = read_state(a.state)
+            table, unconfirmed, left = table_from(store, dash, state)
+            cell = lambda k: " · ".join((store.name("feature", k[2]), store.name("model", k[0]), store.name("platform", k[1])))  # noqa: E731
+            differ = [k for k in store.keys() if cell_text(store.cell(k)) != cell_text(table.cell(k))]
+            if differ:  # a table with the same cells is left alone, the time it was read at with it
+                Path(a.store).write_text(store_text(table), encoding="utf-8")
+            print(json.dumps({"store": a.store, "saved": bool(differ), "cells": [cell(k) for k in differ],
+                              "read": (table if differ else store).as_of["pulls"], "unconfirmed": [cell(k) for k in unconfirmed],
+                              "undecided": [l["id"] for l in left], "dropped": state.get("dropped", 0)}, ensure_ascii=False))
             return 0
         with held(a.state):  # from the reading to the writing: see held
             dash, state = read_state(a.state)

@@ -552,13 +552,14 @@ class ScanLogTest(unittest.TestCase):
     def test_a_report_without_a_dashboard_that_reads_back_is_not_shared(self):
         whole = "# InferPilot scan log 2026-11-30 — sglang main `6d7573d3bf`\n\n" + dashboard() + "\n"
         self.assertEqual((scan_log.check(whole)["dashboard"], scan_log.verdict(scan_log.check(whole))), ("", 0))
+        # (Whatever the repository's table holds: its cells move with the pull requests that scans' curators open.)
         row = next(line for line in whole.splitlines() if line.startswith("| ↳ AMD |"))
-        cell = "[#44666](https://redirect.github.com/sgl-project/sglang/pull/44666)"
+        cell = re.search(r"\[#\d+\]\(https://redirect\.github\.com/[^)]+\)", row).group(0)
         for what, body in (("no dashboard", model_support.BLOCK.sub("", whole)),
                            ("its closing marker gone", whole.replace(model_support.CLOSE, "")),
                            ("a row of a table gone", whole.replace(row + "\n", "", 1)),
                            ("a cell rewritten in words", whole.replace(cell, "yes, since October", 1)),
-                           ("the time it was read gone", whole.replace("pulls=2026-11-25T00:00:00Z ", ""))):
+                           ("the time it was read gone", whole.replace("pulls=%s " % model_support.load_store().as_of["pulls"], ""))):
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(scan_log.verdict(scan_log.check(body)), 7, what)
             self.assertIn("model support dashboard", err.getvalue(), what)
@@ -643,17 +644,17 @@ class ModelSupportTest(unittest.TestCase):
             return pulls[number]
         return fetch
 
-    def test_the_repositorys_dashboard_is_the_table_it_started_as(self):
+    def test_the_repositorys_table_reads_and_is_kept_as_save_writes_it(self):
+        """Its cells are not held here. They move with the pull request a scan's curator opens for the table (save
+        --state), which changes knowledge/ alone and has to pass these tests as it is: what holds here is what no scan
+        moves."""
         store = model_support.load_store()
         self.assertEqual((len(store.models), len(store.platforms), len(store.features), len(store.keys())), (6, 2, 21, 252))
-        self.assertEqual(store.counts(), {"nvidia": {"supported": 70, "reachable": 9, "pending": 8, "refused": 13, "none": 20},
-                                          "amd": {"supported": 41, "reachable": 5, "pending": 8, "refused": 24, "none": 48}})
-        for key, cell in (("muse-spark-open_amd_pd", "draft #52829"), ("deepseek-v4.1_nvidia_pp", "✗; open #40321"),
-                          ("deepseek-v4.1_nvidia_pd", "#38798; #40323"), ("kimi-k3.1_amd_hicache", "(#51000)"),
-                          ("glm-5.3-flash_nvidia_lora", "open #42795; open #37753 into sglang-miles"),
-                          ("deepseek-v4.1_amd_amd-monokernel", "mono@3c567a6"), ("kimi-k3.1_nvidia_amd-monokernel", "–"),
-                          ("deepseek-v4.1_amd_hisparse", "✗; closed #45707"), ("minimax-m3.1_amd_dp", "")):
-            self.assertEqual(self.text(store, key), cell, key)
+        self.assertEqual({self.text(store, "%s_nvidia_amd-monokernel" % m["id"]) for m in store.models}, {"–"},
+                         "the AMD monokernel does not apply to an NVIDIA row")
+        self.assertRegex(store.as_of["pulls"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", "when its pull requests were read")
+        self.assertEqual(sorted(store.as_of["commits"]), sorted(store.repos.values()), "the commit each repository was read up to")
+        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in store.as_of["commits"].values()))
         text = model_support.STORE.read_text(encoding="utf-8")
         self.assertEqual(model_support.store_text(store), text,
                          "the file is kept as save writes it, a cell on a line: python3 scripts/model_support.py save")
@@ -1272,6 +1273,7 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("<!-- leads: open #70=glm/amd/sp; open #74=glm/amd/sp -->", model_support.render(s2, again))
         self.assertIn("1 lead beyond the 2 a dashboard keeps was dropped, the oldest: #75.", s2["notes"][-1],
                       "what no scan decides does not grow with every report")
+        self.assertEqual(s2["dropped"], 1, "and the scan's state says how many: nobody decided them")
 
     def test_a_lead_found_again_keeps_the_cells_the_report_carried_for_it(self):
         """A pull request the report carried for the AMD cell merges under a title that names no platform: among the
@@ -2172,14 +2174,79 @@ class ModelSupportTest(unittest.TestCase):
                 self.assertEqual(run("render", "--state", state, "--into", report)[0], 0)
                 self.assertEqual(Path(report).read_text(encoding="utf-8"), want)
                 self.assertEqual(run("check", report, "--store", store)[0], 0)
-            # The repository's file is edited by hand only, and save writes it again as it is kept. No scan writes it:
-            # the dashboard is kept in the scan logs, so save takes no scan's dashboard.
+            # The repository's file after an edit by hand: save writes it again as it is kept.
             self.assertEqual(run("save", "--store", store)[0], 0)
             self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
-            with self.assertRaises(SystemExit, msg="a scan's dashboard is not written to the repository's file"):
-                run("save", "--state", state, "--store", store)
-            self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
+            # What the scan found goes into it, for the curator's pull request: here the cell a reader set. The scan
+            # read no pull request, so the time the table was read at stays.
+            rc, out, err = run("save", "--state", state, "--store", store)
+            self.assertEqual((rc, json.loads(out)), (0, {"store": store, "saved": True, "cells": ["PD · Kimi-K3.1 · AMD"],
+                                                         "read": "2026-11-25T00:00:00Z", "unconfirmed": [], "undecided": [],
+                                                         "dropped": 0}), err)
+            table = model_support.load_store(store)
+            self.assertEqual((self.text(table, "kimi_amd_pd"), table.as_of, Path(store).read_text(encoding="utf-8")),
+                             ("open #20", model_support.Dashboard(self.TINY).as_of, model_support.store_text(table)))
+            # The same scan again: the table is no longer the one it started from, and nothing is written over it.
+            rc, out, err = run("save", "--state", state, "--store", store)
+            self.assertEqual((rc, out), (1, ""))
+            self.assertIn("is not the table this scan started from", err)
+            # A scan that started from the table as it is now and changed no cell leaves the file alone.
+            again = str(Path(d, "again.json"))
+            self.assertEqual(run("refresh", "--store", store, "--no-github", "--out", again)[0], 0)
+            before = Path(store).stat().st_mtime_ns
+            rc, out, err = run("save", "--state", again, "--store", store)
+            self.assertEqual((rc, json.loads(out)["saved"], json.loads(out)["cells"], Path(store).stat().st_mtime_ns), (0, False, [], before), err)
+            self.assertEqual(run("save", "--state", str(Path(d, "nothing.json")), "--store", store)[0], 1)
             self.assertEqual(run("render", "--state", str(Path(d, "nothing.json")))[0], 1)
+
+    def test_what_a_scan_found_goes_into_the_table_that_the_curator_proposes(self):
+        """save --state: the scan's cells and the time it read at, for the pull request that moves the table. What no
+        reader looked at stays for the next scan: a merge nobody confirmed on main, and, with a lead undecided, the
+        time the table was read at."""
+        store = self.tiny()
+        dash, state = model_support.start(store)
+        self.assertTrue(model_support.refresh_pulls(dash, state, self.github({
+            20: self.pull(20, "open"), 21: self.pull(21, "merged", at="2026-11-28"), 14: self.pull(14, base="miles"),
+            13: self.pull(13, "closed")})))
+        read = {"pulls": "2026-12-01T13:39:27Z", "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40},
+                "commits_at": "2026-12-01T13:39:27Z", "at": "2026-12-01T13:39:27Z"}
+        dash.as_of = dict(read)
+        # A draft that is ready goes in. One that merged, and lost its ✗ on GitHub's word alone, stays as the table has it.
+        table, unconfirmed, left = model_support.table_from(store, dash, state)
+        self.assertEqual((self.text(table, "kimi_amd_pd"), self.text(table, "kimi_amd_sp"), unconfirmed, left),
+                         ("open #20", "✗; open #21", [("kimi", "amd", "sp")], []))
+        self.assertEqual(table.as_of, {"pulls": read["pulls"], "commits": read["commits"]},
+                         "the time and the commits it was read at move on; when the scan made its dashboard is not the table's")
+        self.assertEqual(self.text(store, "kimi_amd_pd"), "draft #20", "the table it was given is not changed")
+        # A reader confirms the merge on main: it goes in.
+        model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", github=False)
+        table, unconfirmed, left = model_support.table_from(store, dash, state)
+        self.assertEqual((self.text(table, "kimi_amd_sp"), unconfirmed), ("#21", []))
+        # The commits read at another time than the pull requests: the table says when.
+        apart = model_support.table_from(store, model_support.Dashboard({**model_support.to_json(dash, state), "as_of": {
+            **read, "commits_at": "2026-12-01T10:00:00Z"}}), state)[0]
+        self.assertEqual(apart.as_of["commits_at"], "2026-12-01T10:00:00Z")
+        # A lead nobody decided: the cells go in, and the table keeps the time it was read at, so that the next scan
+        # lists that lead again. Decided, the time moves on.
+        state["leads"] = [{"id": "L1", "kind": "opened", "ref": "#62", "as": "open #62", "title": "t", "date": "", "url": "", "cells": []}]
+        table, unconfirmed, left = model_support.table_from(store, dash, state)
+        self.assertEqual((self.text(table, "kimi_amd_pd"), table.as_of, [l["id"] for l in left]), ("open #20", store.as_of, ["L1"]))
+        state["leads"][0]["decided"] = "skipped: about another model"
+        table = model_support.table_from(store, dash, state)[0]
+        self.assertEqual(table.as_of["pulls"], read["pulls"])
+        # So are the leads a scan listed beyond those a dashboard keeps: no reader was shown them.
+        table = model_support.table_from(store, dash, {**state, "dropped": 3})[0]
+        self.assertEqual((self.text(table, "kimi_amd_pd"), table.as_of), ("open #20", store.as_of))
+        # Written as the file is kept, it reads back the same.
+        self.assertEqual(model_support.Dashboard(json.loads(model_support.store_text(table))).cells, table.cells)
+        # A scan that did not start from the table as it is now is refused: another cell, another row, another time.
+        tiny = json.loads(json.dumps(self.TINY))
+        for moved in (self.tiny(kimi_amd_pd="open #20"), model_support.Dashboard({**tiny, "retired": ["a row that was taken out"]}),
+                      model_support.Dashboard({**tiny, "as_of": {**tiny["as_of"], "pulls": "2026-11-26T00:00:00Z"}})):
+            with self.assertRaisesRegex(model_support.Unreadable, "is not the table this scan started from"):
+                model_support.table_from(moved, dash, state)
+        with self.assertRaisesRegex(model_support.Unreadable, "it started from the previous report"):
+            model_support.table_from(store, dash, {**state, "base_from": "the previous report"})
 
     def test_a_dashboard_that_cannot_be_read_says_why(self):
         for change, said in ((lambda d: d.update(schema=2), "schema 2"), (lambda d: d["repos"].pop(""), "no framework repository"),
@@ -2206,7 +2273,9 @@ class ModelSupportTest(unittest.TestCase):
         self.assertNotIn("https://github.com/", block,
                          "a plain link adds a mention to each pull request it names, upstream, in every report: the dashboard's go "
                          "through GitHub's redirect")
-        self.assertEqual(block.count("](https://redirect.github.com/sgl-project/"), 156, "every pull request and commit the table cites")
+        cited = sum(e["kind"] not in ("refused", "na") for cell in model_support.load_store().cells.values() for e in cell)
+        self.assertEqual((block.count("](https://redirect.github.com/sgl-project/"), cited > 100), (cited, True),
+                         "every pull request and commit the table cites, each where its cell is")
         self.assertEqual(model_support.problem("# report\n\n" + block), "")
 
 

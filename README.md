@@ -111,7 +111,7 @@ the roles:
 | `reviewer` | Review, Reply | reads the diff and its evidence as a maintainer would, starting from the catalog of known reward hacks: shapes, dtypes, parallel layouts, graphs, fallbacks, do-no-harm, the framework's conventions, a fair benchmark; requested changes, and a test for every confirmed hack, come back as work packages; checks an issue's reply draft against the run, claim by claim, before the report; can run on another model (`review_model`) |
 | `kernel_liaison` | Kernel | turns a kernel hand-off into the back end's task, runs `command` back ends, judges the result on the back end's own verification and returns a gain as a work package |
 | `pr_engineer` | PR | changes no code: checks hygiene, lint and CI registration (gaps go back as work packages), arranges one commit per work package without changing the tree, trial-merges main to report conflicts, checks feature off on the final commit (for a change without a switch, the existing tests of the modules it touches), writes the PR body and the push command |
-| `curator` | Report | writes what the run proved into `knowledge/` (known issues, feature skills, CUDA → AMD rows, new reward hacks, method lessons), every number traceable to the run, and proposes it as a pull request to InferPilot's repository |
+| `curator` | Report | writes what the run proved into `knowledge/` (known issues, feature skills, CUDA → AMD rows, new reward hacks, method lessons; after a scan, what it found for the model support dashboard's table), every number traceable to the run, and proposes it as a pull request to InferPilot's repository |
 
 ## Setup
 
@@ -377,8 +377,9 @@ still open, a combination main refuses at startup), with each platform's counts 
 differ from the repository's table. Nothing is run for it. Every scan makes it anew from that table
 (`knowledge/model_support.json`): it gives each pull request the dashboard cites the state GitHub has
 now, and the scout reads what may change a cell, pull requests opened or merged since the table was
-read that name one of its models and features, and startup checks that changed. No scan writes the
-table or goes on from an earlier scan's dashboard.
+read that name one of its models and features, and startup checks that changed. No scan goes on from
+an earlier scan's dashboard: what a scan found goes into the table with the pull request its curator
+opens, and the scans after that start from there once you merge it.
 
 To take one task,
 stopping after the reproduction to confirm the environment, name its fields:
@@ -725,9 +726,10 @@ repository's table (`knowledge/model_support.json`), gives each pull request a c
 state GitHub has now, and lists the leads a reader has to decide (exit 4 where it could not read
 all of that); `set` records a cell with what shows it and `skip` a lead that changes none, and a
 lead left undecided is named in the scan log and found again by the next scan; `render` writes the
-dashboard into the scan log. No scan writes `knowledge/model_support.json`, its definition and
-the table every scan starts from (`save` writes that file again as it is kept, after an edit by
-hand). It posts nothing.
+dashboard into the scan log; `save --state` writes what the scan found into
+`knowledge/model_support.json`, its definition and the table every scan starts from, for the
+curator's pull request (without `--state`, `save` writes that file again as it is kept, after an
+edit by hand). It posts nothing.
 `scripts/propose_knowledge.py` turns the curator's changes under `knowledge/` into a pull request
 from `inferpilot/knowledge/<run>` to main, built on the current main in a throwaway worktree, and then
 restores `knowledge/` in the checkout, so later runs read only merged knowledge.

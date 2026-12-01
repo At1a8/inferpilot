@@ -108,13 +108,13 @@ Rules:
 
 Every scan makes the dashboard anew, and its scan log carries it whole (section 5).
 `model_support.json` next to this file is its definition (the rows, the columns and the words that name
-them) and the table every scan starts from. No scan writes it, no pull request is opened for it, and no
-scan reads the dashboard of an earlier report: a scan looks at the community as it is, and starts from
-nothing an earlier one left. What a scan finds beyond the table shows in its report, and the next scan
-finds it again. The table itself moves when somebody edits the file (a cell, a row, a column, the day
-it was read) and has `python3 scripts/model_support.py save` write it as it is kept: the further main
-has moved from it, the more a scan has to read again. `scripts/model_support.py` does what needs no
-judgement:
+them) and the table every scan starts from. No scan reads the dashboard of an earlier report: a scan
+looks at the community as it is, and starts from nothing an earlier one left but what a human merged.
+What a scan finds beyond the table shows in its report, and goes into the table with the pull request
+its curator opens (step 6): the table moves when that is merged, and until then the next scan finds
+the same again. Somebody may also edit the file (a row, a column, a cell) and have `python3
+scripts/model_support.py save` write it as it is kept. The further main has moved from the table, the
+more a scan has to read again. `scripts/model_support.py` does what needs no judgement:
 
 1. **Start** (`refresh`). From the repository's table, as of the day the table says it was read. Two
    scans of the same main give the same dashboard, in any container and whatever was scanned before.
@@ -184,6 +184,19 @@ judgement:
    stand, and a link to github.com goes through the redirect like the dashboard's own.
    `scripts/scan_log.py check` does not let a scan log be shared without a dashboard that reads back
    whole.
+6. **Table** (`save --state`). The curator has what the scan found written into `model_support.json`,
+   and proposes it with the run's other changes to `knowledge/`, in one pull request to InferPilot's
+   repository: the scan's cells, and the time and the commits it read at. Merged, it is the table the
+   scans after it start from, and what they give as changed is changed since then. Two things stay as
+   the table has them. A cell whose pull request merged while no reader confirmed on main what that
+   was taken to mean (step 2): the next scan finds it moved again. And, while a lead of the scan is
+   undecided, the time and the commits the table was read at: a scan lists what happened since then,
+   and a later time would pass that lead by (the leads a scan lists beyond the 120 it keeps are
+   undecided too). A scan that changed no cell leaves the file alone, and one that did not start
+   from the table as it is now is refused. A pull request that is not merged moves nothing: the next
+   scan starts from the same table and proposes what it finds, the earlier one's cells among them,
+   so the newest is the one to merge. Where no pull request is opened, the curator puts the table
+   back in the checkout: a scan starts from the table as main has it, in any container.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
@@ -261,6 +274,7 @@ Notes on single cells, of the same day:
   yet, nor do finished InferPilot runs update it.
 - **Rows.** One per checkpoint, or one per family with the checkpoint in the cell's evidence?
 - **Combinations.** The second order of work (`composability.md` §1).
-- **Bringing the table up to date.** Every scan starts from `model_support.json` and decides again what
-  main has got since it was read; nothing writes a scan's dashboard back into it. How the table moves
-  on (by whom, from which report, how often) is to settle before the leads outgrow what a scan reads.
+- **Table pull requests that wait.** Each scan that changes a cell proposes the table as it found it
+  (§4, step 6). Two that started from the same table change the same lines, the time it was read at
+  and the cells both found: once one is merged, the other no longer applies and is closed by hand.
+  Whether a scan should update, or close, the pull request of the scan before it is not settled.
