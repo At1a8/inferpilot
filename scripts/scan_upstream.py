@@ -17,12 +17,15 @@ Changes tagged for another platform ([XPU], [NPU], [CPU], ...) are skipped.
   scan_upstream.py --repo-dir ~/sglang --range b057d5b3f1..origin/main --out upstream.json
 
 --days N is what a scan asks for: the commits the branch got in the last N days. That is not the commits made in
-them, which --since gives: a commit's date says when it was made, and one made earlier and merged in those days
-without being written again is one the branch got. So the range starts at the branch as it was N days ago, the
-newest commit on its first-parent line of that age or older (a merge, or a commit written when it was merged, has
-the time it reached the branch), and has every commit that came after it, whenever it was made. A history that
-does not go back that far (a young repository, a clone cut short) is read by the commits' own dates, and the output
-says so (`range`).
+them, which --since gives: a commit's date says when it was made, and one made earlier that reached the branch in
+those days as it was (a merge without a rewrite, a branch moved forward to it) is one the branch got. No date in
+the history says when a commit reached a branch. GitHub keeps a record of the branch's updates (each push and
+merge, with the commit before it and the time), so the range starts at the commit the branch was at before its
+first update of those days, and has every commit that came after it, whenever it was made. The repository is the
+checkout's origin, the branch its default one (--branch). Where that record cannot be read (GitHub out of reach, an
+origin that is not on GitHub, more updates than are read), or the checkout lacks the commit the range starts at (a
+clone cut short, or not fetched), nothing is guessed from the commits' dates: the script ends with exit 1 and says
+why. It reads GitHub through _github, with GITHUB_TOKEN when set.
 """
 from __future__ import annotations
 
@@ -32,7 +35,11 @@ import json
 import re
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _github as gh  # noqa: E402
 
 # `tensor.is_cuda` is True on ROCm too (PyTorch keeps the "cuda" device type), so only platform checks
 # count: is_cuda() calls, _is_cuda flags, current_platform.is_cuda(), torch.version.cuda.
@@ -146,17 +153,77 @@ def candidates(commits: list[dict]) -> list[dict]:
     return out
 
 
-def landed_since(repo: Path, days: int, now: dt.datetime | None = None) -> tuple[list[str], str]:
-    """(the revisions for git log, what they are in words) of the commits HEAD got in the last `days` days: those
-    after the branch as it was then, the newest commit of that age or older on its first-parent line. Where the
-    history has none that old, the commits of those days by their own dates."""
-    then = ((now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    found = subprocess.run(["git", "-C", str(repo), "rev-list", "-1", "--first-parent", "--before=" + then, "HEAD"],
-                           capture_output=True, text=True, errors="replace")
-    base = found.stdout.strip()
-    if found.returncode or not base:
-        return ["--since=" + then], f"since {then} by the commits' own dates: the history has no commit that old"
-    return [f"{base}..HEAD"], f"the last {days} days: what the branch got after {base[:12]}, its head at {then}"
+class NoRecord(Exception):
+    """What the branch got in the last days cannot be established."""
+
+
+# The periods GitHub lists a branch's updates for, in days: the shortest one that holds the days asked for is read.
+PERIODS = ((1, "day"), (7, "week"), (30, "month"), (90, "quarter"), (365, "year"))
+UPDATE_PAGES = 100  # pages of a hundred updates read at most
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
+
+
+def github_repo(repo: Path) -> str:
+    """owner/name of the checkout's origin when that is on GitHub, '' otherwise."""
+    url = git(repo, "remote", "get-url", "origin").stdout.strip()
+    m = re.match(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else ""
+
+
+def default_branch(repo: Path) -> str:
+    """The branch origin/HEAD names (a scan reads the repository at origin/HEAD, or at origin/main), else main."""
+    ref = git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+    return ref.split("/", 1)[1] if "/" in ref else "main"
+
+
+def when(stamp: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def landed_since(repo: Path, days: int, branch: str = "", now: dt.datetime | None = None, listing=None) -> tuple[list[str], str]:
+    """(the revisions for git log, what they are in words) of the commits the branch got in the last `days` days: those
+    after the commit it was at before its first update of those days, by GitHub's record of its updates. NoRecord
+    when that cannot be established: nothing is guessed from the dates of the commits."""
+    full = github_repo(repo)
+    if not full:
+        raise NoRecord("the checkout's origin is not a repository on GitHub, and nothing else records when its branch got a "
+                       "commit: give --since (the commits made since a time) or --range")
+    periods = [name for most, name in PERIODS if days <= most]
+    if not periods:
+        raise NoRecord("GitHub lists a branch's updates for a year at most: --days %d is more" % days)
+    branch = branch or default_branch(repo)
+    then = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=days)
+    said = then.strftime("%Y-%m-%dT%H:%M:%SZ")
+    first, reached = None, False  # the first update of those days (they come newest first); whether all of them were read
+    pages = (listing or gh.follow)(f"/repos/{full}/activity", {"ref": f"refs/heads/{branch}", "time_period": periods[0], "per_page": 100},
+                                   UPDATE_PAGES)
+    for page, more in pages:
+        if not isinstance(page, list) or not all(isinstance(u, dict) and u.get("timestamp") and u.get("before") for u in page):
+            raise NoRecord(f"GitHub gave no list of the updates of {branch} in {full}")
+        for update in page:
+            if when(update["timestamp"]) < then:
+                reached = True
+                break
+            first = update
+        if reached or not more:
+            reached = True
+            break
+    if not reached:
+        raise NoRecord(f"{branch} of {full} has more updates in the last {days} days than the {UPDATE_PAGES * 100} that are read")
+    if first is None:
+        return ["HEAD..HEAD"], f"the last {days} days: {branch} of {full} got nothing since {said}"
+    base = first["before"]
+    if not base.strip("0"):  # the branch itself is of those days: all it has
+        return ["HEAD"], f"the last {days} days: {branch} of {full} was created in them ({first['timestamp']}), with all it has"
+    if git(repo, "cat-file", "-e", base + "^{commit}").returncode:
+        cut = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+        raise NoRecord(f"this checkout lacks commit {base[:12]}, which {branch} of {full} was at before {first['timestamp']}: "
+                       + ("its history is cut short (a shallow clone); fetch it whole" if cut else "fetch origin"))
+    return [f"{base}..HEAD"], (f"the last {days} days: what {branch} of {full} got after {base[:12]}, where it was before its first "
+                               f"update since {said}")
 
 
 def git_log(repo: Path, rev: list[str], paths: list[str]) -> str:
@@ -178,9 +245,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo-dir", required=True, type=Path)
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--days", type=int, help="the commits the branch got in the last N days, whenever they were made (a scan: 7)")
+    g.add_argument("--days", type=int, help="the commits the branch got in the last N days, whenever they were made, by "
+                   "GitHub's record of its updates (a scan: 7)")
     g.add_argument("--since", help="date (YYYY-MM-DD) or any git --since value: the commits made since")
     g.add_argument("--range", help="revision range, e.g. <last-scan-sha>..origin/main")
+    ap.add_argument("--branch", default="", help="with --days: the branch whose updates are read (default: origin's HEAD, else main)")
     ap.add_argument("--paths", nargs="*", default=["python/"], help="pathspecs to scan (default python/)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--md")
@@ -188,8 +257,13 @@ def main() -> int:
 
     if a.days is not None and a.days < 1:
         ap.error("--days takes a number of days, 1 or more")
-    rev, said = ([a.range], a.range) if a.range else ([f"--since={a.since}"], f"since {a.since}") if a.since \
-        else landed_since(a.repo_dir, a.days)
+    try:
+        rev, said = ([a.range], a.range) if a.range else ([f"--since={a.since}"], f"since {a.since}") if a.since \
+            else landed_since(a.repo_dir, a.days, a.branch)
+    except (NoRecord, urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        # Not collected: what the branch got in those days is not known, and a list by the commits' dates would pass for it.
+        print(f"[scan_upstream] what the branch got in the last {a.days} days cannot be established: {e}", file=sys.stderr)
+        return 1
     commits = parse_log(git_log(a.repo_dir, rev, a.paths))
     res = {"generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
            "repo_dir": str(a.repo_dir), "range": said,

@@ -23,10 +23,12 @@ and where the first is shared the second takes its place (the director shares it
 collects (the fetch of step 2, every script of step 3 with the clone or fetch of each of
 `upstream_repos`, and `refresh` in step 4) through `python3 <inferpilot_dir>/scripts/retry.py
 --name <step> --log RUN_DIR/collect.log -- <the command>`: it says a failure in the log and on
-stderr and runs the command again, three more times at most. A step ends well with exit 0 and in no
+stderr and runs the command again, three more times at most (an attempt still running after half an
+hour is stopped, and has failed). A step ends well with exit 0 and in no
 other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub gave a
-part of a search or of a run's jobs, and `model_support.py refresh` where it could not read all the
-dashboard needs. When a step still fails after its retries, collect no further: `failed` is the
+part of a search or of a run's jobs, or a failing job's log or a tracker's state could not be read,
+`scan_upstream.py` with exit 1 where what main got in those days cannot be established, and
+`model_support.py refresh` with exit 4 where it could not read all the dashboard needs. When a step still fails after its retries, collect no further: `failed` is the
 last line `retry.py` wrote (which step, after how many retries, and why), `collected` names the
 steps that did end well, and you do step 6 and return. The run ends there with that error. Nothing
 is written from a part of what the scan set out to read, and nothing is passed over in silence.
@@ -57,8 +59,10 @@ is written from a part of what the scan set out to read, and nothing is passed o
      it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that
      cite it: say in its `evidence` that a linked pull request may be missing.
    - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --days 7 --out
-     RUN_DIR/upstream.json` — what main got in the last 7 days, whenever it was made: merged PRs,
-     CUDA-first features and new CUDA-only gates. For each of `upstream_repos`, keep a blobless clone
+     RUN_DIR/upstream.json` — what main got in the last 7 days, whenever it was made, by GitHub's
+     record of the branch's updates (exit 1 where that cannot be read, or the clone lacks the commit
+     the week starts at): merged PRs, CUDA-first features and new CUDA-only gates. For each of
+     `upstream_repos`, keep a blobless clone
      at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>` when missing, else `git
      fetch origin`), check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json` the
      same way. `upstream` is collected when the framework's scan and each of these ended well.
@@ -66,9 +70,10 @@ is written from a part of what the scan set out to read, and nothing is passed o
      — gates a new architecture (e.g. gfx1250) must be re-checked against.
    - `perf`: `python3 <inferpilot_dir>/scripts/audit_host_syncs.py <attention backends and model runner under <main>> --out RUN_DIR/syncs.json`
      — leads only; a profile must confirm them.
-   - always: `python3 <inferpilot_dir>/scripts/check_framework_skills.py --framework-dir <main> --out RUN_DIR/skills.json`
-     — framework skills that InferPilot's index names but the framework dropped, and new ones it does not
-     name yet; the report lists them for the curator, they are not tasks.
+   - always: `python3 <inferpilot_dir>/scripts/check_framework_skills.py --framework-dir <main> --out
+     RUN_DIR/skills.json --report` — framework skills that InferPilot's index names but the framework
+     dropped, and new ones it does not name yet; the report lists them for the curator, they are not
+     tasks. (`--report`: what it finds is its result, and it ends with exit 0 whatever that is.)
 4. **Model support dashboard** (step `dashboard`), in every scan (`knowledge/model_support.md`): which
    sglang features each roadmap model supports, on NVIDIA and on AMD, which every daily report
    carries. `python3 <inferpilot_dir>/scripts/model_support.py refresh --repo-dir <main> --out

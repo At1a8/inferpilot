@@ -21,11 +21,13 @@ JSON, is reported as not read, never taken for entries.
   scan_ci.py --tracker 45847 --out ci.json
   scan_ci.py --file body.md --out ci.json         # offline: a saved issue body
 
-The open trackers are found by a search, which GitHub may answer in part (`incomplete_results`, or fewer items
-than it counts), and a run's jobs come a hundred at a time, of which GitHub may give fewer than it counts. What
-was not read whole is then listed under `incomplete`, with what was read all the same, and the scan ends with
-exit 4: the trackers or the jobs it read are a part of them. A tracker named by its number is read without a
-search.
+A scan (the first two forms) takes what this writes for the AMD CI as it is, so what could not be read whole is
+listed under `incomplete`, with what was read all the same, and the script then ends with exit 4: the search
+for the open trackers, where GitHub answered it in part (`incomplete_results`, or fewer items than it counts);
+a run's jobs, which come a hundred at a time, where it gave fewer than it counts; a workflow that has no
+completed run on main among its last ones; the log of a failing job that could not be read (not with --no-logs,
+which asks for none); and a tracker whose state is in no form this script reads. A tracker named by its number
+(--tracker) or given as a file is what the caller asked for, read or not: `unread` says so, and the exit code is 0.
 """
 from __future__ import annotations
 
@@ -421,15 +423,25 @@ def main() -> int:
             print(f"[scan_ci] #{it.get('number')}: NOT READ: {tracker['unread']}", file=sys.stderr)
         result["trackers"].append(tracker)
         print(f"[scan_ci] #{it.get('number')}: {len(entries)} tests, {len(clusters)} clusters ({form})", file=sys.stderr)
-    # The Failure Trackers are found by a search, and a run's jobs are read page by page: GitHub may give a part
-    # of either. What was read is written, and is not taken for all of it (exit 4).
+    # What a scan takes for the AMD CI as it is, and what of it could not be read whole: the search for the trackers
+    # and the jobs of a run, of which GitHub may give a part; a workflow without a completed run on main; the log
+    # of a failing job, which holds its failed tests and first errors; a tracker's state in a form that is not
+    # read. What was read is written, and is not taken for all of it (exit 4). One tracker that the caller named,
+    # or a file, is read or not, and says so itself (`unread`).
     result["incomplete"] = list(gh.INCOMPLETE)
+    if not (a.file or a.tracker):
+        if "main" in result:
+            ran = {w["file"] for w in result["main"]["workflows"]}
+            result["incomplete"] += [f"the runs of {wf}: no completed run on main" for wf in (a.workflow or MAIN_WORKFLOWS) if wf not in ran]
+            if not a.no_logs:
+                result["incomplete"] += [f"the log of {f['job']}: {f['log_error']}" for f in result["main"]["failures"] if f.get("log_error")]
+        result["incomplete"] += [f"the state of tracker #{t['number']}: {t['unread']}" for t in result["trackers"] if t.get("unread")]
     Path(a.out).write_text(json.dumps(result, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(result))
     if result["incomplete"]:
-        print(f"[scan_ci] NOT COMPLETE: GitHub did not give all there is of {'; '.join(result['incomplete'])} (`incomplete` in "
-              f"{a.out}): the trackers or the jobs read are a part of them (exit 4)", file=sys.stderr)
+        print(f"[scan_ci] NOT COMPLETE: not read whole: {'; '.join(result['incomplete'])} (`incomplete` in {a.out}): what is written "
+              "is a part of the AMD CI as it is (exit 4)", file=sys.stderr)
         return 4
     return 0
 

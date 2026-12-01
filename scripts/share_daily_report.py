@@ -127,9 +127,10 @@ def kept(theirs: str, body: str, date: str) -> dict:
 
 
 def the_days(issue: dict, date: str) -> bool:
-    """Whether an issue read by its number is that day's report still: titled with the day, and its text marked as
-    a report. Whoever can write to the repository can retitle it for another day, or put another text there: it
-    is then not the place of this report, whatever it was when the reports were looked through."""
+    """Whether an issue read by its number is that day's report still: titled as the day's report, that title and
+    no other one with the day in it, and its text marked as a report. Whoever can write to the repository can
+    retitle it, for another day or for another use, or put another text there: it is then not the place of this
+    report, whatever it was when the reports were looked through."""
     return daily_report.report_date(issue) == date and daily_report.MARKER in (issue.get("body") or "")
 
 

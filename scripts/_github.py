@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -25,6 +26,11 @@ def search_pause() -> float:
 
 
 def request(url: str, retries: int = 6) -> object:
+    return answer(url, retries)[0]
+
+
+def answer(url: str, retries: int = 6) -> tuple:
+    """(what GitHub answers a URL with, the headers of its answer), after the waits a rate limit asks for."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "inferpilot-scan"}
     tok = _token()
     if tok:
@@ -33,7 +39,7 @@ def request(url: str, retries: int = 6) -> object:
         req = urllib.request.Request(url, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=40) as resp:
-                return json.load(resp)
+                return json.load(resp), resp.headers
         except urllib.error.HTTPError as e:
             if e.code in (403, 429) and attempt < retries - 1:
                 wait = 15 * (attempt + 1)
@@ -81,6 +87,19 @@ def get(path: str, params: dict | None = None) -> object:
     if params:
         url += "?" + urllib.parse.urlencode(params)
     return request(url)
+
+
+def follow(path: str, params: dict | None = None, max_pages: int = 50):
+    """The pages of a listing that GitHub pages by a cursor, not by a number: each as (the page, whether another
+    follows it), `max_pages` of them at most. The next page's address is in the answer's Link header."""
+    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    for _ in range(max_pages):
+        page, headers = answer(url)
+        nxt = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
+        yield page, bool(nxt)
+        if not nxt:
+            return
+        url = nxt.group(1)
 
 
 def paginate(path: str, params: dict | None = None, max_pages: int = 20) -> list:

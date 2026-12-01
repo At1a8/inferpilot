@@ -210,15 +210,22 @@ def get(path: str):
         return json.load(r)
 
 
+# The title a report's issue has (title): that and nothing else. A date somewhere in another title ("Incident notes
+# 2026-11-23") makes an issue no report of that day, whatever marker its text carries: such an issue is neither
+# found as a day's report nor written to.
+TITLE = re.compile(r"InferPilot daily report (\d{4}-\d{2}-\d{2})")
+
+
 def report_date(issue: dict) -> str:
-    m = re.search(r"(\d{4}-\d{2}-\d{2})", issue.get("title", ""))
+    """The day an issue is the report of, by its title; '' when its title is not a report's."""
+    m = TITLE.fullmatch((issue.get("title") or "").strip())
     return m.group(1) if m else ""
 
 
 # A report's header says when its scan started, in the first cell of its table: | 2026-11-30 09:17:06 | ... |
 # To the second, as RUN_DIR's name has it: two scans of a day are told apart by it. A report from before the
 # scans stopped looking back gave a window there, which ended with that time: | 2026-11-23 → 2026-11-30 09:17 | ... |
-SCANNED = re.compile(r"^\|\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s*\|", re.M)
+SCANNED = re.compile(r"^\|\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:Z| ?UTC)?\s*\|", re.M)
 WINDOW_END = re.compile(r"→\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(?![:\d])")
 
 

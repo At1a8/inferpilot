@@ -76,6 +76,25 @@ class CheckFrameworkSkillsTest(unittest.TestCase):
             self.assertEqual(r["missing"], ["gone-skill"])
             self.assertEqual(r["unindexed"], ["new-skill", "sglang-diffusion-add-model"])
             self.assertEqual(r["present"], 5)
+            # A check for whoever keeps the index ends with 1 when a named skill is missing. For a scan the drift
+            # is a result it collects: a step that does not end with 0 is run again and then ends the scan, which a
+            # finding must not do. What cannot be read is an error either way.
+            index, out = Path(d, "skills.md"), Path(d, "drift.json")
+            index.write_text(self.INDEX)
+
+            def run(*args):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                    return check_framework_skills.main(["--framework-dir", d, "--index", str(index), "--out", str(out), *args]), err.getvalue()
+
+            self.assertEqual(run()[0], 1)
+            self.assertEqual((run("--report")[0], json.loads(out.read_text())["missing"]), (0, ["gone-skill"]))
+            index.write_text(self.INDEX.replace("`gone-skill`", "`new-skill`"))
+            self.assertEqual((run()[0], run("--report")[0]), (0, 0), "nothing missing")
+            for flags in ((), ("--report",)):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(check_framework_skills.main(["--framework-dir", str(Path(d, "gone")), "--index", str(index), *flags]), 2)
+                    self.assertEqual(check_framework_skills.main(["--framework-dir", d, "--index", str(Path(d, "no_index.md")), *flags]), 2)
+                self.assertIn("is no directory", err.getvalue())
 
 
 class FindSkillTest(unittest.TestCase):
@@ -846,6 +865,14 @@ class DailyReportTest(unittest.TestCase):
         # An issue that carries the marker under a title without a date is no report of an earlier day.
         with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": "notes on the report"}]):
             self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-23"), {})
+        # Nor is one under another title that has a day in it: a report's issue has the report's title, and no other.
+        for title in ("Incident notes 2026-11-21", "InferPilot daily report 2026-11-21 (old)", "Re: InferPilot daily report 2026-11-21",
+                      "InferPilot daily report 2026-11-2", "inferpilot daily report 2026-11-21"):
+            with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": title}, older]):
+                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 6, title)
+        with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": " InferPilot daily report 2026-11-21 "}]):
+            self.assertEqual(daily_report.latest("At1a8/inferpilot")["date"], "2026-11-21", "the title as GitHub may give it, with a space around")
+        self.assertEqual(daily_report.report_date({"title": daily_report.title("2026-11-21")}), "2026-11-21", "the title the script gives")
         # The commands look for no earlier day: no scan asks for one.
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             daily_report.main(["latest", "--repo", "At1a8/inferpilot", "--before", "2026-11-23"])
@@ -860,7 +887,8 @@ class DailyReportTest(unittest.TestCase):
         scanned = "| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| %s | `image` | ci, issues, upstream |\n"
         report = daily_report.MARKER + "\n# InferPilot daily report 2026-11-22 — sglang main `abc`\n\n" + scanned % "2026-11-22 23:00:50"
         self.assertEqual(daily_report.scan_time(report, "2026-11-22", now), "2026-11-22T23:00:50Z")
-        self.assertEqual(daily_report.scan_time(scanned % "2026-11-22T23:00:50", "2026-11-22", now), "2026-11-22T23:00:50Z")
+        for written in ("2026-11-22T23:00:50", "2026-11-22T23:00:50Z", "2026-11-22 23:00:50 UTC", "2026-11-22 23:00:50UTC"):
+            self.assertEqual(daily_report.scan_time(scanned % written, "2026-11-22", now), "2026-11-22T23:00:50Z", written)
         for text, why in ((scanned % "2026-11-22 23:00:50", "of another day than the report's"), (scanned % "2026-11-23 10:00:00", "not come yet"),
                           (scanned % "2026-11-22", "no time"), (scanned % "2026-11-22 23:00", "no second"),
                           (scanned % "2026-11-22 25:00:00", "no time of a day"), (scanned % "about 2026-11-23 08:00:00", "not the cell's own"),
@@ -1266,7 +1294,9 @@ class ShareDailyReportTest(unittest.TestCase):
         this report's place."""
         day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
         other_day, other_text = {"title": daily_report.title("2026-11-24")}, {"body": "Notes of a meeting, put here by hand."}
-        for becomes in (other_day, other_text, {"title": "Weekly notes"}):
+        # (a title of another use is no report's because the day is still in it, nor is the report's title with more after it)
+        for becomes in (other_day, other_text, {"title": "Weekly notes"}, {"title": "Incident notes 2026-11-23"},
+                        {"title": "InferPilot daily report 2026-11-23, superseded"}, {"title": "Old: InferPilot daily report 2026-11-23"}):
             rc, out, err, posted = self.share(shared=day, becomes=becomes)
             self.assertEqual((rc, out, self.updated, posted), (1, "", [], []), becomes)
             self.assertIn("not shared; %s is no longer the report of 2026-11-23: it was retitled, or its text has lost the report's "
@@ -1391,7 +1421,8 @@ class ShareDailyReportTest(unittest.TestCase):
         self.assertEqual((rc, json.loads(out)["action"], "would" in out, self.updated), (0, "newer", False, []))
         rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], others=[self.REPORT])
         self.assertEqual((rc, json.loads(out)["action"], "would" in out), (0, "exists", False))
-        for becomes in ({"title": daily_report.title("2026-11-24")}, {"body": "Notes of a meeting, put here by hand."}):
+        for becomes in ({"title": daily_report.title("2026-11-24")}, {"body": "Notes of a meeting, put here by hand."},
+                        {"title": "Incident notes 2026-11-23"}):
             rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], becomes=becomes)
             self.assertEqual((rc, out, self.updated), (1, "", []), becomes)
             self.assertIn("%s is no longer the report of 2026-11-23" % day["url"], err)
@@ -2596,11 +2627,26 @@ class ModelSupportTest(unittest.TestCase):
             run("rm", "-q", "python/pyproject_other.toml")
             run("commit", "-q", "-m", "[Chore] deps: move the pins")
             gone, s5 = model_support.start(store, "# r\n\n%s\n" % block)
-            model_support.find_leads(gone, s5, repo_dir=d, github=False)
+            read_at, read_up_to = gone.as_of.get("commits_at"), gone.as_of["commits"].get("o/fw")
+            model_support.find_leads(gone, s5, repo_dir=d, github=False, at="2026-12-01T00:00:00Z")
             self.assertEqual((gone.as_of["commits"]["o/mono"], [n for n in s5["notes"] if "could not be read" in n]),
                              ("c" * 40, ["Where main pins o/mono could not be read (python/pyproject_other.toml, as `pins` in the table has it): "
                                          "the cells of the features kept there are as of cccccccccc, and whether main still pins that commit "
                                          "is to check."]))
+            # Nor was the checkout then read for all the dashboard needs: what the plugin got or lost is not looked
+            # at. The commits stay as of where they were read before, which is what a scan's refresh ends with exit 4
+            # for, where a pin that was read moves them on.
+            self.assertEqual((gone.as_of.get("commits_at"), gone.as_of["commits"].get("o/fw")), (read_at, read_up_to))
+            self.assertEqual(back.as_of.get("commits_at") == read_at, False, "a pin that was read: the commits are as of this reading")
+            store_file, state_file = Path(d, "store.json"), Path(d, "model_support.json")
+            store_file.write_text(json.dumps(pinned), encoding="utf-8")
+            with mock.patch.object(model_support, "get_pull", side_effect=self.github({n: self.pull(n) for n in (14, 20, 21)} | {13: self.pull(13, "closed")})), \
+                    mock.patch.object(model_support, "opened_since", return_value=([], True)), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                rc = model_support.main(["refresh", "--store", str(store_file), "--repo-dir", d, "--out", str(state_file)])
+            self.assertEqual(rc, 4, err.getvalue())
+            self.assertIn("NOT COMPLETE: The framework's checkout could not be read for all the dashboard needs", err.getvalue())
+            self.assertIn("Where main pins o/mono could not be read", err.getvalue())
         # A pull request of that repository that merges is not in the commit main pins by merging: it counts as in a
         # pull request until a reader, who has the pin to read, writes it as there.
         dash, state = model_support.start(model_support.Dashboard({**pinned, "cells": {**pinned["cells"], "glm": {
@@ -5043,7 +5089,7 @@ class RetryTest(unittest.TestCase):
         """(exit code, the times the step ran, the log's lines without their times, what retry said on stderr)"""
         with tempfile.TemporaryDirectory() as tmp:
             runs, log = Path(tmp) / "runs", Path(tmp) / "collect.log"
-            with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry.time, "sleep") as sleep:
+            with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest") as sleep:
                 rc = retry.main(["--name", "issues", "--log", str(log), *args, "--", sys.executable, "-c", self.STEP, str(runs), str(good)])
             lines = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
             self.assertTrue(all(re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z ", line) for line in log.read_text().splitlines()))
@@ -5081,16 +5127,33 @@ class RetryTest(unittest.TestCase):
         self.assertIn("retry: ci: collected on retry 1", done.stderr)
 
     def test_a_step_that_cannot_run_has_failed(self):
-        with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry.time, "sleep"):
+        with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest"):
             rc = retry.main(["--name", "upstream", "--retries", "1", "--", "/no/such/command"])
         self.assertEqual(rc, 127)
         self.assertIn("upstream: not collected after 1 retry (exit 127: cannot be started: ", err.getvalue())
-        with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry.time, "sleep"):
+        with redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest"):
             rc = retry.main(["--name", "dashboard", "--retries", "0", "--", sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"])
         self.assertEqual(rc, 1, "one a signal ended has no exit code of its own")
         self.assertIn("dashboard: not collected after 0 retries (exit -9: it said nothing on stderr)", err.getvalue())
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             retry.main(["--name", "ci", "--"])
+
+    def test_a_step_that_hangs_is_stopped_and_has_failed(self):
+        """A fetch that never answers ends neither well nor badly: an attempt that runs longer than it may is
+        stopped, said, and run again like one that failed."""
+        hang = [sys.executable, "-c", "import sys, time; print('fetching', file=sys.stderr, flush=True); time.sleep(15)"]
+        started = time.monotonic()
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()) as err, mock.patch.object(retry, "rest"):
+            log = Path(tmp) / "collect.log"
+            rc = retry.main(["--name", "main", "--log", str(log), "--retries", "1", "--timeout", "0.5", "--", *hang])
+            lines = [line.split(" ", 1)[1] for line in log.read_text().splitlines()]
+        self.assertLess(time.monotonic() - started, 20, "each attempt is stopped after its time")
+        self.assertEqual((rc, lines), (124, ["main: attempt 1 failed (exit 124: stopped: still running after 0.5 s); retry 1 of 1 in 20 s",
+                                             "main: not collected after 1 retry (exit 124: stopped: still running after 0.5 s)"]))
+        # (one that ends in time is not touched, and no limit is no limit)
+        quick = [sys.executable, "-c", "pass"]
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual((retry.main(["--name", "ci", "--timeout", "30", "--", *quick]), retry.main(["--name", "ci", "--timeout", "0", "--", *quick])), (0, 0))
 
 
 class ScanCiTest(unittest.TestCase):
@@ -5105,6 +5168,56 @@ class ScanCiTest(unittest.TestCase):
 
     def body(self, state):
         return "## Tracker\nsome table\n<!-- ci-failure-tracker-state: " + json.dumps(state) + " -->\ntrailing text"
+
+    @staticmethod
+    def green(failures=(), workflows=None):
+        """main as scan_ci.main_status gives it: every AMD workflow with a latest run, and the jobs failing in them."""
+        return {"workflows": [{"file": wf, "name": wf, "conclusion": "success", "failed_jobs": 0, "run_at": "2026-11-23T00:00:00Z",
+                               "head_sha": "a" * 12, "run_url": "https://github.com/r/1"}
+                              for wf in (scan_ci.MAIN_WORKFLOWS if workflows is None else workflows)], "failures": list(failures)}
+
+    def test_what_a_scan_could_not_read_of_the_ci_is_not_the_ci_as_it_is(self):
+        """A scan takes what scan_ci.py writes for the AMD CI as it is, and writes a report of it. A failing job whose
+        log could not be read has no failed tests and no first error, a tracker whose state is in no form the script
+        reads has no clusters, and a workflow without a run is not there at all: each is written as far as it was
+        read, is listed, and ends the scan's form of the command with exit 4. A tracker the caller named, or a file,
+        is read or not, and says so itself."""
+        gh = scan_ci.gh
+        tracker = {"number": 45847, "title": "[Failure Tracker] PR Test (AMD)", "state": "open", "updated_at": "2026-11-23T00:00:00Z",
+                   "body": self.body(self.ENTRIES)}
+        other_form = {**tracker, "number": 45848, "body": self.body({"version": 4, "tests": []})}
+        failing = {"workflow": "Nightly Test (AMD)", "job": "acc-qwen", "job_url": "https://github.com/j", "failed_steps": ["Accuracy"],
+                   "latest": None, "failing_since": {"run_at": "2026-11-06T21:04:00Z"}, "consecutive_failures": 2, "last_success": None,
+                   "history_checked": 5}
+        unread_log = {**failing, "log_error": "HTTP Error 403: Forbidden"}
+
+        def scan(status, found, *args):
+            with tempfile.TemporaryDirectory() as tmp:
+                res = Path(tmp) / "ci.json"
+                with mock.patch.object(scan_ci, "trackers", return_value=found), mock.patch.object(scan_ci, "main_status", return_value=status), \
+                        mock.patch.object(gh, "INCOMPLETE", []), mock.patch.object(sys, "argv", ["scan_ci.py", "--out", str(res), *args]), \
+                        redirect_stderr(io.StringIO()) as err:
+                    rc = scan_ci.main()
+                return rc, json.loads(res.read_text())["incomplete"], err.getvalue()
+
+        self.assertEqual(scan(self.green([failing]), [tracker])[:2], (0, []), "all of it read")
+        rc, incomplete, said = scan(self.green([unread_log]), [tracker])
+        self.assertEqual((rc, incomplete), (4, ["the log of acc-qwen: HTTP Error 403: Forbidden"]))
+        self.assertIn("[scan_ci] NOT COMPLETE: not read whole: the log of acc-qwen: HTTP Error 403: Forbidden", said)
+        # (asked for no logs, none is missing)
+        self.assertEqual(scan(self.green([unread_log]), [tracker], "--no-logs")[:2], (0, []))
+        rc, incomplete, said = scan(self.green(), [tracker, other_form])
+        self.assertEqual(rc, 4)
+        self.assertRegex(incomplete[0], r"^the state of tracker #45848: the tracker's state is in a form scan_ci.py does not read \(version 4")
+        # a workflow of the list without a completed run on main is not in what was written
+        first, rest = scan_ci.MAIN_WORKFLOWS[0], list(scan_ci.MAIN_WORKFLOWS[1:])
+        self.assertEqual(scan(self.green(workflows=rest), [tracker])[:2], (4, ["the runs of %s: no completed run on main" % first]))
+        self.assertEqual(scan(self.green(workflows=[]), [tracker], "--workflow", "one.yml")[:2], (4, ["the runs of one.yml: no completed run on main"]))
+        # (the trackers alone: main is not read, and is not missed)
+        self.assertEqual(scan(self.green(workflows=[]), [tracker], "--no-main")[:2], (0, []))
+        self.assertEqual(scan(self.green(workflows=[]), [other_form], "--no-main")[0], 4)
+        # One tracker by its number, as a ci task reads it, and a file: read or not, the exit code is 0.
+        self.assertEqual(scan(self.green(), [other_form], "--tracker", "45848")[:2], (0, []))
 
     def test_parse_state_direct_and_wrapped(self):
         self.assertEqual(scan_ci.parse_state(self.body(self.ENTRIES)), self.ENTRIES)
@@ -5332,7 +5445,7 @@ class ScanCiTest(unittest.TestCase):
             res = Path(tmp) / "ci.json"
             for part, want in ((True, 4), (False, 0)):
                 with mock.patch.object(gh, "get", return_value=searched(part)) as get, mock.patch.object(gh.time, "sleep"), \
-                        mock.patch.object(gh, "INCOMPLETE", []), mock.patch.object(scan_ci, "main_status", return_value={"workflows": [], "failures": []}), \
+                        mock.patch.object(gh, "INCOMPLETE", []), mock.patch.object(scan_ci, "main_status", return_value=self.green()), \
                         mock.patch.object(sys, "argv", ["scan_ci.py", "--out", str(res)]), redirect_stderr(io.StringIO()) as err:
                     self.assertEqual(scan_ci.main(), want)
                 wrote = json.loads(res.read_text())
@@ -5418,7 +5531,7 @@ class ScanCiTest(unittest.TestCase):
                     redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(scan_ci.main(), 4)
             self.assertEqual(json.loads(res.read_text())["incomplete"], ["the jobs of run 8: 100 of 150"])
-            self.assertIn("NOT COMPLETE: GitHub did not give all there is of the jobs of run 8: 100 of 150", err.getvalue())
+            self.assertIn("NOT COMPLETE: not read whole: the jobs of run 8: 100 of 150", err.getvalue())
 
 
 class ScanIssuesTest(unittest.TestCase):
@@ -5711,64 +5824,121 @@ class ScanUpstreamTest(unittest.TestCase):
 
     def test_a_scan_takes_what_main_got_in_the_last_days_whenever_it_was_made(self):
         """A scan looks at the upstream changes of the last 7 days: what main got in them. `git log --since` gives
-        what was made in them, and a commit made earlier and merged in those days, without being written again, is
-        one main got. --days starts at main as it was that many days ago, along its first parents."""
+        what was made in them, and no date in the history says when a commit reached a branch: one made earlier
+        that main got in those days as it was, by a merge or by being moved forward to it, is one main got. GitHub
+        records the branch's updates, each with the commit before it: the range starts where main was before the
+        first update of those days. Where that cannot be established, nothing is guessed from the dates."""
         import datetime
         now = datetime.datetime.now(datetime.timezone.utc)
 
         def ago(days):
-            return (now - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+            return (now - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        def git(repo, *args, date):
-            env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+        def git(repo, *args, days=0):
+            env = {**os.environ, "GIT_AUTHOR_DATE": ago(days), "GIT_COMMITTER_DATE": ago(days), "GIT_CONFIG_GLOBAL": os.devnull,
+                   "GIT_CONFIG_SYSTEM": os.devnull}
             return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
                                    *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
 
         def commit(repo, path, subject, days):
             (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text("x = 1\n")
-            git(repo, "add", "-A", date=ago(days))
-            git(repo, "commit", "-q", "-m", subject, date=ago(days))
-            return git(repo, "rev-parse", "HEAD", date=ago(days))
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", subject, days=days)
+            return git(repo, "rev-parse", "HEAD")
 
-        def scan(repo, *args):
-            out = repo.parent / "upstream.json"
+        def scan(repo, updates, *args, want=0):
+            """(the scan's output, what it said, what GitHub was asked): `updates` are the pages GitHub gives, or what
+            asking it raises."""
+            out, asked = repo.parent / "upstream.json", []
+
+            def listing(path, params, max_pages):
+                asked.append((path, params))
+                if isinstance(updates, Exception):
+                    raise updates
+                yield from updates[:max_pages]
+
+            out.unlink(missing_ok=True)
             with mock.patch.object(sys, "argv", ["scan_upstream.py", "--repo-dir", str(repo), "--out", str(out), *args]), \
-                    redirect_stderr(io.StringIO()):
-                self.assertEqual(scan_upstream.main(), 0)
-            return json.loads(out.read_text())
+                    mock.patch.object(scan_upstream.gh, "follow", side_effect=listing), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(scan_upstream.main(), want, err.getvalue())
+            return (json.loads(out.read_text()) if out.exists() else None), err.getvalue(), asked
+
+        def update(days, before, after, kind="pr_merge"):
+            return {"timestamp": ago(days), "activity_type": kind, "before": before, "after": after, "ref": "refs/heads/main"}
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             repo.mkdir()
-            git(repo, "init", "-q", "-b", "main", date=ago(20))
-            commit(repo, "python/a.py", "[Fix] a guard (#1)", 20)
-            # made on a branch 8 days ago, after main's last commit of that time, and merged 3 days ago as it was
-            git(repo, "checkout", "-q", "-b", "feature", date=ago(8))
-            commit(repo, "python/sglang/srt/models/glm6.py", "[Feat] Support GLM-6 (#2)", 8)
-            git(repo, "checkout", "-q", "main", date=ago(9))
-            then = commit(repo, "python/b.py", "[Fix] another guard (#3)", 9)   # main's head a week ago
-            commit(repo, "python/c.py", "[Fix] a third guard (#4)", 5)
-            git(repo, "merge", "-q", "--no-ff", "-m", "Merge the feature", "feature", date=ago(3))
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "remote", "add", "origin", "https://github.com/o/fw.git")
+            start = commit(repo, "python/a.py", "[Fix] a guard (#1)", 20)
+            # two commits made on a branch 12 and 10 days ago; main was moved forward to them 3 days ago, as they were
+            commit(repo, "python/sglang/srt/models/glm6.py", "[Feat] Support GLM-6 (#2)", 12)
+            moved = commit(repo, "python/b.py", "[Fix] another guard (#3)", 10)
+            head = commit(repo, "python/c.py", "[Fix] a third guard (#4)", 1)   # and a pull request merged yesterday
+            week = [([update(1, moved, head), update(3, start, moved, "push"), update(9, "f" * 40, start)], False)]
 
-            by_date = scan(repo, "--since", ago(7))
-            self.assertEqual((by_date["commits_scanned"], [c["pr"] for c in by_date["candidates"]]), (1, []),
-                             "by the day it was made, the commit merged three days ago is not of the last seven")
-            week = scan(repo, "--days", "7")
-            self.assertEqual((week["commits_scanned"], [(c["pr"], c["kinds"]) for c in week["candidates"]]), (2, [(2, ["new_model"])]),
-                             "what main got in the last seven days: the commit made five days ago, and the one merged three days ago, which "
-                             "is older than main's head of a week ago and was no part of main then")
-            self.assertRegex(week["range"], r"^the last 7 days: what the branch got after %s, its head at \d{4}-\d{2}-\d{2}T" % then[:12])
-            self.assertEqual(scan(repo, "--days", "4")["commits_scanned"], 1, "after main as it was four days ago: the merged commit alone")
-            self.assertEqual(scan(repo, "--days", "1")["commits_scanned"], 0, "nothing reached main since yesterday")
-            # A history that does not go back that far: the commits of those days by their own dates, and said so.
-            month = scan(repo, "--days", "30")
-            self.assertEqual(month["commits_scanned"], 4)
-            self.assertRegex(month["range"], r"^since \d{4}-\d{2}-\d{2}T[\d:]+Z by the commits' own dates: the history has no commit that old$")
+            by_date, said, asked = scan(repo, week, "--since", ago(7))
+            self.assertEqual((by_date["commits_scanned"], asked), (1, []), "by the day it was made, only yesterday's commit is of the last seven")
+            got, said, asked = scan(repo, week, "--days", "7")
+            self.assertEqual((got["commits_scanned"], [(c["pr"], c["kinds"]) for c in got["candidates"]]), (3, [(2, ["new_model"])]),
+                             "what main got in the last seven days: the two commits it was moved forward to, and yesterday's")
+            self.assertRegex(got["range"], r"^the last 7 days: what main of o/fw got after %s, where it was before its first update since \d{4}-" % start[:12])
+            self.assertEqual(asked, [("/repos/o/fw/activity", {"ref": "refs/heads/main", "time_period": "week", "per_page": 100})])
+            # (an update before those days is not of them, whatever commit it names; and the days asked for are the days read)
+            self.assertEqual(scan(repo, week, "--days", "2")[0]["commits_scanned"], 1, "after main as it was two days ago: yesterday's alone")
+            for days, period in ((1, "day"), (2, "week"), (8, "month"), (31, "quarter"), (91, "year")):
+                self.assertEqual(scan(repo, [([], False)], "--days", str(days))[2][0][1]["time_period"], period, days)
+            self.assertEqual(scan(repo, week, "--days", "7", "--branch", "release")[2][0][1]["ref"], "refs/heads/release")
+            # Nothing reached main in those days: nothing to list, which is an answer.
+            quiet, said, asked = scan(repo, [([update(9, "f" * 40, start)], False)], "--days", "7")
+            self.assertEqual(quiet["commits_scanned"], 0)
+            self.assertRegex(quiet["range"], r"^the last 7 days: main of o/fw got nothing since \d{4}-\d{2}-\d{2}T[\d:]+Z$")
+            self.assertEqual(scan(repo, [([], False)], "--days", "7")[0]["commits_scanned"], 0)
+            # The branch itself is of those days: all it has.
+            new = [([update(1, moved, head), update(3, "0" * 40, moved, "branch_creation")], False)]
+            created, said, asked = scan(repo, new, "--days", "7")
+            self.assertEqual((created["commits_scanned"], "was created in them" in created["range"]), (4, True))
+            # The updates come a page at a time: the first one of those days may be pages on.
+            paged = [([update(1, moved, head)], True), ([update(3, start, moved, "push")], True), ([update(9, "f" * 40, start)], True)]
+            self.assertEqual(scan(repo, paged, "--days", "7")[0]["commits_scanned"], 3)
+            # Where what main got cannot be established, nothing is guessed from the dates: the scan of this
+            # repository fails, says why, and writes nothing that would pass for the changes of those days.
+            down = scan_upstream.urllib.error.URLError("down")
+            many = [([update(1, moved, head)], True)] * 5
+            for updates, patch, why in (
+                    (down, {}, "what the branch got in the last 7 days cannot be established: <urlopen error down>"),
+                    ([({"message": "Not Found"}, False)], {}, "GitHub gave no list of the updates of main in o/fw"),
+                    ([([{"timestamp": ago(1)}], False)], {}, "GitHub gave no list of the updates of main in o/fw"),
+                    (many, {"UPDATE_PAGES": 2}, "main of o/fw has more updates in the last 7 days than the 200 that are read"),
+                    ([([update(1, "a" * 40, head)], False)], {}, "this checkout lacks commit aaaaaaaaaaaa, which main of o/fw was at before "
+                                                                 + ago(1) + ": fetch origin")):
+                with mock.patch.multiple(scan_upstream, UPDATE_PAGES=patch.get("UPDATE_PAGES", scan_upstream.UPDATE_PAGES)):
+                    got, said, asked = scan(repo, updates, "--days", "7", want=1)
+                self.assertIsNone(got, why)
+                self.assertIn(why, said)
+            self.assertIn("--days 400 is more", scan(repo, week, "--days", "400", want=1)[1])
+            # (a clone cut short lacks the commit main was at: said as what it is)
+            short = Path(tmp) / "short"
+            subprocess.run(["git", "clone", "-q", "--depth", "1", "file://%s" % repo, str(short)], check=True, capture_output=True)
+            git(short, "remote", "set-url", "origin", "git@github.com:o/fw.git")
+            got, said, asked = scan(short, week, "--days", "7", want=1)
+            self.assertIn("this checkout lacks commit %s" % start[:12], said)
+            self.assertIn("its history is cut short (a shallow clone); fetch it whole", said)
+            # (and an origin that is not on GitHub has no such record)
+            git(repo, "remote", "set-url", "origin", "https://example.com/o/fw.git")
+            got, said, asked = scan(repo, week, "--days", "7", want=1)
+            self.assertEqual((got, asked), (None, []))
+            self.assertIn("the checkout's origin is not a repository on GitHub", said)
             for bad in ("0", "-3"):
                 with mock.patch.object(sys, "argv", ["scan_upstream.py", "--repo-dir", str(repo), "--out", "x", "--days", bad]), \
                         redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     scan_upstream.main()
+        for url, full in (("https://github.com/sgl-project/sglang.git", "sgl-project/sglang"), ("git@github.com:vllm-project/vllm", "vllm-project/vllm"),
+                          ("https://github.com/o/fw/", "o/fw"), ("https://gitlab.com/o/fw.git", ""), ("/local/clone", ""), ("", "")):
+            with mock.patch.object(scan_upstream, "git", return_value=mock.Mock(stdout=url + "\n", returncode=0)):
+                self.assertEqual(scan_upstream.github_repo(Path(".")), full, url)
 
 
 class AuditPlatformGatesTest(unittest.TestCase):

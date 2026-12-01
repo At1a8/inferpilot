@@ -1301,10 +1301,13 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
     add(commit_leads(dash, commits or []))
     # The commit of each other repository that the framework pins, where the checkout was read: another one than
     # the dashboard was read at is a lead for the features kept there, and the dashboard is as of the new one.
-    pins = {}
+    pins, unpinned = {}, False
     for key, pin in (dash.pins.items() if commits is not None else ()):
         full, new = dash.repos[key], pinned(repo_dir, pin)
         if not new:  # the file moved, or pins it in other words: not the same as a pin that did not move
+            # Nor is the checkout then read for all the dashboard needs: what the features kept in that repository
+            # got or lost is not looked at. The time the commits were read at stays, which refresh ends with exit 4 for.
+            unpinned = True
             state["notes"].append("Where main pins %s could not be read (%s, as `pins` in the table has it): the cells of the "
                                   "features kept there are as of %s, and whether main still pins that commit is to check."
                                   % (full, pin["file"], dash.as_of["commits"].get(full, "")[:10] or "no commit"))
@@ -1354,7 +1357,7 @@ def find_leads(dash: Dashboard, state: dict, repo_dir: str = "", github: bool = 
             ", ".join(l["ref"] for l in leads[KEPT_LEADS:KEPT_LEADS + 60]), " and %d more" % (more - 60) if more > 60 else ""))
     state["leads"] = [{"id": "L%d" % (n + 1), **l, **({"later": True} if n >= MAX_LEADS else {})} for n, l in enumerate(leads[:KEPT_LEADS])]
     dash.as_of["commits"].update(pins)
-    if commits is not None and not partial:
+    if commits is not None and not partial and not unpinned:
         dash.as_of["commits"][main] = head.stdout.strip()
         dash.as_of["commits_at"] = at or now()
     return read

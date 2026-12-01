@@ -5524,9 +5524,11 @@ const scenarios = [
     const scout = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
     check(scout.includes('**All of it, or no report.**')
       && scout.includes('scripts/retry.py --name <step> --log RUN_DIR/collect.log -- <the command>')
-      && scout.includes('runs the command again, three more times at most')
+      && scout.includes('runs the command again, three more times at most (an attempt still running after half an hour is stopped, and has failed)')
       && scout.includes('A step ends well with exit 0 and in no other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where '
-        + 'GitHub gave a part of a search or of a run\'s jobs, and `model_support.py refresh` where it could not read all the dashboard needs')
+        + 'GitHub gave a part of a search or of a run\'s jobs, or a failing job\'s log or a tracker\'s state could not be read, `scan_upstream.py` '
+        + 'with exit 1 where what main got in those days cannot be established, and `model_support.py refresh` with exit 4 where it could not read all '
+        + 'the dashboard needs')
       && scout.includes('When a step still fails after its retries, collect no further: `failed` is the last line `retry.py` wrote')
       && scout.includes('The run ends there with that error.'),
     'roles/scout.md does not have a scan collect all it set out to, or end with the error');
@@ -5538,9 +5540,14 @@ const scenarios = [
     'roles/scout.md does not say that the steps it collected are named');
     check(scout.includes('An issue it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that cite it'),
       'roles/scout.md does not pass on that an issue\'s linked pull requests may lack one');
+    // What the audit of the framework's skills finds is a result, not a step that failed: it is run so that a
+    // skill the index names and the framework dropped does not end the scan.
+    check(scout.includes('check_framework_skills.py --framework-dir <main> --out RUN_DIR/skills.json --report'),
+      'roles/scout.md runs the skills audit as a check, whose finding would end the scan');
     // The upstream changes are those of the last 7 days: what main got in them, whenever it was made.
     check(scout.includes('scan_upstream.py --repo-dir <main> --days 7 --out RUN_DIR/upstream.json')
-      && scout.includes('what main got in the last 7 days, whenever it was made') && !scout.includes('--since') && !scout.includes('--previous'),
+      && scout.includes('what main got in the last 7 days, whenever it was made, by GitHub\'s record of the branch\'s updates')
+      && !scout.includes('--since') && !scout.includes('--previous'),
     'roles/scout.md does not have the upstream scan take what main got in the last 7 days');
     check(role.includes('`scan` with `share_daily_report` false: share nothing. Either the scan could not collect all it set out to (`stopped_at` is '
       + '`Collect`): a step still failed after three retries') && role.includes('`RUN_DIR/collect.log`')
