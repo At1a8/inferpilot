@@ -28,9 +28,8 @@
 | G2 | | | | | |
 | accuracy claim (a CI failure on a score its test measures) | the failing test's own measurement, as the test stood at the base: set, questions, model, sampling | the score on the base by that measurement, as the verify engineer measured it in this run on this machine (the commit, each run's score), or `not measured`: only the test, the verify and the performance engineer produce numbers that count (`guardrails.md` §3). Classify's runs reproduce the failure and are named apart as that, each with its commit: the task worktree is at the base, and main only where the task began on that commit. Never the failed job's own score, which is another commit's on another machine: that one is named apart too, with its commit and its lane | the score restored, and the claim | | |
 | G3 | | | | | |
-| G4 | | | | | |
 
-### Failure taxonomy (G3/G4)
+### Failure taxonomy
 
 | Configuration | Runs | Catastrophic collapse | Mild deviation | Empty output | Crash |
 |---|---|---|---|---|---|
@@ -39,7 +38,7 @@
 
 ### Engagement evidence
 
-<!-- Log lines / counters showing the feature path ran in G3–G5 (e.g. admissions, demotions, rows
+<!-- Log lines / counters showing the feature path ran in G3 and G5 (e.g. admissions, demotions, rows
      swapped in) and that its error counters stayed at zero. -->
 
 ## Performance (G5)

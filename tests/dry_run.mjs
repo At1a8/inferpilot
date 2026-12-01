@@ -30,6 +30,9 @@ function phaseSection(doc, ph) {
   return doc.slice(m.index, end < 0 ? undefined : end);
 }
 
+// What a round reports of a G3 that ran and passed (verify_engineer.md).
+const G3_PASS = 'pass on c0ffee1: 49.3 h of 100k in / 1k out at c64, nothing drifts';
+
 function makeBackend(overrides) {
   const calls = [];
   const counts = {};
@@ -50,7 +53,11 @@ function makeBackend(overrides) {
     head = headAfter(key, ans, head);
     // A Verify answer that says nothing of G2's numbers measured it soundly, on the commit the branch is at:
     // a scenario about anything else need not spell them out. One about them gives its own g2, or g2: null for none.
-    const full = key === 'verify_engineer:verify' && ans && typeof ans === 'object' && !('g2' in ans) ? { ...ans, g2: soundG2(ins, head) } : ans;
+    const sound = key === 'verify_engineer:verify' && ans && typeof ans === 'object' && !('g2' in ans) ? { ...ans, g2: soundG2(ins, head) } : ans;
+    // So with G3 in a run with stress on, where an accepted round is held to its result: an answer that says
+    // nothing of the gate ran it and passed. A scenario about it gives its own gates.G3, or gates: null for none.
+    const full = key === 'verify_engineer:verify' && sound && typeof sound === 'object' && ins.stress === true && sound.gates !== null
+      && !('G3' in (sound.gates || {})) ? { ...sound, gates: { ...(sound.gates || {}), G3: G3_PASS } } : sound;
     return { text: JSON.stringify(full) };
   };
   return { backend: b, calls };
@@ -152,7 +159,7 @@ const scenarios = [
   ['feature: verify fails, investigation finds a fix, re-verify passes', async () => {
     const r = await run({ mode: 'feature', task: 't' }, {
       'verify_engineer:verify': (ins, n) => (n === 1
-        ? { all_pass: false, failures: [{ gate: 'G4', failure_class: 'catastrophic collapse', counts: '3/4 runs' }] }
+        ? { all_pass: false, failures: [{ gate: 'G3', failure_class: 'catastrophic collapse', counts: '3/4 runs' }] }
         : { all_pass: true, failures: [] }),
     });
     check(r.result.status === 'ready_for_review', `status ${r.result.status}`);
@@ -164,7 +171,7 @@ const scenarios = [
   ['feature: baseline bug is recorded and the gate is re-judged', async () => {
     const r = await run({ mode: 'feature', task: 't' }, {
       'verify_engineer:verify': (ins, n) => (n === 1
-        ? { all_pass: false, failures: [{ gate: 'G4', failure_class: 'catastrophic collapse' }] }
+        ? { all_pass: false, failures: [{ gate: 'G3', failure_class: 'catastrophic collapse' }] }
         : { all_pass: (ins.known_issues || []).length === 1, failures: [] }),
       'investigator:investigate': () => ({ verdict: 'baseline_bug', known_issue: { id: 'KI-002', title: 'whole-batch collapse' }, summary: 'same-pattern baseline fails the same way' }),
     });
@@ -174,7 +181,7 @@ const scenarios = [
   ['spinoff: a failure the baseline shares gets the upstream issue that tracks it, or an issue draft', async () => {
     const bug = {
       'verify_engineer:verify': (ins, n) => (n === 1
-        ? { all_pass: false, failures: [{ gate: 'G4', failure_class: 'catastrophic collapse' }] }
+        ? { all_pass: false, failures: [{ gate: 'G3', failure_class: 'catastrophic collapse' }] }
         : { all_pass: true, failures: [] }),
       'investigator:investigate': () => ({ verdict: 'baseline_bug', known_issue: { id: 'KI-007', title: 'EP>1 garbles every request' } }),
     };
@@ -377,14 +384,14 @@ const scenarios = [
     const inv = mixed.calls.find((c) => c.key === 'investigator:investigate');
     check(inv && eqList(inv.ins.failures.map((f) => f.gate), ['G2']), 'the investigator gets the blocking failures only');
   }],
-  ['feature: a G4 failure the baseline shares is recorded once, then reported as failed without blocking', async () => {
-    const r = await run({ mode: 'feature', task: 't', stability: true, client_script: '/s/client.sh' }, {
+  ['feature: a G3 failure the baseline shares is recorded once, then reported as failed without blocking', async () => {
+    const r = await run({ mode: 'feature', task: 't', stress: true, client_script: '/s/client.sh' }, {
       'verify_engineer:verify': (ins, n) => (n === 1
-        ? { all_pass: false, gates: { G4: 'fail' },
-          failures: [{ gate: 'G4', failure_class: 'crash', counts: 'feature: hour 31; baseline control: hour 27' }] }
+        ? { all_pass: false, gates: { G3: 'fail' },
+          failures: [{ gate: 'G3', failure_class: 'crash', counts: 'feature: hour 31; baseline control: hour 27' }] }
         // not blocking only once the known issue has reached the verify engineer: without it, a second investigation
-        : { all_pass: false, gates: { G4: 'fail on 1a2b3c4: the baseline too (KI-009)' },
-          failures: [{ gate: 'G4', failure_class: 'crash', blocking: !(ins.known_issues || []).some((k) => k.id === 'KI-009') }] }),
+        : { all_pass: false, gates: { G3: 'fail on 1a2b3c4: the baseline too (KI-009)' },
+          failures: [{ gate: 'G3', failure_class: 'crash', blocking: !(ins.known_issues || []).some((k) => k.id === 'KI-009') }] }),
       'investigator:investigate': () => ({ verdict: 'baseline_bug', known_issue: { id: 'KI-009', title: 'the server does not hold the load' },
         summary: 'the control in the ledger failed the same way' }),
     });
@@ -392,14 +399,14 @@ const scenarios = [
     check(r.keys.filter((k) => k === 'verify_engineer:verify').length === 2
       && r.keys.filter((k) => k === 'investigator:investigate').length === 1, 'one investigation, then one round that does not block');
     const inv = r.calls.find((c) => c.key === 'investigator:investigate');
-    check(inv && inv.ins.failures.length === 1 && inv.ins.failures[0].gate === 'G4' && inv.ins.failures[0].counts.includes('baseline control'),
+    check(inv && inv.ins.failures.length === 1 && inv.ins.failures[0].gate === 'G3' && inv.ins.failures[0].counts.includes('baseline control'),
       'the investigator gets the failure with what its control showed');
     const second = r.calls.filter((c) => c.key === 'verify_engineer:verify')[1];
     check(second && (second.ins.known_issues || []).some((k) => k.id === 'KI-009'), 'the next round is given the known issue');
     check(r.result.known_issues.length === 1 && r.result.known_issues[0].id === 'KI-009' && r.keys.includes('issue_triager:spinoff'),
       'the known issue is recorded, and someone hears of it');
-    check(r.result.phases.some((p) => p.phase === 'Verify' && p.verdict === 'pass' && /missed without blocking: G4/.test(p.summary)),
-      'the Verify note says G4 failed');
+    check(r.result.phases.some((p) => p.phase === 'Verify' && p.verdict === 'pass' && /missed without blocking: G3/.test(p.summary)),
+      'the Verify note says G3 failed');
   }],
   ['verify: a round is accepted on G2\'s numbers, which the run checks, and not on the words they are reported in', async () => {
     // gates.G2 is a sentence: "pass 0.893 vs 0.895 (1319 q)" can stand over a set that was cut short, over another
@@ -446,8 +453,8 @@ const scenarios = [
         'gpqa_diamond: Setup measured no baseline of it, and the round gives one (0.42)'],
       // A set of G2's is reported under G2 or under an item of the acceptance matrix. Under another gate of the run,
       // that gate's failure, which says nothing of accuracy, would excuse the loss.
-      ['a set reported under another gate of the run', numbers({}, [gsm8k({ fix: 0.84, gate: 'G4' })]),
-        "gsm8k: it is reported under G4, which is no gate of accuracy: a set is G2's, or an accuracy item of the acceptance matrix's (ACC-<n>)"],
+      ['a set reported under another gate of the run', numbers({}, [gsm8k({ fix: 0.84, gate: 'G3' })]),
+        "gsm8k: it is reported under G3, which is no gate of accuracy: a set is G2's, or an accuracy item of the acceptance matrix's (ACC-<n>)"],
       ['a set reported under a stability item of the acceptance matrix', numbers({}, [gsm8k({ fix: 0.84, gate: 'STB-1' })]),
         'gsm8k: it is reported under STB-1, which is no gate of accuracy'],
       ['a set reported under a requirement of the acceptance matrix', numbers({}, [gsm8k({ gate: 'REQ-1' })]),
@@ -515,9 +522,9 @@ const scenarios = [
     const unlisted = await run(feature, { ...both3, ...round(numbers({}, [gsm8k(), second])) });
     check(refusedFor(unlisted, "simple_qa: 0.3 is more than a point below the baseline's 0.36, and ACC-3 is not among the round's failures that do not block"),
       `the same miss, not listed, is not accepted: ${ended(unlisted)}, ${why(unlisted)}`);
-    // A failure of another gate that does not block (a G4 the baseline shares) excuses no set, whatever the set says
+    // A failure of another gate that does not block (a G3 the baseline shares) excuses no set, whatever the set says
     // its gate is: the loss is refused with the stability failure listed.
-    for (const gate of ['G4', 'STB-1', 'CMP-2', 'ENG-1']) {
+    for (const gate of ['G3', 'STB-1', 'CMP-2', 'ENG-1']) {
       const borrowed = await run(feature, round(numbers({}, [gsm8k({ fix: 0.84, gate })]), { all_pass: false, failures: [{ gate, blocking: false }] }));
       check(refusedFor(borrowed, `gsm8k: it is reported under ${gate}, which is no gate of accuracy`),
         `a failure of ${gate} that does not block excuses no loss of accuracy: ${ended(borrowed)}, ${why(borrowed)}`);
@@ -687,50 +694,117 @@ const scenarios = [
     check(big.keys.filter((k) => k === 'verify_engineer:verify').length === 1 && big.result.phases.some((p) => p.phase === 'Verify'
       && /needs 800 min; its limit is 360 min \(more than 2 times its limit\)/.test(p.summary)), 'a round gets at most twice its limit');
   }],
-  ['feature: with stability on, a Verify round with G4 gets the limit it asks for, with no timeout from the user, and the lock\'s idle window follows', async () => {
-    // G4 is one test of more than 48 hours, and a round's estimate counts it twice, the run and the control a
-    // failure would need: about 6 days, which no multiple of a 6-hour limit reaches. The task asked for G4, so
+  ['feature: with stress on, a round is accepted only with G3\'s result: a pass, or a failure the baseline shares, never a G3 that was left out', async () => {
+    // G3 runs only when the task asks, and a task that asked is not accepted without it. A round that passes,
+    // whichever way, gives G3's result in gates. One that left the gate out, did not run it (an approved spec
+    // without a row for it, say) or reports it at odds with its failures has shown nothing of the server: the run
+    // stops at Verify, and goes on to no measurement, no review and no pull request.
+    const G3 = { mode: 'feature', task: 't', stress: true, client_script: '/s/client.sh' };
+    const round = (gates, failures) => ({ 'verify_engineer:verify': () => ({ all_pass: !(failures || []).length, gates, failures: failures || [] }) });
+    const atVerify = (r) => r.result.phases.filter((p) => p.phase === 'Verify').map((p) => p.summary);
+    const refused = (r) => r.result.status === 'blocked' && r.result.stopped_at === 'Verify' && !r.keys.includes('perf_engineer:perf_eval')
+      && !r.keys.includes('reviewer:review') && r.keys.filter((k) => k === 'verify_engineer:verify').length === 1;
+    for (const [g3, said] of [[null, 'G3 is not reported'], ['', 'G3 is not reported'], ['not run: not asked', 'G3 is "not run: not asked"'],
+      ['not run: the spec has no row for it', 'G3 is "not run: the spec has no row for it"'], ['skipped', 'G3 is "skipped"'],
+      // a G3 that failed is a failure of the round, listed as one: a pass of the round over it is at odds with itself
+      ['fail on 1a2b3c4: crash at hour 31', 'G3 is "fail on 1a2b3c4: crash at hour 31"'], ['probably passes', 'G3 is "probably passes"'],
+      ['ok', 'G3 is "ok"'], ['still running, passing so far at 12 h', 'G3 is "still running, passing so far at 12 h"'],
+      ['no failure seen', 'G3 is "no failure seen"'],
+      // a word that only begins with the letters is another word: the result begins with the word itself
+      ['passable, 49.3 h in', 'G3 is "passable, 49.3 h in"'], ['passthrough of the last round', 'G3 is "passthrough of the last round"']]) {
+      const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }));
+      check(refused(r) && atVerify(r).some((w) => w.startsWith(`stress is on, and the round was accepted without G3's result: ${said}. `)
+        && w.endsWith('The workload stress test runs once in a run, and every round after it gives its result with the commit it ran on')),
+        `a round accepted with G3 ${JSON.stringify(g3)} is not taken: ${r.result.status} at ${r.result.stopped_at}, ${atVerify(r).slice(-1)}`);
+    }
+    const none = await run(G3, { 'verify_engineer:verify': () => ({ all_pass: true, gates: null, failures: [] }) });
+    check(refused(none), `nor one without gates at all: ${none.result.status} at ${none.result.stopped_at}`);
+    // What is taken: a pass with its commit, in the round that ran it or in a later one that reports it; and a
+    // failure known_issues holds as the baseline's, which the round lists without blocking and reports as failed.
+    // The word is read in any of its forms: two days and more of load are not run again over "passed" or "passing"
+    // for "pass".
+    for (const g3 of [G3_PASS, 'pass on 1a2b3c4: 49.3 h of 100k in / 1k out at c64; not run on this commit, 5d6e7f8', 'PASS on 1a2b3c4', 'pass',
+      'passed on 1a2b3c4: 49.3 h, nothing drifts', 'Passes: 49.3 h of 100k in / 1k out at c64', 'pass: 49.3 h',
+      'passing on 1a2b3c4: 49.3 h of 100k in / 1k out at c64, nothing drifts', 'Passing']) {
+      const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }));
+      check(r.result.status === 'ready_for_review', `a round with G3 "${g3}" is accepted: ${r.result.status} at ${r.result.stopped_at}`);
+    }
+    const known = [{ gate: 'G3', failure_class: 'crash', blocking: false }];
+    for (const g3 of ['fail on 1a2b3c4: crash at hour 31, the baseline\'s control at hour 27 (KI-007)', 'failed on 1a2b3c4: crash at hour 31 (KI-007)',
+      'Fails as the baseline does (KI-007)', 'failure on 1a2b3c4 (KI-007)', 'FAIL', 'failing on 1a2b3c4 as the baseline does (KI-007)',
+      'failures on 1a2b3c4: 3 requests at hour 20, as on the baseline (KI-007)', 'Failing']) {
+      const shared = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }, known));
+      check(shared.result.status === 'ready_for_review' && atVerify(shared).some((w) => w.includes('missed without blocking: G3')),
+        `a G3 that failed as the baseline does ("${g3}") is reported as failed, and does not block: ${shared.result.status}, ${atVerify(shared).slice(-1)}`);
+    }
+    // Listed as failed and reported as passed, or as nothing, is an answer at odds with itself. So is a result
+    // that only begins with the letters of the word.
+    for (const g3 of [G3_PASS, 'passed on 1a2b3c4', 'passing on 1a2b3c4', 'not run: not asked', null, 'failover at hour 31 (KI-007)',
+      'failsafe engaged at hour 31']) {
+      const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }, known));
+      check(refused(r) && atVerify(r).some((w) => w.includes(', and the round lists it among its failures. ')),
+        `a round that lists G3 among its failures and reports it as ${JSON.stringify(g3)} is not taken: ${r.result.status}`);
+    }
+    // A task that did not ask for G3 is held to none, whatever its round says of it.
+    for (const g3 of ['not run: not asked', null, 'fail']) {
+      const r = await run({ mode: 'feature', task: 't' }, round({ G0: 'pass', G2: 'pass', G3: g3 }));
+      check(r.result.status === 'ready_for_review', `without stress a round with G3 ${JSON.stringify(g3)} is accepted: ${r.result.status}`);
+    }
+    const verifyDoc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'verify_engineer.md'), 'utf8'), 'verify').replace(/\s+/g, ' ');
+    check(verifyDoc.includes('With `stress` on, run it whatever the row for G3 in the spec or in the test plan says: the field decides, and InferPilot '
+      + "accepts no round of such a task without G3's result in `gates`")
+      && verifyDoc.includes('begins with `pass` or `fail`, the word InferPilot reads of it'),
+      'the verify engineer is told that the field decides, what a round must give, and the word its result begins with');
+  }],
+  ['feature: with stress on, a Verify round with G3 gets the limit it asks for, with no timeout from the user, and the lock\'s idle window follows', async () => {
+    // G3 is one test of more than 48 hours, and a round's estimate counts it twice, the run and the control a
+    // failure would need: about 6 days, which no multiple of a 6-hour limit reaches. The task asked for G3, so
     // the round gets the limit it asks for, up to 7 days: nobody is asked for agent_timeout_ms to make it work.
-    const G4 = { mode: 'feature', task: 't', stability: true, client_script: '/s/client.sh' };
+    const G3 = { mode: 'feature', task: 't', stress: true, client_script: '/s/client.sh' };
     const asks = (min) => ({
       'verify_engineer:verify': (ins, n) => (n === 1 ? { all_pass: false, failures: [], needs_min: min } : { all_pass: true, failures: [] }) });
     const limitsOf = (r) => r.calls.filter((c) => c.key === 'verify_engineer:verify').map((c) => c.ins.time_limit_min);
     const idleOf = (r) => String(r.calls.find((c) => c.key === 'director:setup').ins.lock_idle_hours);
     const refused = (r, why) => limitsOf(r).length === 1 && r.result.status === 'blocked' && r.result.stopped_at === 'Verify'
       && r.result.phases.some((p) => p.phase === 'Verify' && p.summary.includes(why));
-    const six = await run(G4, asks(9210));
+    const six = await run(G3, asks(9210));
     check(eqList(limitsOf(six), [360, 9210]) && six.result.status === 'ready_for_review',
       `the default limit, then the six days and more the round asked for: ${limitsOf(six)}, ${six.result.status}`);
     check(six.result.phases.some((p) => p.phase === 'Verify' && p.verdict === 'more_time'
       && p.summary === 'the round needs 9210 min and had 360: run again with a 9210-min limit'), 'the record says what it was given');
-    const week = await run(G4, asks(10080));
-    check(eqList(limitsOf(week), [360, 10080]), `seven days are the most a round with G4 can have: ${limitsOf(week)}`);
-    const more = await run(G4, asks(10081));
-    check(refused(more, 'needs 10081 min; its limit is 360 min (more than the 10080 min a round with G4 can have)'),
+    const week = await run(G3, asks(10080));
+    check(eqList(limitsOf(week), [360, 10080]), `seven days are the most a round with G3 can have: ${limitsOf(week)}`);
+    const more = await run(G3, asks(10081));
+    check(refused(more, 'needs 10081 min; its limit is 360 min (more than the 10080 min a round with G3 can have)'),
       `more than that is not given: ${limitsOf(more)}, ${more.result.status}`);
     // Seven days are the whole of it, in a later round too: its limit is then the six days it was given, and twice
     // that is no measure of what it may ask for. A round after a repair that asks for more than seven days is refused.
     const later = (min) => ({ 'verify_engineer:verify': (ins, n) => (n === 1 || n === 3 ? { all_pass: false, failures: [], needs_min: n === 1 ? 9210 : min }
       : n === 2 ? { all_pass: false, left_running: '', failures: [{ gate: 'G2', blocking: true, evidence: 'gsm8k 0.84 against 0.89' }] }
         : { all_pass: true, failures: [] }) });
-    const second = await run(G4, later(12000));
+    const second = await run(G3, later(12000));
     check(eqList(limitsOf(second), [360, 9210, 9210]) && second.result.status === 'blocked' && second.result.stopped_at === 'Verify'
       && second.result.phases.some((p) => p.phase === 'Verify'
-        && p.summary.includes('needs 12000 min; its limit is 9210 min (more than the 10080 min a round with G4 can have)')),
+        && p.summary.includes('needs 12000 min; its limit is 9210 min (more than the 10080 min a round with G3 can have)')),
       `a later round is held to the seven days as well, not to twice the limit it was given: ${limitsOf(second)}, ${second.result.status}`);
-    const within = await run(G4, later(10000));
+    const within = await run(G3, later(10000));
     check(eqList(limitsOf(within), [360, 9210, 9210, 10000]) && within.result.status === 'ready_for_review',
       `and gets what it asks for within them: ${limitsOf(within)}, ${within.result.status}`);
-    // The machine's lock is taken over from a run that wrote nothing for twice its longest call: with G4 that
+    // The machine's lock is taken over from a run that wrote nothing for twice its longest call: with G3 that
     // call is the round, so the window is two weeks, and a day for a task without it.
     check(idleOf(six) === '336' && idleOf(await run({ mode: 'feature', task: 't' })) === '24',
-      `the lock's idle window covers a round with G4: ${idleOf(six)} h`);
-    // Without stability the same request is refused as before: a round gets at most twice its limit.
+      `the lock's idle window covers a round with G3: ${idleOf(six)} h`);
+    // Without stress the same request is refused as before: a round gets at most twice its limit.
     const plain = await run({ mode: 'feature', task: 't' }, asks(9210));
     check(refused(plain, 'needs 9210 min; its limit is 360 min (more than 2 times its limit)'),
-      `a task that did not ask for G4 gets no such limit: ${limitsOf(plain)}, ${plain.result.status}`);
-    // A timeout the user gave stays the limit, with stability too: G4 then has to fit in it, and the lock follows it.
-    const given = await run({ ...G4, agent_timeout_ms: 7200000 }, asks(9210));
+      `a task that did not ask for G3 gets no such limit: ${limitsOf(plain)}, ${plain.result.status}`);
+    // The fields of the gates before G3 are no fields, and give no such limit: a definition that still sets one is
+    // read without it.
+    const old = await run({ mode: 'feature', task: 't', stability: true, long_context: true }, asks(9210));
+    check(refused(old, 'needs 9210 min; its limit is 360 min (more than 2 times its limit)'),
+      `a field of the gates before G3 gives a round no days: ${limitsOf(old)}, ${old.result.status}`);
+    // A timeout the user gave stays the limit, with stress too: G3 then has to fit in it, and the lock follows it.
+    const given = await run({ ...G3, agent_timeout_ms: 7200000 }, asks(9210));
     check(refused(given, 'needs 9210 min; its limit is 120 min (agent_timeout_ms)') && idleOf(given) === '4',
       `a timeout the user gave stays the limit: ${limitsOf(given)}, ${given.result.status}, idle ${idleOf(given)} h`);
   }],
@@ -1004,12 +1078,12 @@ const scenarios = [
       'a claim that is not marked as one is a gain, never claimed there');
     check(await claimed({ mode: 'feature', task: 't' }, stated(true)) === BOUND, 'and on the task\'s own client, as any claim is');
     const approvedCost = { 'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true,
-      perf_claim: BOUND, perf_cost: true }) };
+      perf_claim: BOUND, perf_cost: true, g3_criterion: false }) };
     check(await claimed({ ...ours, resume_from: 'implement', run_dir: RUN }, approvedCost) === BOUND,
       'a resumed run keeps it, from the approved design');
     // A design a human approved carries its claim: a resumed run judges an empty one the same way.
     const resumed = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN }, {
-      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '' }),
+      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '', g3_criterion: false }),
       ...measured({ claim_reproduced: false }),
     });
     const rp = resumed.calls.find((c) => c.key === 'perf_engineer:perf_eval');
@@ -1074,6 +1148,117 @@ const scenarios = [
       'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true }),
     });
     check(noClaim.result.status === 'blocked' && noClaim.result.stopped_at === 'Design', `a design that does not state its claim: ${noClaim.result.status}`);
+    // What a human approved is what the run verifies. A spec or a test plan written for the gates before G3 (G3 as
+    // the task's long-context test, a row for G4) has criteria the run no longer verifies: the architect names
+    // them, and the run stops at Design, before it implements against them, for a human to bring them to the
+    // gates as they are and approve them again. With stress on or off, and whatever the architect says of the
+    // packages: they are sound, and the criteria are not the run's.
+    const rows = ['feature_spec.md: | G3 long context | the task\'s long_context_script |', 'design.md: | G4 stability | soak, 2 h |'];
+    for (const [stress, ok] of [[true, true], [false, true], [true, false]]) {
+      const legacy = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress }, {
+        'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: ok, perf_claim: '+20% output tok/s at equal HBM',
+          legacy_gates: rows, g3_criterion: false }),
+      });
+      const at = legacy.result.phases.find((p) => p.phase === 'Design') || {};
+      check(legacy.result.status === 'blocked' && legacy.result.stopped_at === 'Design' && !legacy.keys.includes('implementer:implement')
+        && !legacy.keys.includes('verify_engineer:verify'),
+        `criteria approved for the gates before G3 are not implemented against (stress ${stress}, gate_ok ${ok}): ${legacy.result.status} at ${legacy.result.stopped_at}`);
+      check(at.verdict === 'fail' && rows.every((row) => at.summary.includes(row)) && at.summary.includes('there is no G4')
+        && at.summary.includes('Bring the criteria of the spec and the test plan of the design to the gates as they are, approve them again, and resume. '
+          + `The spec: ${RUN}/feature_spec.md; the design: ${RUN}/design.md.`),
+        `the stop names the rows and what a human does with them: ${at.summary}`);
+      check(legacy.result.next.say.startsWith('Blocked at Design: the approved design has criteria for gates the run no longer has'),
+        `and the result says it first: ${legacy.result.next.say}`);
+      const reported = legacy.calls.find((c) => c.key === 'director:report');
+      check(eqList(legacy.result.legacy_gates, rows) && reported && eqList(reported.ins.legacy_gates, rows),
+        `the rows are in the result and go to the report: ${JSON.stringify(legacy.result.legacy_gates)}`);
+    }
+    // A note keeps 600 characters, and the rows of a spec are long (the template's own were). What a human does
+    // comes first and is never cut; the rows are whole in the result and for the report, whatever the note holds.
+    const long = ['feature_spec.md: | G3 long context (only with `long_context` on; else `not run: not asked`) | ' + 'the task\'s `long_context_script` at two or more concurrencies, '.repeat(6) + '| pass rate |',
+      'feature_spec.md: | G4 stability (only with `stability` on; else `not run: not asked`) | ' + 'the run\'s `client_script` run back to back for more than 48 hours, '.repeat(6) + '| no crash |'];
+    const cut = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN }, {
+      'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: false, perf_claim: '', legacy_gates: long, g3_criterion: false }),
+    });
+    const cutAt = cut.result.phases.find((p) => p.phase === 'Design') || {};
+    check(long.join('; ').length > 800 && cutAt.summary.length === 600
+      && cutAt.summary.includes('approve them again, and resume.') && cutAt.summary.includes(`the design: ${RUN}/design.md.`)
+      && cut.result.next.say.includes('approve them again, and resume.'),
+      `rows longer than a note do not cut what a human does: ${cutAt.summary}`);
+    check(eqList(cut.result.legacy_gates, long) && eqList(cut.calls.find((c) => c.key === 'director:report').ins.legacy_gates, long),
+      'and the rows stay whole in the result and for the report');
+    const plainResume = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN });
+    check(!('legacy_gates' in plainResume.result), 'a design without such a row has no such field in its result');
+    // A design without such a row goes on as before: an empty list, or blanks, name no row.
+    for (const legacyGates of [[], ['', '  '], undefined]) {
+      const fine = await run({ mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN, stress: true }, {
+        'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true, perf_claim: '+20% output tok/s at equal HBM',
+          g3_criterion: true, ...(legacyGates ? { legacy_gates: legacyGates } : {}) }),
+      });
+      check(fine.result.status === 'ready_for_review' && fine.keys.includes('implementer:implement'),
+        `a design with no row of the gates before G3 is implemented: ${JSON.stringify(legacyGates)}, ${fine.result.status}`);
+    }
+    // What a human approved is what the run verifies, G3 too: the architect says whether the approved spec has G3,
+    // the workload stress test, as a criterion, and the run holds that against its own stress. A criterion that
+    // stress off would leave out (the field dropped from the resumed call, an Intake that read the request another
+    // way, criteria brought over from the two gates beside an answer that the gate is off) stops the run at
+    // Design, before anything is implemented: Verify would report the approved test as not asked.
+    const approvedWith = (criterion, more) => ({ 'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true,
+      perf_claim: '+20% output tok/s at equal HBM', ...(criterion === undefined ? {} : { g3_criterion: criterion }), ...more }) });
+    const resumeArgs = { mode: 'feature', task: 't', resume_from: 'implement', run_dir: RUN };
+    for (const off of [{}, { stress: false }, { stress: 'false' }, { stress: '' }]) {
+      const skipped = await run({ ...resumeArgs, ...off }, approvedWith(true));
+      const at = skipped.result.phases.find((p) => p.phase === 'Design') || {};
+      check(skipped.result.status === 'blocked' && skipped.result.stopped_at === 'Design' && !skipped.keys.includes('implementer:implement')
+        && !skipped.keys.includes('verify_engineer:verify'),
+        `an approved G3 that stress ${JSON.stringify(off)} would leave out stops the run at Design: ${skipped.result.status} at ${skipped.result.stopped_at}`);
+      check(at.verdict === 'fail' && at.summary === 'the approved design has G3, the workload stress test, as a criterion, in its spec or in its test plan, '
+        + 'and stress is off in this run: Verify would not run the test, and would report it as not asked. Run again with stress: true, or bring the rows of '
+        + `G3 to "not run: not asked" and approve them again: ${RUN}/feature_spec.md, ${RUN}/design.md`
+        && skipped.result.next.say.startsWith('Blocked at Design: the approved design has G3, the workload stress test, as a criterion'),
+        `the stop says what was approved, what the run would do, and the two ways on: ${at.summary}`);
+    }
+    // With stress on and the criterion approved, the run goes on and Verify runs the gate.
+    const both = await run({ ...resumeArgs, stress: true }, approvedWith(true));
+    const bothAt = both.result.phases.find((p) => p.phase === 'Design') || {};
+    const bothVerify = both.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(both.result.status === 'ready_for_review' && bothVerify && bothVerify.ins.stress === true
+      && bothAt.verdict === 'approved' && bothAt.summary === '1 work package(s) from the approved design',
+      `a criterion and stress that agree go on: ${both.result.status}, ${bothAt.summary}`);
+    // The other way round the user's word decides, as everywhere: stress is on, so G3 runs, and the phase says
+    // that the approved spec has no criterion for it. With neither, nothing is said.
+    const unapproved = await run({ ...resumeArgs, stress: true }, approvedWith(false));
+    const unapprovedAt = unapproved.result.phases.find((p) => p.phase === 'Design') || {};
+    const unapprovedVerify = unapproved.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(unapproved.result.status === 'ready_for_review' && unapprovedVerify && unapprovedVerify.ins.stress === true
+      && unapprovedAt.verdict === 'approved' && unapprovedAt.summary === '1 work package(s) from the approved design; stress is on, and neither the '
+        + 'approved spec nor the test plan has a criterion for G3: the test runs on the word of this run, and is judged as validation_doctrine.md has it',
+      `stress on without an approved criterion runs G3 on the run's word, and says so: ${unapproved.result.status}, ${unapprovedAt.summary}`);
+    const neither = await run(resumeArgs, approvedWith(false));
+    const neitherAt = neither.result.phases.find((p) => p.phase === 'Design') || {};
+    check(neither.result.status === 'ready_for_review' && neitherAt.summary === '1 work package(s) from the approved design',
+      `no criterion and no stress go on without a word: ${neither.result.status}, ${neitherAt.summary}`);
+    // An architect that does not say what the spec has of G3 is asked again: its silence is not taken for a no,
+    // which would let an approved test be left out. One that never says leaves the run without a design.
+    let asked = 0;
+    const again = await run(resumeArgs, { 'architect:design': () => {
+      asked += 1;
+      return approvedWith(asked === 1 ? undefined : true)['architect:design']();
+    } }, { schemaRetries: 1 });
+    check(asked === 2 && again.result.status === 'blocked' && again.result.stopped_at === 'Design'
+      && (again.result.phases.find((p) => p.phase === 'Design') || {}).summary.startsWith('the approved design has G3'),
+      `an answer without the word is asked for again, and the word then decides: asked ${asked} time(s), ${again.result.status}`);
+    const silent = await run({ ...resumeArgs, stress: true }, approvedWith(undefined));
+    check(silent.result.status === 'blocked' && silent.result.stopped_at === 'Design' && !silent.keys.includes('implementer:implement'),
+      `an architect that never says is no approved design to go on from: ${silent.result.status} at ${silent.result.stopped_at}`);
+    // A design made in this run has its spec from this run's stress, and its answer needs no such word.
+    const fresh = await run({ mode: 'feature', task: 't', stress: true }, approvedWith(undefined));
+    check(fresh.result.status === 'ready_for_review', `a design of this run is not asked for it: ${fresh.result.status}`);
+    const doc = readFileSync(path.join(INFERPILOT, 'roles', 'architect.md'), 'utf8').replace(/\s+/g, ' ');
+    check(doc.includes('has criteria the run no longer verifies: G3 as the task\'s long-context test, a row for G4')
+      && doc.includes('return each such row in `legacy_gates`, as it is written there, with `gate_ok` false')
+      && doc.includes('Return `g3_criterion` as well, what the approved design has of G3, in its spec and in the test plan of `design.md`'),
+      'the architect is told what to return for a design approved under the gates before G3');
   }],
   ['agents: a timed-out call is not retried and goes on the attention list', async () => {
     const r = await run({ mode: 'feature', task: 't', agent_retries: 3, agent_timeout_ms: 100 }, {
@@ -1315,8 +1500,8 @@ const scenarios = [
       `the check has the time the reproduction was granted: ${soaked.ins.time_limit_min} min`);
     const usual = (await run({ mode: 'issue', task: 'i' })).calls.find((c) => c.key === 'verify_engineer:recheck');
     check(usual.ins.time_limit_min === 360, `and the reproduction's own limit otherwise: ${usual.ins.time_limit_min} min`);
-    // A Verify round's grant is the verify engineer's own, so the check has it too. The days a round with G4 is
-    // given are that round's alone: the check and the GPU checks run no G4, and one of them that stalls must not
+    // A Verify round's grant is the verify engineer's own, so the check has it too. The days a round with G3 is
+    // given are that round's alone: the check and the GPU checks run no G3, and one of them that stalls must not
     // hold the run for days. They have at most what any round could have been granted, twice its limit.
     const askedFor = (min) => ({ 'verify_engineer:verify': (ins, n) => (n === 1 ? { all_pass: false, failures: [], needs_min: min }
       : DEFAULTS['verify_engineer:verify']()) });
@@ -1325,10 +1510,17 @@ const scenarios = [
     const longerCheck = longer.calls.find((c) => c.key === 'verify_engineer:recheck');
     check(eqList(roundLimits(longer), [360, 500]) && longerCheck.ins.time_limit_min === 500,
       `the check has the time a Verify round was granted: ${longerCheck.ins.time_limit_min} min`);
-    const g4 = await run({ mode: 'issue', task: 'i', stability: true, server_script: '/s/server.sh', client_script: '/s/client.sh' }, askedFor(9210));
-    const g4Check = g4.calls.find((c) => c.key === 'verify_engineer:recheck');
-    check(eqList(roundLimits(g4), [360, 9210]) && g4.result.status === 'ready_for_review' && g4Check.ins.time_limit_min === 720,
-      `the days of a round with G4 are the round's alone, and the check has twice a round's limit: ${g4Check.ins.time_limit_min} min`);
+    const g3 = await run({ mode: 'issue', task: 'i', stress: true, server_script: '/s/server.sh', client_script: '/s/client.sh' }, askedFor(9210));
+    const g3Check = g3.calls.find((c) => c.key === 'verify_engineer:recheck');
+    check(eqList(roundLimits(g3), [360, 9210]) && g3.result.status === 'ready_for_review' && g3Check.ins.time_limit_min === 720,
+      `the days of a round with G3 are the round's alone, and the check has twice a round's limit: ${g3Check.ins.time_limit_min} min`);
+    // A fix that asked for G3 is held to its result as a feature is: a round accepted without it is not taken,
+    // and nothing is checked on the latest main for a pull request that will not be made.
+    const noG3 = await run({ mode: 'issue', task: 'i', stress: true, server_script: '/s/server.sh', client_script: '/s/client.sh' },
+      { 'verify_engineer:verify': () => ({ all_pass: true, gates: { G2: 'pass', G3: 'not run: not asked' }, failures: [] }) });
+    check(noG3.result.status === 'blocked' && noG3.result.stopped_at === 'Verify' && !noG3.keys.includes('verify_engineer:recheck')
+      && noG3.result.phases.some((p) => p.phase === 'Verify' && p.summary.startsWith('stress is on, and the round was accepted without G3\'s result')),
+      `a fix with stress on is not accepted without G3's result either: ${noG3.result.status} at ${noG3.result.stopped_at}`);
     // A check that timed out is not cancelled and may launch again: the run stops, and starts nothing next to it.
     const slow = await run({ mode: 'issue', task: 'i', agent_timeout_ms: 100 }, { 'verify_engineer:recheck': async () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
@@ -2889,13 +3081,13 @@ const scenarios = [
     check(big.keys.filter((k) => k === 'issue_triager:reproduce').length === 1 && big.result.status === 'blocked'
       && big.result.phases.some((p) => /needs 800 min; its limit is 360 min \(more than 2 times its limit\)/.test(p.summary)),
     'more time is at most twice the limit');
-    // With stability on, a Verify round gets the days G4 needs. The reproduction is no G4: it still gets at most
+    // With stress on, a Verify round gets the days G3 needs. The reproduction is no G3: it still gets at most
     // twice its limit.
-    const g4 = await run({ mode: 'issue', task: 't', stability: true, server_script: '/s/server.sh', client_script: '/s/client.sh' },
+    const g3 = await run({ mode: 'issue', task: 't', stress: true, server_script: '/s/server.sh', client_script: '/s/client.sh' },
       { 'issue_triager:reproduce': () => ({ ...left, needs_min: 9210 }) });
-    check(g4.keys.filter((k) => k === 'issue_triager:reproduce').length === 1 && g4.result.status === 'blocked'
-      && g4.result.phases.some((p) => p.summary.includes('needs 9210 min; its limit is 360 min (more than 2 times its limit)')),
-      `with stability on a reproduction still gets at most twice its limit: ${g4.result.status} at ${g4.result.stopped_at}`);
+    check(g3.keys.filter((k) => k === 'issue_triager:reproduce').length === 1 && g3.result.status === 'blocked'
+      && g3.result.phases.some((p) => p.summary.includes('needs 9210 min; its limit is 360 min (more than 2 times its limit)')),
+      `with stress on a reproduction still gets at most twice its limit: ${g3.result.status} at ${g3.result.stopped_at}`);
     const given = await run({ mode: 'issue', task: 't', agent_timeout_ms: 7200000 }, { 'issue_triager:reproduce': () => left });
     const rep = given.calls.filter((c) => c.key === 'issue_triager:reproduce');
     check(rep.length === 1 && rep[0].ins.time_limit_min === 120 && given.result.status === 'blocked' && given.result.phases.some((p) =>
@@ -3497,7 +3689,7 @@ const scenarios = [
     // What does not show the failure to be the pull request's decides nothing against it: no comment, no fix of the
     // run's own, and a human reads what the run has.
     const undecided = await run({ mode: 'issue', task: 'i', apply_prs: ['#40872'] }, { ...existing,
-      'verify_engineer:verify': () => failing('G4'),
+      'verify_engineer:verify': () => failing('G3'),
       'investigator:investigate': () => ({ verdict: 'inconclusive', summary: 'the baseline control was interrupted at hour 9; nothing to compare with' }) });
     check(undecided.result.status === 'blocked' && undecided.result.stopped_at === 'Verify' && !comment(undecided)
       && !undecided.keys.includes('investigator:diagnose') && !undecided.result.existing_pr_result,
@@ -3688,7 +3880,7 @@ const scenarios = [
       `and is not run again next to what the check could not stop: ${ended(heldTime)}, ${verifyCalls(heldTime)}, ${heldWhy}`);
     // Such a round is unfinished whatever its failures say. With only failures that do not block it would count
     // as passed, and go on to Performance with gates it never ran: it is not run again, and it is not accepted.
-    const known = [{ gate: 'G4', blocking: false, summary: 'known issue KI-9' }];
+    const known = [{ gate: 'G3', blocking: false, summary: 'known issue KI-9' }];
     for (const [what, answer, gpus, said] of [
       ['could not stop a server', { left_running: 'the base arm\'s server, pid 8484' }, {},
         /the round needs 200 min more and is not run again: it could not stop what it started \(the base arm's server, pid 8484\)/],
@@ -5139,24 +5331,25 @@ const scenarios = [
     const ar = asked.calls.find((c) => c.key === 'architect:design');
     check(ar && ar.ins.tune === true, 'tune reaches the architect, which adds a tuning package only then');
   }],
-  ['feature: long_context and stability are off by default, and every role sees them', async () => {
+  ['feature: stress, the one field of the workload stress test, is off by default, and every role sees it', async () => {
     const plain = await run({ mode: 'feature', task: 't' });
     const off = ['director:spec', 'verify_engineer:verify', 'investigator:investigate', 'reviewer:review']
       .map((k) => plain.calls.find((c) => c.key === k)).filter(Boolean);
-    check(off.length >= 3 && off.every((c) => c.ins.long_context === false && c.ins.stability === false),
-      `off for every role: ${JSON.stringify(off.map((c) => [c.key, c.ins.long_context, c.ins.stability]))}`);
-    check(!('long_context' in plain.result.task_def) && !('stability' in plain.result.task_def), 'and not in the definition the run records');
-    const asked = await run({ mode: 'feature', task: 't', long_context: true, stability: 'true', client_script: '/s/client.sh',
-      long_context_script: '/s/niah.sh' });
+    check(off.length >= 3 && off.every((c) => c.ins.stress === false),
+      `off for every role: ${JSON.stringify(off.map((c) => [c.key, c.ins.stress]))}`);
+    check(!('stress' in plain.result.task_def), 'and not in the definition the run records');
+    // Long context and stability are one test now, the client kept up on long prompts: no role is given a field
+    // of either gate, or a long-context test to run beside the load.
+    const gone = (c) => Object.keys(c.ins).filter((k) => /^(long_context|stability|long_context_script)$/.test(k));
+    check(off.every((c) => !gone(c).length), `no role reads a field of the gates before G3: ${JSON.stringify(off.map(gone))}`);
+    const asked = await run({ mode: 'feature', task: 't', stress: 'true', client_script: '/s/client.sh' });
     const sp = asked.calls.find((c) => c.key === 'director:spec');
     const ve = asked.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(sp && sp.ins.long_context === true && sp.ins.stability === true, 'on for the spec when the task sets them');
-    check(ve && ve.ins.long_context === true && ve.ins.stability === true, 'on for the verify engineer, which runs G3 and G4 only then');
-    check(sp && sp.ins.long_context_script === '/s/niah.sh' && ve && ve.ins.long_context_script === '/s/niah.sh',
-      `and both read the script G3 runs: ${JSON.stringify(ve && ve.ins.long_context_script)}`);
-    const one = await run({ mode: 'feature', task: 't', stability: true, client_script: '/s/client.sh' });
-    const ov = one.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(ov && ov.ins.stability === true && ov.ins.long_context === false, 'each on its own');
+    check(asked.result.status === 'ready_for_review' && sp && sp.ins.stress === true, 'on for the spec when the task sets it');
+    check(ve && ve.ins.stress === true, 'on for the verify engineer, which runs G3 only then');
+    check(ve && ve.ins.client_script === '/s/client.sh' && ve.ins.server_script, `which is given the client G3 keeps up, and the server: ${ve && ve.ins.client_script}`);
+    check(asked.result.task_def.stress === true, `the definition the run records has the field, as the word it is: ${JSON.stringify(asked.result.task_def)}`);
+    check([sp, ve].every((c) => c && !gone(c).length), `with the gate on, no role is given a long-context test either: ${JSON.stringify([sp, ve].map((c) => c && gone(c)))}`);
   }],
   ['perf: measured win to a PR', async () => {
     const r = await run({ mode: 'perf', task: 'p', apply_prs: ['#46329'] });
@@ -5224,6 +5417,20 @@ const scenarios = [
     const wordOffer = (worded.result.next.start || [])[0];
     check(wordOffer && wordOffer.args.model_path === '/models/sd' && !('text_model' in wordOffer.args),
       `an issue task a scan offers says nothing of what its model is: ${JSON.stringify(wordOffer && wordOffer.args)}`);
+    // Nor does a scan turn G3 on (stress): what a model put in a definition would reach the run it starts as the
+    // caller's own field, which nothing asks about, and start a load of more than two days on nobody's word.
+    for (const mode of ['issue', 'ci', 'feature', 'perf']) {
+      for (const stress of [true, 'true', false]) {
+        const loaded = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`, matrix_changes: 0, top: [
+          { rank: 1, task: 'a crash under load', type: 'issue', priority: 'P1', source: 'issues',
+            task_def: { mode, task: 'sgl-project/sglang#41301', framework_dir: '/sgl-workspace/sglang', goal: 'no crash', stress } }] }) });
+        const offer = (loaded.result.next.start || [])[0];
+        check(offer && offer.args.mode === mode && offer.args.goal === 'no crash' && !('stress' in offer.args),
+          `a ${mode} task a scan offers does not turn G3 on (stress ${JSON.stringify(stress)}): ${JSON.stringify(offer && offer.args)}`);
+      }
+    }
+    const scanDoc = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
+    check(scanDoc.includes("Never set `stress`: G3's load of more than two days starts on the user's word"), 'the dispatcher is told not to set stress');
     const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
     check(failed.result.status === 'blocked' && failed.result.stopped_at === 'Dispatch'
       && failed.calls.find((c) => c.key === 'director:report').ins.share_daily_report === false,
@@ -5802,15 +6009,38 @@ const scenarios = [
     check(asks(await run({ mode: 'magic', task: 't' }), 'mode'), 'unknown mode asked');
     check(asks(await run({ mode: 'issue' }), 'task'), 'missing task asked');
     check(asks(await run({ mode: 'issue', task: 't', framework: 'vllm', framework_dir: '' }), 'framework_dir'), 'missing checkout asked');
-    check(asks(await run({ mode: 'issue', task: 't', client_script: '/s/client.sh', stability: 'yes' }), 'stability'),
-      'a gate field that is neither true nor false is asked about, not read as off');
-    check(asks(await run({ mode: 'feature', task: 't', long_context: 1 }), 'long_context'), 'the same for G3');
-    const perfClient = await run({ mode: 'perf', task: 'p', stability: 'true', client_script: '' });
-    check((perfClient.result.questions || []).filter((q) => q.field === 'client_script').length === 1, 'G4 without the client it runs: asked once where the mode asks too');
-    const g4 = await run({ mode: 'issue', task: 't', stability: 'True', long_context: false, server_script: '/s/server.sh', client_script: '/s/client.sh' });
-    const g4verify = g4.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(g4.result.status !== 'needs_input' && g4verify && g4verify.ins.stability === true && g4verify.ins.long_context === false,
-      `true and false as words or values start the run: ${g4.result.status}`);
+    const notAWord = await run({ mode: 'issue', task: 't', client_script: '/s/client.sh', stress: 'yes' });
+    check(asks(notAWord, 'stress') && (notAWord.result.questions || []).filter((q) => q.field === 'stress').length === 1,
+      'a gate field that is neither true nor false is asked about, once, not read as off');
+    check(asks(await run({ mode: 'feature', task: 't', stress: 1 }), 'stress'), 'the same for a number');
+    const perfClient = await run({ mode: 'perf', task: 'p', stress: 'true', client_script: '' });
+    check((perfClient.result.questions || []).filter((q) => q.field === 'client_script').length === 1, 'G3 without the client it runs: asked once where the mode asks too');
+    const g3 = await run({ mode: 'issue', task: 't', stress: 'True', server_script: '/s/server.sh', client_script: '/s/client.sh' });
+    const g3verify = g3.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(g3.result.status !== 'needs_input' && g3verify && g3verify.ins.stress === true,
+      `true as a word in any case starts the run with the gate on: ${g3.result.status}`);
+    const g3off = await run({ mode: 'issue', task: 't', stress: 'False' });
+    const g3offVerify = g3off.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(g3off.result.status !== 'needs_input' && g3offVerify && g3offVerify.ins.stress === false,
+      `and false as a word starts it with the gate off: ${g3off.result.status}`);
+    // The gate reads its field as the check of the definition does. Blanks around the word change nothing: a word
+    // the check lets through and the gate reads as off would leave G3 out without a question.
+    for (const [value, want] of [[' true ', true], ['\ttrue\n', true], ['TRUE', true], [' False ', false], [true, true], [false, false]]) {
+      const r = await run({ mode: 'issue', task: 't', stress: value, server_script: '/s/server.sh' });
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status !== 'needs_input' && v && v.ins.stress === want,
+        `${JSON.stringify(value)} is ${want} for the check and for the gate alike: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
+    // So for the questions that follow from the gate: an issue with the gate on names its server.
+    const padded = await run({ mode: 'issue', task: 't', stress: ' true ' });
+    check(asks(padded, 'server_script') && !asks(padded, 'stress'), `" true " turns the gate on for the questions too: ${(padded.result.questions || []).map((q) => q.field)}`);
+    // A value that only reads "true" once it is made a string (a list, an object) is no word of the user's, and
+    // neither is a number: each is asked about, and turns nothing on.
+    for (const value of [['true'], { on: true }, 'yes', 1, 0, '  ', 'true false']) {
+      const r = await run({ mode: 'issue', task: 't', stress: value, server_script: '/s/server.sh' });
+      check(asks(r, 'stress') && (r.result.questions || []).filter((q) => q.field === 'stress').length === 1,
+        `${JSON.stringify(value)} is no word on the gate, and is asked about: ${r.result.status}`);
+    }
     const image = await run({ mode: 'issue', task: 't', framework_dir: '' });
     const setupIns = image.calls.find((c) => c.key === 'director:setup').ins;
     check(setupIns.framework_dir === '/sgl-workspace/sglang', `sglang defaults to the image's checkout: ${setupIns.framework_dir}`);
@@ -5819,47 +6049,54 @@ const scenarios = [
     try { await run({ mode: 'issue', task: 't', inferpilot_dir: '' }); } catch (e) { msg = e.message; }
     check(msg.includes('args.inferpilot_dir is required'), `no InferPilot checkout is still an error: ${msg}`);
   }],
-  ['arguments: with stability on the task names the server and the client G4 keeps up, and no template is offered for either', async () => {
+  ['arguments: with stress on the task names the server and the client G3 keeps up, and no template is offered for either', async () => {
     const fields = (r) => (r.result.questions || []).map((q) => q.field);
     const offers = (r) => (r.result.questions || []).filter((q) => (q.options || []).includes('template') || /template/i.test(q.question));
-    const none = await run({ mode: 'issue', task: 't', stability: true, client_script: '' });
+    const none = await run({ mode: 'issue', task: 't', stress: true, client_script: '' });
     check(asks(none, 'server_script') && asks(none, 'client_script') && fields(none).length === 2,
       `an issue with neither is asked for both, and for nothing else: ${fields(none)}`);
-    // An issue that stops before its fix has nothing for G5 to measure: the client is asked for on G4's account alone.
-    const early = await run({ mode: 'issue', task: 't', stability: true, client_script: '', stop_after: 'Reproduce' });
+    // An issue that stops before its fix has nothing for G5 to measure: the client is asked for on G3's account alone.
+    const early = await run({ mode: 'issue', task: 't', stress: true, client_script: '', stop_after: 'Reproduce' });
     const eq = (early.result.questions || []).find((q) => q.field === 'client_script') || {};
-    check(eqList(fields(early), ['server_script', 'client_script']) && /G4 keeps up for more than 48 hours/.test(eq.question || '')
-      && !/G5/.test(`${eq.question} ${eq.why}`), `before the fix, on G4's account alone: ${JSON.stringify(eq)}`);
+    check(eqList(fields(early), ['server_script', 'client_script']) && /G3 keeps up for more than 48 hours/.test(eq.question || '')
+      && !/G5/.test(`${eq.question} ${eq.why}`), `before the fix, on G3's account alone: ${JSON.stringify(eq)}`);
     check(offers(none).length === 0, `neither question offers a template: ${JSON.stringify(offers(none).map((q) => q.field))}`);
-    const ci = await run({ mode: 'ci', task: 'c', stability: 'true', client_script: '/s/client.sh' });
+    const ci = await run({ mode: 'ci', task: 'c', stress: 'true', client_script: '/s/client.sh' });
     check(asks(ci, 'server_script') && eqList(fields(ci), ['server_script']), `a ci task is asked for the one it lacks: ${fields(ci)}`);
-    // A feature is asked for both scripts by its mode, stability on or off (G5 measures every feature): G4 adds no question.
-    const feature = await run({ mode: 'feature', task: 't', stability: true, client_script: '' });
+    // A feature is asked for both scripts by its mode, stress on or off (G5 measures every feature): G3 adds no question.
+    const feature = await run({ mode: 'feature', task: 't', stress: true, client_script: '' });
     check(asks(feature, 'client_script') && eqList(fields(feature), ['client_script']) && offers(feature).length === 1,
-      `a feature is asked for its client once, by its mode, as with stability off: ${fields(feature)}`);
-    const noServer = await run({ mode: 'feature', task: 't', stability: true, server_script: '', client_script: '/s/client.sh' });
+      `a feature is asked for its client once, by its mode, as with stress off: ${fields(feature)}`);
+    const noServer = await run({ mode: 'feature', task: 't', stress: true, server_script: '', client_script: '/s/client.sh' });
     check(fields(noServer).filter((f) => f === 'server_script').length === 1, `the server is asked once where the mode asks too: ${fields(noServer)}`);
-    const off = await run({ mode: 'issue', task: 't', stability: false });
-    check(off.result.status !== 'needs_input', `with stability off an issue names neither: ${off.result.status}`);
+    const off = await run({ mode: 'issue', task: 't', stress: false });
+    check(off.result.status !== 'needs_input', `with stress off an issue names neither: ${off.result.status}`);
+    // G3 is one test, the client kept up: a task that names its server and its client is asked for nothing more,
+    // in any mode. There is no long-context test beside the load, and no script to name for one.
+    for (const mode of ['feature', 'issue', 'ci', 'perf']) {
+      const bare = await run({ mode, task: 't', stress: true, server_script: '/s/server.sh' });
+      check(bare.result.status !== 'needs_input' && !bare.lines.some((l) => /long_context_script/.test(l)),
+        `${mode}: with stress on, its server and its client, nothing is asked: ${fields(bare)}`);
+    }
     // InferPilot's client, named by the task all the same, runs the task's workload: never lengths and a concurrency of its own.
-    const tpl = await run({ mode: 'issue', task: 't', stability: true, server_script: '/s/server.sh', client_script: 'template' });
+    const tpl = await run({ mode: 'issue', task: 't', stress: true, server_script: '/s/server.sh', client_script: 'template' });
     check(asks(tpl, 'workload') && eqList(fields(tpl), ['workload']), `the template named without a workload: the workload is asked for: ${fields(tpl)}`);
-    const tplFeature = await run({ mode: 'feature', task: 't', stability: true, client_script: 'Template' });
+    const tplFeature = await run({ mode: 'feature', task: 't', stress: true, client_script: 'Template' });
     check(asks(tplFeature, 'workload') && eqList(fields(tplFeature), ['workload']), `the same for a feature, asked once: ${fields(tplFeature)}`);
-    const tplPart = await run({ mode: 'ci', task: 'c', stability: true, server_script: '/s/server.sh', client_script: 'template',
+    const tplPart = await run({ mode: 'ci', task: 'c', stress: true, server_script: '/s/server.sh', client_script: 'template',
       workload: '{"conc":64}' });
     check(asks(tplPart, 'workload') && eqList(fields(tplPart), ['workload']),
       `and a workload that names only a part of the load is asked for again: ${fields(tplPart)}`);
     const rendered = { 'director:setup': () => ({ ...DEFAULTS['director:setup'](), client_script: `${RUN}/scripts/perf.sh` }) };
-    const load = await run({ mode: 'issue', task: 't', stability: true, server_script: '/s/server.sh', client_script: 'template',
+    const load = await run({ mode: 'issue', task: 't', stress: true, server_script: '/s/server.sh', client_script: 'template',
       workload: '{"isl":8192,"osl":1024,"conc":64}' }, rendered);
     const ve = load.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(load.result.status !== 'needs_input' && ve && ve.ins.stability === true && ve.ins.client_script === `${RUN}/scripts/perf.sh`
+    check(load.result.status !== 'needs_input' && ve && ve.ins.stress === true && ve.ins.client_script === `${RUN}/scripts/perf.sh`
       && ve.ins.server_script === '/s/server.sh',
       `with its workload the run starts, on the task's server and the rendered client: ${load.result.status} ${ve && ve.ins.client_script}`);
     const plain = await run({ mode: 'issue', task: 't', client_script: 'template', stop_after: 'Reproduce' }, rendered);
     check(plain.result.status !== 'needs_input',
-      `without stability, and stopping before its fix, a task that names the template is asked nothing more: ${plain.result.status}`);
+      `without stress, and stopping before its fix, a task that names the template is asked nothing more: ${plain.result.status}`);
   }],
   ['arguments: an output_script that names no script is asked about before anything runs, so that the answer can take its place', async () => {
     const fields = (r) => (r.result.questions || []).map((q) => q.field);
@@ -5893,54 +6130,40 @@ const scenarios = [
     const word = await run({ mode: 'feature', task: 't', text_model: 'yes' });
     check(word.result.status === 'ready_for_review', `a feature task is not asked what its model is: ${word.result.status}`);
   }],
-  ['arguments: with long_context on the task names the test G3 runs, and nothing stands in for it', async () => {
+  ['arguments: long_context, stability and long_context_script, the fields of the two gates G3 was, are no fields: a definition that still sets one is read without it', async () => {
+    // Long context (the earlier G3) and stability (the earlier G4) are one test, which one field turns on: stress.
+    // Their fields went with them, and the script of the long-context test too. Nothing reads one: it asks
+    // nothing, turns nothing on, reaches no role, and is no part of the definition the run records or hands on.
     const fields = (r) => (r.result.questions || []).map((q) => q.field);
+    const SCRIPTS = { server_script: '/s/server.sh', client_script: '/s/client.sh' };
+    const OLD = /long_context|stability/;
+    const old = { long_context: true, stability: 'true', long_context_script: '/s/niah.sh', answers: { stability: true, long_context_script: '/s/niah.sh' } };
     for (const mode of ['feature', 'issue', 'ci', 'perf']) {
-      const none = await run({ mode, task: 't', long_context: true });
-      const q = (none.result.questions || []).find((x) => x.field === 'long_context_script') || {};
-      check(asks(none, 'long_context_script') && eqList(fields(none), ['long_context_script']),
-        `${mode}: with long_context on and no test of its own, the task is asked for it, and for nothing else: ${fields(none)}`);
-      check(!(q.options || []).length && /InferPilot has no template for it/.test(q.question || ''),
-        `${mode}: the question offers nothing in its place: ${JSON.stringify(q)}`);
+      for (const [stress, want] of [[undefined, false], [true, true], ['false', false]]) {
+        const r = await run({ mode, task: 't', ...SCRIPTS, ...old, ...(stress === undefined ? {} : { stress }) });
+        const ve = r.calls.find((c) => c.key === 'verify_engineer:verify');
+        check(r.result.status !== 'needs_input' && ve && ve.ins.stress === want,
+          `${mode}, stress ${JSON.stringify(stress)}: the old fields ask nothing and turn nothing on: ${r.result.status} ${fields(r)}, stress ${ve && ve.ins.stress}`);
+        check(r.calls.every((c) => !Object.keys(c.ins).some((k) => OLD.test(k))) && !Object.keys(r.result.task_def).some((k) => OLD.test(k))
+          && !(r.result.assumptions || []).some((a) => OLD.test(a)) && !r.lines.some((l) => /^\[inferpilot\] /.test(l) && OLD.test(l)),
+          `${mode}, stress ${JSON.stringify(stress)}: no role, no record and no line of the run has an old field: ${JSON.stringify(r.result.task_def)}`);
+      }
     }
-    const tpl = await run({ mode: 'feature', task: 't', long_context: 'true', long_context_script: 'template' });
-    check(asks(tpl, 'long_context_script'), `"template" is no answer, since InferPilot has none: ${fields(tpl)}`);
-    // The answer takes the place of the value the task gave, which would otherwise win over it and be asked about again.
-    const again = (tpl.result.next || {}).rerun_with || {};
-    check(again.long_context_script === '' && 'long_context_script' in (again.answers || {}),
-      `the value the run could not use is cleared for the next run: ${JSON.stringify(again)}`);
-    const answered = await run({ mode: 'feature', task: 't', long_context: 'true', long_context_script: 'template', ...again,
-      answers: { long_context_script: '/s/niah.sh' } });
-    const av = answered.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(answered.result.status !== 'needs_input' && av && av.ins.long_context_script === '/s/niah.sh',
-      `and with the answer the run starts on the script the user named: ${answered.result.status}, ${av && av.ins.long_context_script}`);
-    const blank = await run({ mode: 'feature', task: 't', long_context: true, long_context_script: '   ' });
-    check(asks(blank, 'long_context_script'), `a path of blanks names no script: ${fields(blank)}`);
-    const padded = await run({ mode: 'feature', task: 't', long_context: true, long_context_script: ' /s/niah.sh ' });
-    const pv = padded.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(pv && pv.ins.long_context_script === '/s/niah.sh', `the roles read the path without the blanks around it: ${JSON.stringify(pv && pv.ins.long_context_script)}`);
-    const off = await run({ mode: 'feature', task: 't', long_context: false });
-    check(off.result.status !== 'needs_input', `with long_context off a task names no test: ${off.result.status}`);
-    const unused = await run({ mode: 'feature', task: 't', long_context_script: '/s/niah.sh' });
-    const uv = unused.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(unused.result.status !== 'needs_input' && uv && uv.ins.long_context === false,
-      `a test the task names does not turn the gate on: ${unused.result.status}, long_context ${uv && uv.ins.long_context}`);
-    const ready = await run({ mode: 'issue', task: 't', long_context: true, long_context_script: '/s/niah.sh' });
-    const ve = ready.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(ready.result.status !== 'needs_input' && ve && ve.ins.long_context === true && ve.ins.long_context_script === '/s/niah.sh',
-      `with its test the run starts, and the verify engineer reads which one G3 runs: ${ready.result.status}, ${ve && ve.ins.long_context_script}`);
-    check(ready.result.task_def.long_context_script === '/s/niah.sh', 'the definition the run records names it');
-    // From a request in plain words the intake sets the gate and the script; the same check then applies.
-    const said = await run({ request: 'port this PR and run the long-context test with /s/niah.sh', mode: 'feature', task: 't' }, {
-      'intake:define': () => ({ status: 'ready', questions: [],
-        task_def: { mode: 'feature', task: 't', long_context: true, long_context_script: '/s/niah.sh' } }),
+    // Nor does a run that stops at its questions hand one on, or one the Intake returns reach the definition.
+    const asked = await run({ mode: 'feature', task: 't', model_path: '', ...old });
+    const again = (asked.result.next || {}).rerun_with || {};
+    check(asked.result.status === 'needs_input' && !fields(asked).includes('stress') && !Object.keys(again).some((k) => OLD.test(k))
+      && !Object.keys(again.answers || {}).some((k) => OLD.test(k)),
+      `a run that asks for something else asks nothing of the old fields, and hands none on: ${fields(asked)}, ${JSON.stringify(again)}`);
+    const returned = await run({ request: 'port this PR', mode: 'feature', task: 't' }, {
+      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stability: true, long_context: true, long_context_script: '/s/niah.sh' } }),
     });
-    const sv = said.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(sv && sv.ins.long_context === true && sv.ins.long_context_script === '/s/niah.sh', 'the intake turns the request into both fields');
-    const half = await run({ request: 'port this PR and run the long-context gate', mode: 'feature', task: 't' }, {
-      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', long_context: true } }),
-    });
-    check(asks(half, 'long_context_script'), `a definition the intake calls ready, with the gate on and no test, is still asked: ${fields(half)}`);
+    const rv = returned.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(returned.result.status !== 'needs_input' && rv && rv.ins.stress === false && !Object.keys(returned.result.task_def).some((k) => OLD.test(k)),
+      `an old field the Intake returns is dropped with every field beyond the task's: ${returned.result.status}, ${JSON.stringify(returned.result.task_def)}`);
+    // The script, the documents and the Intake's instructions name none of them.
+    const src = readFileSync(SCRIPT, 'utf8');
+    check(!/long_context|stability:|\.stability\b|'stability'/.test(src), 'inferpilot.js reads no field of the gates before G3');
   }],
   ['intake: a complete definition starts without it', async () => {
     const r = await run({ mode: 'issue', task: 'i' });
@@ -5994,33 +6217,163 @@ const scenarios = [
     check(r.result.mode === 'issue' && r.result.task_def.task.endsWith('/38849'), `mode ${r.result.mode}, task ${r.result.task_def.task}`);
   }],
   ['intake: a gate the request asks for is kept beside a goal the caller gave', async () => {
-    const r = await run({ request: 'port this PR and run the 48-hour stability test', mode: 'feature', task: 't', goal: '20% faster',
+    const r = await run({ request: 'port this PR and run the 48-hour workload stress test', mode: 'feature', task: 't', goal: '20% faster',
       client_script: '/s/client.sh' }, {
       'intake:define': () => ({ status: 'ready', questions: [],
-        task_def: { mode: 'feature', task: 't', goal: 'the port passes its gates', stability: true } }),
+        task_def: { mode: 'feature', task: 't', goal: 'the port passes its gates', stress: true } }),
     });
     check(r.result.status === 'ready_for_review', `status ${r.result.status}`);
     const ve = r.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(ve && ve.ins.goal === '20% faster' && ve.ins.stability === true && ve.ins.long_context === false,
-      `the caller's goal, and the gate the request asked for: ${JSON.stringify(ve && [ve.ins.goal, ve.ins.stability, ve.ins.long_context])}`);
-    check(r.result.task_def.goal === '20% faster' && r.result.task_def.stability === true, 'both are in the definition the run records');
-    const off = await run({ request: 'port this PR and run the 48-hour stability test', mode: 'feature', task: 't', stability: false }, {
-      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stability: true } }),
+    check(ve && ve.ins.goal === '20% faster' && ve.ins.stress === true,
+      `the caller's goal, and the gate the request asked for: ${JSON.stringify(ve && [ve.ins.goal, ve.ins.stress])}`);
+    check(r.result.task_def.goal === '20% faster' && r.result.task_def.stress === true, 'both are in the definition the run records');
+    const off = await run({ request: 'port this PR and run the 48-hour workload stress test', mode: 'feature', task: 't', stress: false }, {
+      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stress: true } }),
     });
     const ov = off.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(ov && ov.ins.stability === false, 'a field the caller set still wins over the intake');
+    check(ov && ov.ins.stress === false, 'a field the caller set still wins over the intake');
   }],
   ['intake: a gate field the intake fills with another word than true or false is asked for again, never read as off', async () => {
     const answers = [];
-    const r = await run({ request: 'port this PR and run the stability test', mode: 'feature', task: 't', client_script: '/s/client.sh' }, {
+    const r = await run({ request: 'port this PR and run the workload stress test', mode: 'feature', task: 't', client_script: '/s/client.sh' }, {
       'intake:define': (ins, n) => {
         answers.push(n === 1 ? 'yes' : true);
-        return { status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stability: answers[answers.length - 1] } };
+        return { status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', stress: answers[answers.length - 1] } };
       },
     }, { schemaRetries: 1 });
     check(answers.length === 2 && answers[0] === 'yes', `"yes" does not match the schema, and the intake answers again: ${JSON.stringify(answers)}`);
     const ve = r.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(ve && ve.ins.stability === true, 'the gate the request asked for is on');
+    check(ve && ve.ins.stress === true, 'the gate the request asked for is on');
+  }],
+  ['intake: the caller\'s word on the gate reaches the Intake as true or false, and an answer that copies it passes the schema', async () => {
+    // The Intake's schema takes the word as true or false and in no other form. " true " and "TRUE" are the word
+    // too (stressWord): given to the Intake as written, an answer that copied the field would fail the schema as a
+    // whole, and the reading of the request would be lost with it. So the Intake is given the word itself.
+    const copies = (seen) => ({ 'intake:define': (ins) => {
+      seen.push({ given: ins.given, answers: ins.answers });
+      return { status: 'ready', questions: [], assumptions: ['read from the request'],
+        task_def: { ...ins.answers, ...ins.given, mode: 'feature', task: 'the task the request names', client_script: '/s/client.sh', server_script: '/s/server.sh' } };
+    } });
+    for (const [written, want] of [[' true ', true], ['TRUE', true], ['\ttrue\n', true], [' False ', false], ['FALSE', false], ['true', true], [false, false]]) {
+      for (const how of ['field', 'answer']) {
+        const seen = [];
+        const said = how === 'field' ? { stress: written } : { answers: { stress: written } };
+        const r = await run({ request: 'port this PR', mode: 'feature', ...said }, copies(seen), { schemaRetries: 0 });
+        const got = seen[0] && (how === 'field' ? seen[0].given.stress : seen[0].answers.stress);
+        check(seen.length === 1 && got === want, `the Intake is given ${JSON.stringify(written)} (${how}) as ${want}: ${JSON.stringify(seen[0])}`);
+        const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+        check(r.result.status !== 'needs_input' && r.result.task_def.task === 'the task the request names' && r.result.task_def.stress === want
+          && v && v.ins.stress === want && (r.result.assumptions || []).includes('read from the request'),
+          `its answer, which copies the field, passes the schema, and the reading of the request is kept (${JSON.stringify(written)}, ${how}): `
+          + `${r.result.status}, ${JSON.stringify(r.result.task_def)}`);
+      }
+    }
+    // A value that is no such word is not given to the Intake, which could only copy it into an answer the schema
+    // refuses. The reading of the request is kept, and the run asks about the value itself, once.
+    for (const [value, how] of [['yes', 'field'], [['true'], 'field'], [1, 'answer'], ['on', 'answer']]) {
+      const seen = [];
+      const said = how === 'field' ? { stress: value } : { answers: { stress: value } };
+      const r = await run({ request: 'port this PR', mode: 'feature', ...said }, copies(seen), { schemaRetries: 0 });
+      check(seen.length === 1 && !('stress' in seen[0].given) && !('stress' in seen[0].answers),
+        `${JSON.stringify(value)} (${how}) is not handed to the Intake: ${JSON.stringify(seen[0])}`);
+      check(r.result.status === 'needs_input' && eqList((r.result.questions || []).map((q) => q.field), ['stress'])
+        && r.result.task_def.task === 'the task the request names',
+        `and is asked about, with the reading of the request kept: ${r.result.status}, ${JSON.stringify(r.result.task_def)}`);
+    }
+    // Without a request the definition has the word itself as well, and so has what a rerun is handed.
+    const plain = await run({ mode: 'issue', task: 't', stress: ' TRUE ', server_script: '/s/server.sh' });
+    check(plain.result.task_def.stress === true, `the definition the run records has the word, not how it was written: ${JSON.stringify(plain.result.task_def.stress)}`);
+    // The Intake's own word is kept as the word too.
+    const reads = await run({ request: 'port this PR and run the workload stress test', mode: 'feature', task: 't' }, {
+      'intake:define': () => ({ status: 'ready', questions: [], task_def: { mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', stress: 'true' } }) });
+    check(reads.result.task_def.stress === true, `the Intake's "true" is recorded as true: ${JSON.stringify(reads.result.task_def.stress)}`);
+  }],
+  ['intake: stress is the user\'s to set or the Intake\'s to read from a request, a stress test or a long-context test, and what the Intake assumed is in the log before anything starts', async () => {
+    // G3 is one test, and one field turns it on. The user sets it, or the Intake reads it from the words of the
+    // request: a stress test (压测), a long-context test (长上下文测试), a stability or soak run all ask for it.
+    const reads = (stress, assumptions) => ({ 'intake:define': (ins) => ({ status: 'ready', questions: [], ...(assumptions ? { assumptions } : {}),
+      task_def: { ...ins.given, mode: ins.given.mode || 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', ...(stress === undefined ? {} : { stress }) } }) });
+    const at = (r, re) => r.lines.findIndex((l) => re.test(l));
+    const SETUP = /^=== PHASE.*: Setup ===/;
+    const assumed = (r) => r.lines.filter((l) => l.startsWith('[inferpilot] the Intake assumes: ')).map((l) => l.slice('[inferpilot] the Intake assumes: '.length));
+    const reported = (r) => (r.calls.find((c) => c.key === 'director:report') || { ins: {} }).ins.assumptions;
+    for (const request of ['把这个 PR 移植过来，并做压测', '移植这个 PR，再跑一下长上下文测试', 'port this PR and run a long-context test', 'port this PR and soak it']) {
+      const words = `stress is on: read from the request ("${request}")`;
+      const r = await run({ request, mode: 'feature' }, reads(true, [words]));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status === 'ready_for_review' && v && v.ins.stress === true && r.result.task_def.stress === true,
+        `"${request}": the Intake's reading turns G3 on: ${r.result.status}, stress ${v && v.ins.stress}`);
+      // A load of more than two days is in the log, with the words it was read from, before anything starts.
+      check(eqList(assumed(r), [words]) && at(r, SETUP) > r.lines.indexOf(`[inferpilot] the Intake assumes: ${words}`)
+        && eqList(r.result.assumptions, [words]) && eqList(reported(r), [words]),
+        `"${request}": what the Intake assumed is in the log before Setup, and in the result and the report: ${JSON.stringify(assumed(r))}`);
+    }
+    // The caller's own word decides, whatever the Intake reads: as a field, or as an answer.
+    for (const [said, want] of [[{ stress: false }, false], [{ answers: { stress: 'false' } }, false], [{ stress: true }, true], [{ answers: { stress: ' TRUE ' } }, true]]) {
+      const r = await run({ request: 'port this PR and run a long-context test', mode: 'feature', ...said }, reads(!want));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.result.status !== 'needs_input' && v && v.ins.stress === want && r.result.task_def.stress === want,
+        `the caller's ${JSON.stringify(said)} decides, whatever the Intake returns: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
+    // Nor does the Intake ask against that word. A question of its own on the gate, put again by every rerun that
+    // reads the same request, would keep the run at its questions for good: with the caller's word, true or false,
+    // it is not put. Without that word it is, and so is the question about a value that is no word; the Intake's
+    // other questions stand either way.
+    const asksOf = (r) => (r.result.questions || []).map((q) => q.field);
+    const asksAgain = (more) => ({ 'intake:define': (ins) => ({ status: 'needs_input',
+      questions: [{ field: 'stress', question: 'Should the run include G3?', why: 'the request may ask for a stress test', options: ['true', 'false'] }, ...(more || [])],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh' } }) });
+    const unsure = { request: 'port this PR, and stress it if that is cheap', mode: 'feature' };
+    const first = await run(unsure, asksAgain());
+    check(first.result.status === 'needs_input' && eqList(asksOf(first), ['stress']), `the Intake's question on the gate is put while the caller has said nothing: ${asksOf(first)}`);
+    for (const [word, want] of [[true, true], ['true', true], [' TRUE ', true], [false, false], ['false', false]]) {
+      for (const said of [{ stress: word }, { answers: { stress: word } }]) {
+        const r = await run({ ...unsure, ...said }, asksAgain());
+        const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+        check(r.result.status !== 'needs_input' && v && v.ins.stress === want,
+          `the Intake's question is not put against the caller's ${JSON.stringify(said)}: ${r.result.status} ${asksOf(r)}, stress ${v && v.ins.stress}`);
+      }
+    }
+    for (const said of [{ stress: 'yes' }, { answers: { stress: ['true'] } }]) {
+      const r = await run({ ...unsure, ...said }, asksAgain());
+      check(r.result.status === 'needs_input' && eqList(asksOf(r), ['stress']), `a value that is no word is still asked about, once: ${JSON.stringify(said)} ${asksOf(r)}`);
+    }
+    const twoGaps = await run({ ...unsure, stress: true }, asksAgain([{ field: 'model_path', question: 'Which model?', why: 'w' }]));
+    check(eqList(asksOf(twoGaps), ['model_path']), `the Intake's other questions stand: ${asksOf(twoGaps)}`);
+    // Without a request the Intake has no words to read the gate from: what it returns of it is on nobody's word,
+    // and is not taken. (The Intake runs here because the definition is not complete without it.) The caller's own
+    // field turns the gate on there as anywhere.
+    for (const value of [true, 'true']) {
+      const r = await run({ mode: 'issue', task: 't', client_script: '' }, reads(value));
+      const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
+      check(r.keys.includes('intake:define') && r.result.status !== 'needs_input' && v && v.ins.stress === false && !('stress' in r.result.task_def),
+        `without a request, the Intake's stress ${JSON.stringify(value)} turns nothing on: ${r.result.status}, stress ${v && v.ins.stress}`);
+    }
+    const own = await run({ mode: 'issue', task: 't', client_script: '', stress: true }, reads(undefined));
+    const ov = own.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(own.keys.includes('intake:define') && ov && ov.ins.stress === true, `and the caller's own field does: ${own.result.status}, stress ${ov && ov.ins.stress}`);
+    // The list has each line once: an assumption given twice, or with blanks around it, is one line, and a blank none.
+    const listed = ['Setup picks free GPUs', 'framework=sglang (default)'];
+    const twice = await run({ request: 'port this PR', mode: 'feature' },
+      reads(undefined, ['Setup picks free GPUs', ' Setup picks free GPUs ', '', 'framework=sglang (default)', 'Setup picks free GPUs']));
+    check(eqList(twice.result.assumptions, listed) && eqList(assumed(twice), listed) && eqList(reported(twice), listed),
+      `the log, the result and the report have one list, each line once: ${JSON.stringify(assumed(twice))}`);
+    // A run that stops at its questions has said the list too, and its record holds it.
+    const stops = await run({ request: 'port this PR', mode: 'feature' }, { 'intake:define': (ins) => ({ status: 'needs_input', assumptions: ['Setup picks free GPUs'],
+      questions: [{ field: 'model_path', question: 'Which model?', why: 'w' }],
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '' } }) });
+    check(stops.result.status === 'needs_input' && eqList(stops.result.assumptions, ['Setup picks free GPUs']) && eqList(assumed(stops), ['Setup picks free GPUs']),
+      `a run that stops at its questions has the list in its log and its record: ${JSON.stringify(stops.result.assumptions)}`);
+    // A definition that starts without the Intake has no such line.
+    const direct = await run({ mode: 'feature', task: 't', stress: true });
+    check(!direct.keys.includes('intake:define') && !assumed(direct).length && !(direct.result.assumptions || []).length,
+      `a definition that needs no Intake has no assumption of the Intake's: ${JSON.stringify(direct.result.assumptions)}`);
+    const doc = readFileSync(path.join(INFERPILOT, 'roles', 'intake.md'), 'utf8').replace(/\s+/g, ' ');
+    check(doc.includes('a stress test (压测, workload 压测), a long-context test (长上下文测试), a stability or soak run')
+      && doc.includes('Where you read it from the request, say in `assumptions` which words you read it from')
+      && doc.includes('A `stress` the caller gave, as a field or as an answer, is the definition\'s: leave it as it is, and ask nothing about it')
+      && doc.includes('Without a request there is nothing to read it from: leave it out, since what you return of it then is not taken'),
+      'the Intake is told which words ask for the gate, to say which it read, and whose word stands');
   }],
   ['intake: a request outside InferPilot is rejected with what to do instead', async () => {
     const r = await run({ request: 'push my branch and comment on the PR' }, {

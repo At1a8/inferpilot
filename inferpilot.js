@@ -1,7 +1,7 @@
 export const meta = {
   name: 'inferpilot',
-  description: 'InferPilot: the framework agent for open-source LLM inference frameworks on AMD GPUs (sglang first). It turns one task (an upstream feature to bring to AMD, an AMD user issue, a red AMD CI job, a system-level performance gap) into a verified, reviewable pull request: correct first (independent unit gates, G0 and G2 against a same-pattern baseline, G3 and G4 when the task asks, an investigation loop with controls), then fast (equal-budget G5), within the community rules of knowledge/guardrails.md. mode=scan writes the day\'s report on the framework (the AMD CI on main, user issues by priority, upstream changes AMD needs to follow, and the model support dashboard: which sglang features each roadmap model supports on NVIDIA and on AMD, and what changed in it since the previous report) and ranks the tasks in it, changing no code. InferPilot never pushes and never posts upstream: it prepares the branch, the PR body and the reply drafts for a human; what it posts goes to its own repository, only with the user\'s GITHUB_TOKEN: the knowledge a run proved, as a pull request for a human to merge, and a scan\'s daily report, as an issue (when the token cannot write there, a local file for a human to share).',
-  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since, args.upstream_repos and args.rescan (scan: a report from the last 24 hours makes the run ask before scanning again), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.long_context and args.stability (correctness gates that run only when the task asks, each off by default: G3, args.long_context_script, the user\'s own needle-in-a-haystack test on long prompts, asked for when a task with long_context on names none since InferPilot has no template for it, and G4, args.client_script run back to back for more than 48 hours against one server, once in a run, which needs a client_script), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
+  description: 'InferPilot: the framework agent for open-source LLM inference frameworks on AMD GPUs (sglang first). It turns one task (an upstream feature to bring to AMD, an AMD user issue, a red AMD CI job, a system-level performance gap) into a verified, reviewable pull request: correct first (independent unit gates, G0 and G2 against a same-pattern baseline, G3, the workload stress test, when the task asks, an investigation loop with controls), then fast (equal-budget G5), within the community rules of knowledge/guardrails.md. mode=scan writes the day\'s report on the framework (the AMD CI on main, user issues by priority, upstream changes AMD needs to follow, and the model support dashboard: which sglang features each roadmap model supports on NVIDIA and on AMD, and what changed in it since the previous report) and ranks the tasks in it, changing no code. InferPilot never pushes and never posts upstream: it prepares the branch, the PR body and the reply drafts for a human; what it posts goes to its own repository, only with the user\'s GITHUB_TOKEN: the knowledge a run proved, as a pull request for a human to merge, and a scan\'s daily report, as an issue (when the token cannot write there, a local file for a human to share).',
+  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since, args.upstream_repos and args.rescan (scan: a report from the last 24 hours makes the run ask before scanning again), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.stress (G3, the workload stress test, a correctness gate that runs only when the task asks, off by default: one long-context stress test, args.client_script on long prompts run back to back for more than 48 hours against one server, once in a run, which needs a server_script and a client_script; a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those words), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
   phases: [
     { title: 'Intake', detail: 'intake: turn a request, or a definition with gaps, into a complete task definition; questions when something is missing' },
     { title: 'Setup', detail: 'director: run dir, the task\'s branch in the framework checkout, the server and client scripts, baseline (not in scan)' },
@@ -17,7 +17,7 @@ export const meta = {
     { title: 'Plan', detail: 'architect: performance work packages, kernel hand-offs, PRs to apply [perf]' },
     { title: 'Implement', detail: 'implementer per work package, independent test_engineer unit + feature-off gate, rollback on a measured failure' },
     { title: 'Kernel', detail: 'kernel_liaison: kernel hand-offs to args.kernel_backend (none records them; geak runs the kernel lane of a GEAK checkout as an outside program; command runs a kernel agent CLI); gains integrated as work packages' },
-    { title: 'Verify', detail: 'verify_engineer: G0 and G2 against the same-pattern baseline, G3 and G4 when the task asks, plus mode gates; investigator loop on failure' },
+    { title: 'Verify', detail: 'verify_engineer: G0 and G2 against the same-pattern baseline, G3 (the workload stress test) when the task asks, plus mode gates; investigator loop on failure' },
     { title: 'Investigate', detail: 'investigator: controls first, hypothesis ledger, fix or baseline bug' },
     { title: 'Performance', detail: 'perf_engineer: G5 equal-budget A/B and guard workloads' },
     { title: 'Review', detail: 'reviewer: independent review of the diff and its evidence; requested changes come back as work packages' },
@@ -94,11 +94,11 @@ const exactMinutes = (ms) => (ms > 0 ? Math.max(0.01, Math.round(ms / 600) / 100
 const ONE_SESSION = { schemaRetries: 0 };
 // More time for a call (callWithTime) is at most this many times its limit.
 const MAX_GRANT = 2;
-// A Verify round with G4 is the exception. G4 is one test of more than 48 hours, and its estimate counts it
+// A Verify round with G3 is the exception. G3 is one test of more than 48 hours, and its estimate counts it
 // twice, the run and the control a failure would need (verify_engineer.md): about 6 days, which no multiple of
-// a 6-hour limit reaches. The task asked for G4 (stability), so the round gets the limit it asks for, up to
+// a 6-hour limit reaches. The task asked for G3 (stress), so the round gets the limit it asks for, up to
 // this much, and the user is not asked for a second switch (agent_timeout_ms) to make the first one work.
-const G4_ROUND_MS = 7 * 24 * 3600 * 1000;
+const STRESS_ROUND_MS = 7 * 24 * 3600 * 1000;
 const ATTENTION = []; // state a human must clean up before anything else runs there (R.attention)
 const TIMED_OUT = { timedOut: true };
 const TIMED_OUT_CALLS = new Set(); // labels of calls that timed out: their agents may still be running
@@ -133,7 +133,7 @@ const TASK_KEYS = ['mode', 'task', 'goal', 'framework', 'framework_dir', 'model_
   'container', 'workload', 'server_script', 'client_script', 'accuracy_script', 'output_script', 'text_model', 'harness', 'apply_prs',
   'sources', 'since',
   'stop_after', 'resume_from', 'run_dir',
-  'auto_approve_design', 'held_out', 'guards', 'sweep', 'tune', 'long_context', 'stability', 'long_context_script',
+  'auto_approve_design', 'held_out', 'guards', 'sweep', 'tune', 'stress',
   'kernel_backend', 'kernel_backend_dir', 'kernel_backend_command', 'kernel_budget', 'rescan', 'upstream_repos',
   'image', 'image_ok', 'bisect_fixed', 'confirm_leads', 'reported_on'];
 // '' is accepted for the enums so an undecided field costs no schema retry; pick() drops it.
@@ -163,10 +163,9 @@ const TASK_DEF = S({
   kernel_backend_dir: str,
   kernel_backend_command: str,
   // set only when the request asks for the gate: true or false, as a word too; any other value ("yes", 1)
-  // is asked for again, since on() would read it as off and the run would leave the gate out
-  long_context: { enum: [true, false, 'true', 'false', ''] },
-  stability: { enum: [true, false, 'true', 'false', ''] },
-  long_context_script: str,
+  // is asked for again, since it would be read as off and the run would leave the gate out. The caller's own
+  // word reaches the Intake as true or false, whatever it was written as (intakeStage): copied, it matches
+  stress: { enum: [true, false, 'true', 'false', ''] },
 });
 const INTAKE = S({
   status: { type: 'string', enum: ['ready', 'needs_input', 'rejected'] },
@@ -199,6 +198,11 @@ const modelWord = (v) => {
 // to correct Setup, which judges by the model's files and the command that serves it.
 const callersModelWord = (raw) => (modelWord(raw.text_model) === null ? modelWord(asObject(raw.answers).text_model)
   : modelWord(raw.text_model));
+// The task's word on G3 (stress), read as that word is: true or false, as a boolean or as the word with blanks
+// around it, and null for anything else. One reading for the check of the definition, for the questions that
+// follow from the gate and for the gate itself: " true " is on wherever it is read, and a list or an object
+// that reads "true" once it is made a string turns nothing on.
+const stressWord = modelWord;
 // The pull requests a task names for the run to apply (apply_prs), as the words they were given in. The user's
 // word is what the caller gave: the field or, where the field is blank, the answer. What the Intake read into a
 // request is its reading, not that word (existingFix).
@@ -328,55 +332,49 @@ function missingFields(a) {
       + 'lengths, concurrency)?',
       `client_script is ${TEMPLATE}: InferPilot's serving benchmark runs the task's workload, and the task ${lacks}`);
   }
-  // A gate's field the caller set to anything but true or false would leave the gate out without a word.
-  const asked = (v) => String(v).trim().toLowerCase();
-  // So would the user's word on what the model is: read as nothing, it would leave Setup's word standing.
+  // The user's word on what the model is, set to anything but true or false, would be read as nothing, and leave
+  // Setup's word standing.
   if (BEFORE_A_FIX[mode] && a.text_model != null && a.text_model !== '' && modelWord(a.text_model) === null) {
     ask('text_model', 'Does the model answer text questions (true), or is it one that answers none, a diffusion, speech or embedding '
       + 'model (false)?', `text_model takes true or false, and ${JSON.stringify(a.text_model)} is neither: Setup's word on the model would stand`,
     ['true', 'false']);
   }
-  for (const [field, gate] of [['long_context', 'G3, the long-context gate'], ['stability', 'G4, the stability run of more than 48 hours']]) {
-    if (a[field] != null && a[field] !== '' && !['true', 'false'].includes(asked(a[field]))) {
-      ask(field, `Should the run include ${gate}?`,
-        `${field} takes true or false, and ${JSON.stringify(a[field])} is neither: the run would leave the gate out`, ['true', 'false']);
-    }
-  }
-  // G3 runs the task's own long-context test, as G4 keeps up the task's own client: the user asked for the gate
-  // and says what it runs. InferPilot has no template for such a test, and no role writes one in its place. A
-  // path of blanks names no script.
-  const g3script = String(a.long_context_script || '').trim();
-  if (mode !== 'scan' && asked(a.long_context) === 'true' && (!g3script || isTemplate(g3script))) {
-    ask('long_context_script', 'Which script runs the long-context test for G3 (absolute path)? It reads PORT, runs its prompts '
-      + "against the server and writes each request's result to OUT_DIR. InferPilot has no template for it.",
-      'long_context is on: G3 runs this test unchanged on the baseline and on the change');
+  // So with the gate's field: set to anything but true or false, it would leave the gate out without a word. It is
+  // read one way wherever it is read (stressWord): by this check, by the questions below and by the gate itself
+  // (STRESS). A value the check let through and the gate read another way would leave G3 out in silence, or run
+  // its two days on no word of the user's.
+  const stress = stressWord(a.stress);
+  if (a.stress != null && a.stress !== '' && stress === null) {
+    ask('stress', 'Should the run include G3, the workload stress test (one long-context stress test: the client_script, on long prompts, '
+      + 'run back to back for more than 48 hours against one server)?',
+      `stress takes true or false, and ${JSON.stringify(a.stress)} is neither: the run would leave the gate out`, ['true', 'false']);
   }
   // A fix that changes code the server runs is measured against the base as a feature is: G2 on gsm8k, G5 on the
   // task's client (validation_doctrine.md, G2 for a fix, G5 for a fix). An issue or a ci task that can reach a fix
   // names the model and the client for it. One that stops before the fix (stop_after) needs neither.
   const stop = String(a.stop_after || '').trim().toLowerCase();
   const fixes = !!BEFORE_A_FIX[mode] && !BEFORE_A_FIX[mode].includes(stop);
-  // G4 keeps the task's performance test up for more than 48 hours, and the user asked for it: the task names the
+  // G3 keeps the task's performance test up for more than 48 hours, and the user asked for it: the task names the
   // server that test runs against and the client that runs it. A feature and a perf task are asked for both above;
-  // an issue or a ci task is asked here: for the server on G4's account, for the client on G4's or on G5's. No
+  // an issue or a ci task is asked here: for the server on G3's account, for the client on G3's or on G5's. No
   // template is offered for either.
-  const g4 = (mode === 'issue' || mode === 'ci') && asked(a.stability) === 'true';
-  if (g4 && !a.server_script) {
-    ask('server_script', 'Which script starts the server that G4 keeps up for more than 48 hours (absolute path)? It must pass '
+  const g3 = (mode === 'issue' || mode === 'ci') && stress === true;
+  if (g3 && !a.server_script) {
+    ask('server_script', 'Which script starts the server that G3 keeps up for more than 48 hours (absolute path)? It must pass '
       + '--port $PORT and $EXTRA_ARGS to the server.',
-      'stability is on: G4 runs its client back to back against one server, which this script starts');
+      'stress is on: G3 runs its client back to back against one server, which this script starts');
   }
-  if ((g4 || fixes) && !a.client_script) {
-    const forG4 = 'stability is on: G4 runs this client back to back against one server';
-    ask('client_script', `Which script runs the workload that ${fixes ? 'G5 measures the fix on' : 'G4 keeps up for more than 48 hours'} `
+  if ((g3 || fixes) && !a.client_script) {
+    const forG3 = 'stress is on: G3 runs this client back to back against one server';
+    ask('client_script', `Which script runs the workload that ${fixes ? 'G5 measures the fix on' : 'G3 keeps up for more than 48 hours'} `
       + '(absolute path)? It reads PORT and writes its logs to OUT_DIR.',
       fixes ? 'a fix that changes code the server runs is measured against the base with it: G5 shows that the fix is no slower; with '
-        + `stop_after set to a phase before the fix, no client is needed${g4 ? `; ${forG4}` : ''}` : forG4);
+        + `stop_after set to a phase before the fix, no client is needed${g3 ? `; ${forG3}` : ''}` : forG3);
   }
   // A task that names InferPilot's client all the same gives the workload it runs: without one the template would
-  // run lengths and a concurrency of its own, which nobody asked for: for G5's judgement, or for G4's two days.
-  if ((g4 || fixes) && gaps.length) {
-    ask('workload', `Which workload should InferPilot's client ${fixes ? 'run for the fix' : 'keep up for G4'} (input and output `
+  // run lengths and a concurrency of its own, which nobody asked for: for G5's judgement, or for G3's two days.
+  if ((g3 || fixes) && gaps.length) {
+    ask('workload', `Which workload should InferPilot's client ${fixes ? 'run for the fix' : 'keep up for G3'} (input and output `
       + 'lengths, concurrency)?',
       `client_script is ${TEMPLATE}: InferPilot's serving benchmark runs the task's workload, and the task ${lacks}`);
   }
@@ -407,10 +405,10 @@ function missingFields(a) {
       + 'when it is on this machine.',
       'a fix that changes code the server runs is measured on gsm8k against the base; with stop_after set to a phase before the fix, no model is needed');
   }
-  // The fix for a model that answers no text questions is measured with the task's own output comparison, as G3
-  // runs the task's own long-context test: InferPilot has no template for one. Whether the model is such a one is
-  // Setup's to say, and the run asks for the script then (outputsLacking). What Intake can see is a value that
-  // names no script: left as it is, it would win over the answer to that question, and be asked about again.
+  // The fix for a model that answers no text questions is measured with the task's own output comparison:
+  // InferPilot has no template for one. Whether the model is such a one is Setup's to say, and the run asks for
+  // the script then (outputsLacking). What Intake can see is a value that names no script: left as it is, it
+  // would win over the answer to that question, and be asked about again.
   const outputs = a.output_script == null ? '' : String(a.output_script);
   if (BEFORE_A_FIX[mode] && outputs && (!outputs.trim() || isTemplate(outputs))) {
     ask('output_script', OUTPUTS_ASK, `output_script is ${JSON.stringify(outputs)}, which names no script: InferPilot has no template for an `
@@ -425,25 +423,52 @@ async function intakeStage(raw) {
   const request = String(raw.request || '').trim();
   const given = pick(raw, TASK_KEYS);
   const answers = pick(asObject(raw.answers), TASK_KEYS);
+  // The word on G3 is kept as the word it is, true or false, however it was written (" true ", "TRUE"): in the
+  // definition the run records and hands on, and in what the Intake is given. The Intake's schema takes the word
+  // in no other form: an answer that copied the caller's " true " would fail it as a whole, and the reading of
+  // the request would be lost with it.
+  const worded = (def) => {
+    if (stressWord(def.stress) !== null) def.stress = stressWord(def.stress);
+    return def;
+  };
+  worded(given);
+  worded(answers);
   // A stop the caller set to nothing is the caller's word too: the result of a run whose stop was lifted hands
   // that on (next.rerun_with), and the stop the request's words name, which the Intake reads again, does not
   // come back over it. An answer does: an empty field is also how a value the run asked about makes room for one.
   if (typeof raw.stop_after === 'string' && !raw.stop_after.trim() && !('stop_after' in answers)) given.stop_after = '';
   if (!request && missingFields({ ...answers, ...given }).length === 0) return { args: { ...raw, ...answers, ...given } };
   enter('Intake');
-  const res = await call('intake', 'define', { request, given, answers, inferpilot_dir: INFERPILOT }, INTAKE, 'intake');
+  // A value of stress that is no such word is not given to the Intake, which could only copy it into an answer
+  // that its schema refuses: the check below asks about it.
+  const toIntake = (def) => Object.fromEntries(Object.entries(def).filter(([k, v]) => k !== 'stress' || stressWord(v) !== null));
+  const res = await call('intake', 'define', { request, given: toIntake(given), answers: toIntake(answers), inferpilot_dir: INFERPILOT },
+    INTAKE, 'intake');
   // What the Intake returns is its reading, and the user's word on the model (text_model) is not its to give:
   // taken from its definition, the word would go into the run's record, and from there into a follow-up or a
   // rerun as the caller's own.
-  const merged = { ...(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {}), ...answers, ...given };
+  const read = worded(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {});
   // Nor does the Intake ask against that word. With the caller's word that the model answers text questions, a
   // question for its output comparison is not put: an Intake that takes the model for another kind, as Setup
   // did, would stop the run before Setup hears the word.
   const asked = (res && res.status === 'needs_input' ? (res.questions || []) : [])
     .filter((q) => !(callersModelWord(raw) === true && q && q.field === 'output_script'));
-  const questions = [...asked, ...missingFields(merged).filter((q) => !asked.some((a) => a.field === q.field))];
+  // So with the caller's word on G3, as a field or as an answer: the gate is settled, and a question of the
+  // Intake's on it, put again by every rerun that reads the same request, would keep the run at its questions
+  // for good. A value that is neither true nor false is no such word, and is still asked about (missingFields).
+  const put = asked.filter((q) => !(stressWord({ ...answers, ...given }.stress) !== null && q && q.field === 'stress'));
+  // G3 is the user's to ask for: in the field, or in the words of a request, which the Intake reads (a stress
+  // test, a long-context test: intake.md). Without a request it has no words to read the gate from: what it
+  // returns of stress then is on nobody's word, and is not taken. The gate's two days start on the user's alone.
+  if (!request) delete read.stress;
+  const merged = { ...read, ...answers, ...given };
+  const questions = [...put, ...missingFields(merged).filter((q) => !put.some((a) => a.field === q.field))];
   const provenance = (res && res.provenance) || {};
-  const assumptions = (res && res.assumptions) || [];
+  // What the Intake assumed is in the run's log before anything starts, each line once, and the report lists the
+  // same. Where it read stress from the words of a request it says so there (intake.md): a load of more than two
+  // days is in the log, with the words it was read from, before it starts.
+  const assumptions = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim()).filter(Boolean))];
+  assumptions.forEach((a) => log(`[inferpilot] the Intake assumes: ${a}`));
   const stopped = (status, summary, extra) => {
     log(`[inferpilot] intake: ${status} — ${summary}`);
     return { record: { mode: String(merged.mode || ''), status, stopped_at: 'Intake', run_dir: '', report_path: '',
@@ -503,14 +528,14 @@ const MODEL_WORD = callersModelWord(RAW);
 // Set by Setup where that word made the model one that answers text questions and Setup took it for one that
 // answers none: the run then asks for no output comparison, on the word alone, and Verify holds it to gsm8k.
 let wordAgainstSetup = false;
-// Correctness gates that take hours or days, each off unless the task asks for it: G3 (long context)
-// and G4 (stability: one throughput test of more than 48 hours, validation_doctrine.md).
-const LONG_CONTEXT = on(A.long_context);
-const STABILITY = on(A.stability);
+// The correctness gate that takes days, off unless the task asks for it: G3, the workload stress test, one
+// long-context load of more than 48 hours (the task's client on long prompts: validation_doctrine.md). On only
+// for the word the check of the definition read as true (stressWord, missingFields).
+const STRESS = stressWord(A.stress) === true;
 // One task per machine (scripts/run_lock.py): a run that wrote nothing in its run directory for twice
 // its longest agent call, one given the most time it can get, has died, and its lock may be taken over.
-// With stability on that call is a Verify round with G4, unless the user gave a timeout: that stays the limit.
-const MAX_CALL_MS = TIMEOUT_GIVEN ? AGENT_TIMEOUT_MS : STABILITY ? G4_ROUND_MS : MAX_GRANT * 2 * AGENT_TIMEOUT_MS;
+// With stress on that call is a Verify round with G3, unless the user gave a timeout: that stays the limit.
+const MAX_CALL_MS = TIMEOUT_GIVEN ? AGENT_TIMEOUT_MS : STRESS ? STRESS_ROUND_MS : MAX_GRANT * 2 * AGENT_TIMEOUT_MS;
 const LOCK_IDLE_HOURS = MAX_CALL_MS > 0 ? Math.ceil((2 * MAX_CALL_MS) / 3600000) : 24;
 // leads cost GPU time only when asked: by default Spinoff lists them and runs nothing
 const CONFIRM_LEADS = on(A.confirm_leads);
@@ -545,9 +570,7 @@ const C = {
   guards: GUARDS,
   sweep: SWEEP,
   tune: TUNE,
-  long_context: LONG_CONTEXT,
-  stability: STABILITY,
-  long_context_script: String(A.long_context_script || '').trim(),
+  stress: STRESS,
   confirm_leads: CONFIRM_LEADS,
   assumptions: START.assumptions || [],
   kernel_backend: KERNEL_BACKEND,
@@ -781,8 +804,8 @@ async function callRole(role, sub, ins, schema, label, opts) {
 // to MAX_GRANT times its own (needs: its needs_min, 0 when it ended for any other reason); nobody is
 // asked to choose a time. A timeout the user gave stays the limit. ins(limit, earlier) builds the
 // inputs, earlier the answer of the call before more time; schemaAgain, when given, checks that call's
-// answer. mostMs, when given, is the most the call may have, whatever its limit is: a Verify round with G4
-// (G4_ROUND_MS). It is the whole of it: a round that was given six days is not given twelve by the next one.
+// answer. mostMs, when given, is the most the call may have, whatever its limit is: a Verify round with G3
+// (STRESS_ROUND_MS). It is the whole of it: a round that was given six days is not given twelve by the next one.
 // Returns the answer, the earlier one, and with needs set, what it still needs.
 async function callWithTime({ role, sub, grantKey, what, label, schema, schemaAgain, ins, needs: needsOf, opts, mostMs = 0 }) {
   let earlier = null;
@@ -796,13 +819,13 @@ async function callWithTime({ role, sub, grantKey, what, label, schema, schemaAg
     // past it, the run lock's idle window (MAX_CALL_MS) no longer covers the call: a human gives a timeout
     const most = mostMs > 0 ? minutes(mostMs) : MAX_GRANT * limit;
     if (needs > most) {
-      return { r, earlier, needs, limit, short: mostMs > 0 ? `more than the ${most} min a round with G4 can have`
+      return { r, earlier, needs, limit, short: mostMs > 0 ? `more than the ${most} min a round with G3 can have`
         : `more than ${MAX_GRANT} times its limit` };
     }
     const grant = Math.max(needs, limit);
     // The role's other calls take a grant as theirs (grantKey: a GPU check, the check on the latest main, after a
-    // Verify round). What a call gets beyond any ordinary grant is that call's alone (mostMs: the days of G4): one
-    // of the others that stalls would hold the run for days, and none of them runs G4.
+    // Verify round). What a call gets beyond any ordinary grant is that call's alone (mostMs: the days of G3): one
+    // of the others that stalls would hold the run for days, and none of them runs G3.
     const ordinary = MAX_GRANT * minutes(defaultTimeout(role, sub));
     if (mostMs > 0 && grant > ordinary) {
       GRANTED_MS[`${role}:${sub}`] = grant * 60000;
@@ -875,8 +898,18 @@ const DESIGN = S({
   needs_human_review: bool,
   perf_claim: str, // required, '' for none: a resumed run measures exactly this claim
   perf_cost: bool, // the claim is a cost the user stated, as the spec has it
+  // approved_design: the rows of the approved spec or test plan for a gate the run no longer has (G3 as the
+  // task's long-context test, or the earlier G4), each as it is written there
+  legacy_gates: strs,
+  // approved_design: the approved spec or the test plan of the approved design has G3, the workload stress test,
+  // as a criterion; false when neither has (a row that says the gate is not run, or none)
+  g3_criterion: bool,
   summary: str,
 }, ['work_packages', 'gate_ok', 'perf_claim']);
+// A run that resumes an approved design holds what was approved to its own stress (runFeature), so the architect
+// says what the spec and the test plan have of G3: an answer without that word is asked for again, not taken for
+// a no.
+const APPROVED_DESIGN = S(DESIGN.properties, [...DESIGN.required, 'g3_criterion']);
 const TRIAGE = S({
   priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
   // with push_existing_pr: the priority the problem has when no usable fix PR exists, which the run takes when
@@ -1052,7 +1085,7 @@ const VERIFY = S({
   // was measured, the baseline's, and each set. gates.G2 says the same in words, for the reader; no score is read
   // out of those. no_baseline: why no baseline was measured (the base does not start on this configuration).
   g2: S({ commit: str, base_commit: str, no_baseline: str, sets: arr(G2_SET) }, ['commit', 'sets']),
-  // blocking false: a report-only item of the acceptance matrix, or a G4 failure the investigator found on the
+  // blocking false: a report-only item of the acceptance matrix, or a G3 failure the investigator found on the
   // baseline too (a known issue): reported, and not investigated (again)
   failures: arr(S({ gate: str, failure_class: str, counts: str, evidence: str, blocking: bool }, ['gate'])),
   needs_min: num, // the round stopped before a suite that would not fit: the limit it needs, from its start
@@ -1351,7 +1384,7 @@ const OPERATOR_KEYS = ['exp_root', 'max_fix_rounds', 'max_investigate_rounds', '
 // What a run measures a fix with, the GPUs it is pinned to among it (a TP8 problem does not fit a run on two): a
 // problem on another model or launch configuration brings its own. The script that compares the outputs of a
 // model that answers no text questions is one model's as well, and so is the user's word on what the model is.
-const MEASURED_WITH = ['model_path', 'server_script', 'client_script', 'accuracy_script', 'workload', 'harness', 'long_context_script',
+const MEASURED_WITH = ['model_path', 'server_script', 'client_script', 'accuracy_script', 'workload', 'harness',
   'gpu_ids', 'output_script', 'text_model'];
 // The issue a task names, without the problem an earlier follow-up added to it ("<issue>: <problem>"): a
 // follow-up of a follow-up names one problem, not two. An issue is named by its URL, with whatever follows its
@@ -1427,10 +1460,13 @@ function nextSteps(status, at) {
     // Nor is what a model is the scan's to say for the user (text_model): Setup says, and the user corrects it.
     const offered = (def) => Object.fromEntries(Object.entries(pick(def, TASK_KEYS))
       .filter(([k]) => k !== 'text_model' && !(k === 'apply_prs' && ['ci', 'issue'].includes(String(def.mode).trim().toLowerCase()))));
+    // Nor is G3 the scan's to turn on (stress): a load of more than two days starts on the user's word, and a
+    // field offered with the task would reach the run it starts as the caller's own, which nothing asks about.
+    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));
     out.start = R.queue.filter((t) => t.task_def && t.task_def.mode).slice(0, 5)
       .map((t) => ({ rank: t.rank, task: t.task, ...(t.effort ? { effort: t.effort } : {}),
         long: t.long === true ? true : gpuHours(t) === null ? null : false,
-        args: { inferpilot_dir: INFERPILOT, ...offered(t.task_def) } }));
+        args: { inferpilot_dir: INFERPILOT, ...unasked(offered(t.task_def)) } }));
   } else if (status === 'awaiting_design_review' || (status === 'stopped' && at === 'Design' && MODE === 'feature')) {
     out.say = `The design waits for you: ${C.design_path || `${C.run_dir}/design.md`}. To go on with it, run again from `
       + `Implement in this run directory; to change it, say how and run the task again.${report}`;
@@ -2233,8 +2269,8 @@ async function verifyLoop(extraGates, existing) {
     const t = await callWithTime({
       role: 'verify_engineer', sub: 'verify', grantKey: 'verify_engineer', what: 'the round', label: `verify_engineer#${round}`,
       schema: VERIFY, opts: ONE_SESSION, ins: (limit) => inputs({ extra_gates: extraGates || [], round, time_limit_min: limit }),
-      // The task asked for G4 (stability): the round that runs it gets the days it asks for, with no timeout from the user.
-      mostMs: STABILITY ? G4_ROUND_MS : 0,
+      // The task asked for G3 (stress): the round that runs it gets the days it asks for, with no timeout from the user.
+      mostMs: STRESS ? STRESS_ROUND_MS : 0,
       // A round that could not stop what it started is not asked again with more time next to it: its answer
       // goes to the check below as it is. Nor is one that does not say: asked again, the round starts at once
       // on these GPUs, so what it left is stopped and checked first, and the round is held where that fails.
@@ -2397,6 +2433,26 @@ async function verifyLoop(extraGates, existing) {
       // a blocking failure of its gate (verify_engineer.md): that one is investigated, and placed there in the
       // pull request or in what the run added to it.
       return { ok: false, reason: 'the round was accepted without the score the fix must restore' };
+    }
+    // G3 runs only when the task asks, and a task that asked is not accepted without it. With stress on, a round
+    // that is accepted, whichever way, gives G3's result in gates: a pass, with the commit it ran on (G3 runs once
+    // in a run, and a later round reports the earlier one's), or a failure that known_issues holds as the
+    // baseline's, which the round lists without blocking. Not a G3 the round left out, did not run (an approved
+    // spec without a row for it, say) or reports at odds with its failures: two days that never ran show nothing
+    // of the server. The result begins with the word, pass or fail, and the word is read in any of its forms
+    // (passed, passes, passing; failed, fails, failing, failure, failures): a round is not refused over the form
+    // of a word, when its G3 took two days and more to run.
+    const stressGate = String((v.gates || {}).G3 || '').trim();
+    const stressListed = failures.some((f) => String(f.gate || '').trim() === 'G3');
+    const stressPassed = /^pass(?:ed|es|ing)?\b/i.test(stressGate);
+    const stressFailed = /^fail(?:ed|s|ing|ures?)?\b/i.test(stressGate);
+    if (STRESS && (v.all_pass === true || (failures.length && !blocking.length)) && !(stressListed ? stressFailed : stressPassed)) {
+      await refused();
+      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `"${stressGate}"` : 'not reported'}`
+        + `${stressListed ? ', and the round lists it among its failures' : ''}. The workload stress test runs once in a run, and every `
+        + 'round after it gives its result with the commit it ran on';
+      note('Verify', 'fail', why);
+      return { ok: false, reason: why };
     }
     if (v.all_pass === true || (failures.length && !blocking.length)) {
       const missed = failures.filter((f) => f.blocking === false).map((f) => f.gate).join(', ');
@@ -3017,12 +3073,43 @@ async function runFeature() {
     // The run this one resumes passed these stops: one named for them now never holds.
     for (const p of ['spec', 'recon', 'design']) STOPS_PASSED.add(p);
     enter('Design');
-    const approved = await call('architect', 'design', inputs({ approved_design: true }), DESIGN);
+    const approved = await call('architect', 'design', inputs({ approved_design: true }), APPROVED_DESIGN);
+    // What a human approved is what the run verifies. A spec or a test plan approved before long context and
+    // stability became one test has criteria the run no longer verifies (G3 as the task's long-context test, a
+    // row for G4): Verify would run another test as G3 than the one approved, and no G4 at all. The run does not
+    // implement against them: it stops for a human to bring them to the gates as they are and approve them again.
+    const legacy = ((approved && approved.legacy_gates) || []).map((g) => String(g || '').trim()).filter(Boolean);
+    if (legacy.length) {
+      // The rows are kept whole in the result and for the report: a note keeps 600 characters, and the rows of a
+      // spec are long. So the note says what a human does first, and names the files and the rows after it.
+      C.legacy_gates = R.legacy_gates = legacy;
+      note('Design', 'fail', 'the approved design has criteria for gates the run no longer has: long context and stability are one test '
+        + 'now, G3, the workload stress test, which stress turns on, and there is no G4. Bring the criteria of the spec and the test '
+        + `plan of the design to the gates as they are, approve them again, and resume. The spec: ${C.spec_path}; the design: `
+        + `${C.design_path}. The rows (legacy_gates has them whole): ${legacy.join('; ')}`);
+      return finish('blocked', 'Design');
+    }
     if (!approved || approved.gate_ok !== true || !(approved.work_packages || []).length) {
       note('Design', 'fail', approved ? (approved.summary || 'approved design has no usable work packages') : 'no design');
       return finish('blocked', 'Design');
     }
-    note('Design', 'approved', `${approved.work_packages.length} work package(s) from the approved design`);
+    // What a human approved is what the run verifies, G3 too. With G3 a criterion of what was approved, in the
+    // spec or in the test plan of the design, and stress off in this run (the field dropped from the resumed
+    // call, an Intake that read the request another way, criteria brought over from the two gates beside an
+    // answer that the gate is off), Verify would leave the approved test out and report it as not asked. That is
+    // not the run's to choose: it stops, for a human to turn stress on, or to approve the two without the test.
+    // The other way round the user's word decides, as it does everywhere: stress is on, so G3 runs (Verify takes
+    // no round without its result), and the phase says that neither has a criterion for it.
+    const criterion = approved.g3_criterion === true;
+    if (criterion && !STRESS) {
+      note('Design', 'fail', 'the approved design has G3, the workload stress test, as a criterion, in its spec or in its test plan, and '
+        + 'stress is off in this run: Verify would not run the test, and would report it as not asked. Run again with stress: true, or '
+        + `bring the rows of G3 to "not run: not asked" and approve them again: ${C.spec_path}, ${C.design_path}`);
+      return finish('blocked', 'Design');
+    }
+    note('Design', 'approved', `${approved.work_packages.length} work package(s) from the approved design`
+      + (STRESS && !criterion ? '; stress is on, and neither the approved spec nor the test plan has a criterion for G3: the test runs '
+        + 'on the word of this run, and is judged as validation_doctrine.md has it' : ''));
     return deliver(approved.work_packages, [], claimOf(approved.perf_claim, approved.perf_cost), true);
   }
 

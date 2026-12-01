@@ -18,7 +18,7 @@ expects:
   stability: "not claimed"
   perf: "8K/1K at concurrency 16-48: TTFT 16-31% lower; output tok/s 1-8% lower with CP alone, 10-20% above TP8 with --enable-cp-decode-attn-tp"
 validation:
-  status: validated                  # for the gates claimed: G2, G5 (G0, G1, G3, G4 not claimed)
+  status: validated                  # for the gates claimed: G2, G5 (G0, G1, G3 not claimed)
   last_verified: "2026-11-18"        # the AMD nightly on main d89bc5b574
   framework_commit: "d89bc5b574 (main, the nightly CP test); the two-arm runs on the head of #34200 (86c7cb1c36), with #39950 for decode attention TP"
   model: "DeepSeek-V4-Pro (FP4 experts in the CI test); DeepSeek-V4-Pro-0813 with DSpark-5 in #34200"
@@ -120,7 +120,7 @@ on every CP rank (#27657).
 | No CP-off GSM8K arm | done | #34200's two arms |
 | Its CP V1 code removed by the CP refactor | done | the CP V2 port (#34200), FP8 unified_kv (#39923) |
 | Two-batch overlap with CP (#33480) removed with it | open | plan below |
-| The radix cache off in the runs on record | open | G2 and G3 with the radix cache on |
+| The radix cache off in the runs on record | open | G2 and long-context retrieval with the radix cache on |
 | Long-context performance measured on CP V1 only | open | G5 length sweep on CP V2 |
 
 **Decode slower under CP: fixed on main.** Under CP the attention linears `wq_b`, `wo_a` and `wo_b`
@@ -148,7 +148,8 @@ with CP on HIP, and `test_deepseek_v4_pro_fp4_cp_tbo.py` is skipped. To restore 
    against CP alone.
 
 **The radix cache.** #27928 and the CI test ran with `--disable-radix-cache` (#34200 does not give
-its launch), so CP over cached prefixes is untested: run G2 and G3 with the radix cache on.
+its launch), so CP over cached prefixes is untested: run G2 and long-context retrieval with the
+radix cache on.
 
 **Long context on CP V2.** #34200 measured 8K/1K only: re-run #27928's 8k–1024k table on CP V2, with
 and without `--enable-cp-decode-attn-tp`.
@@ -171,8 +172,8 @@ and without `--enable-cp-decode-attn-tp`.
 Re-verifying on a newer main:
 
 1. Check the hook points of "Design on main" on the target. Closes with the CI test passing.
-2. G2 with both arms, also with the radix cache on; G3 with prompts longer than the chunked-prefill
-   size; G5 on a length sweep, with and without `--enable-cp-decode-attn-tp`.
+2. G2 with both arms, also with the radix cache on; long-context retrieval with prompts longer than
+   the chunked-prefill size; G5 on a length sweep, with and without `--enable-cp-decode-attn-tp`.
 
 Restoring two-batch overlap with CP: steps 1–4 of the plan above; closes with the un-skipped test
 passing and G5 against CP alone.
@@ -217,8 +218,8 @@ sglang serve --model-path <model_dir>/DeepSeek-V4-Pro --trust-remote-code --tp 8
 | G0 | the branch with CP off against its parent | not recorded |
 | G1 | #39923's CPU tests (`TestDeepseekV4CPKVStore`, `TestUnifiedFp8QPair`, `TestPlatformPrefillCPPolicy`) and #34200's focused ROCm regressions | passed in the PRs (27 in #34200) |
 | G2 | GSM8K, 1319 questions, TP8 and TP8 CP8 (`scripts/eval_accuracy.sh`), with and without the radix cache; the CI test | #34200: 0.956 vs 0.948 (EAGLE), 0.939 vs 0.945 (DSpark-5); nightly 0.954 (> 0.92) |
-| G3 | NIAH (`../hisparse-v2/scripts/niah_test.py`), single and 8 needles at 30k, 128k and longer (several 8192-token chunks), concurrency 1 / 8 / 16, both arms | not run |
-| G4 | many long prompts at high concurrency, both arms | not run |
+| long-context retrieval | NIAH (`../hisparse-v2/scripts/niah_test.py`), single and 8 needles at 30k, 128k and longer (several 8192-token chunks), concurrency 1 / 8 / 16, both arms | not run |
+| G3 | the task's client on long prompts at high concurrency, run back to back for more than 48 hours | not run |
 | G5 | `INPUT_LEN=8192 OUTPUT_LEN=1024 CONCURRENCY="1 16 32 48" bash ../fly-dspark/scripts/bench_random.sh <port> <out_dir>` for TP8, CP8 and CP8 with `--enable-cp-decode-attn-tp`; a length sweep to the longest supported length at concurrency 2 | the tables below |
 
 #34200, DeepSeek-V4-Pro with EAGLE, 8K/1K (TP8 → CP8):
@@ -278,7 +279,7 @@ CP over TP8, the TTFT ratio TP8 over CP, so above 1 favours CP in both):
 
 - No two-batch overlap with CP on HIP until the restore plan lands.
 - Single node; no bounded replay on V4; V4.1 only through #43465.
-- G0, G1, G3 and G4 not claimed; the launches on record disable the radix cache.
+- G0, G1, G3 and long-context retrieval not claimed; the launches on record disable the radix cache.
 - Long-context performance (beyond 8K input) is recorded only for CP V1 (#27928), not for the CP V2
   port.
 - At concurrency 1, CP costs TTFT (+27%) and output tok/s (−15..−19%; −2..−6% with decode attention

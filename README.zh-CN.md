@@ -4,7 +4,7 @@
 
 > 本文与英文版 README 同步维护；如有出入，以英文版为准。
 
-InferPilot 是面向 AMD GPU 的开源大模型推理框架 agent，首先支持 sglang。它把一个任务——把上游特性移植到 AMD、处理 AMD 用户的 issue、修复变红的 AMD CI job、弥补系统级的性能差距——变成一个维护者可以审阅的 pull request：**先保证正确**（独立的单元门禁，对照同模式基线的精度 / 长上下文 / 压力门禁，有对照实验的排查循环），**再追求性能**（同等预算下的 A/B），并遵守 [`knowledge/guardrails.md`](knowledge/guardrails.md) 中的社区规则。InferPilot 只提出改动；审阅、push 和合入由人来做。
+InferPilot 是面向 AMD GPU 的开源大模型推理框架 agent，首先支持 sglang。它把一个任务——把上游特性移植到 AMD、处理 AMD 用户的 issue、修复变红的 AMD CI job、弥补系统级的性能差距——变成一个维护者可以审阅的 pull request：**先保证正确**（独立的单元门禁，对照同模式基线的精度门禁和 workload 压测，有对照实验的排查循环），**再追求性能**（同等预算下的 A/B），并遵守 [`knowledge/guardrails.md`](knowledge/guardrails.md) 中的社区规则。InferPilot 只提出改动；审阅、push 和合入由人来做。
 
 InferPilot 为什么存在、与既定设计如何对应，见 [`docs/design.md`](docs/design.md)（英文）。
 
@@ -55,7 +55,7 @@ kernel 级的工作——调优 InferPilot 为某个特性写的 kernel，或者
 | `ci_guardian` | Classify、Bisect | 给变红的 job 分类（代码回归、依赖升级、测试缺陷、偶发、基础设施），后两类移交出去；判断它是不是性能问题，是的话给出修复必须恢复的数值；找到并确认引入问题的 commit，规划修复；对已在 main 上修复的 issue，设置 `bisect_fixed` 时找出修复它的 commit |
 | `implementer` | Implement | 一次一个工作包，diff 尽量小，关闭特性时行为不变，只影响 HIP 或放在开关后面，提交时已通过 lint、测试已注册；编写带单元测试的功能性 kernel（调优走 hand-off）；应用现成的 PR 和验证过的 kernel 收益；回滚失败的工作包 |
 | `test_engineer` | Implement | 在每个工作包的 commit 上重新运行它的单元测试，检查这个测试确实可能失败（改变行为的改动在父 commit 上验证，不改变行为的改动在故意改坏的副本上验证），并检查关闭特性时行为不变（没有开关的工作包，改为检查它涉及的模块已有的测试通过，或者和在父 commit 上失败的方式相同） |
-| `verify_engineer` | Verify、PR | 在全新启动的服务上对照同模式基线运行正确性门禁（G0、G2、组合性、模式专属门禁，任务要求时再加 G3 和 G4），对每个失败分类计数；修复提 PR 之前，在最新的 main 上不带修复重跑一次它的 gate，main 上已经不失败的不提 PR |
+| `verify_engineer` | Verify、PR | 在全新启动的服务上对照同模式基线运行正确性门禁（G0、G2、组合性、模式专属门禁，任务要求时再加 G3，即 workload 压测），对每个失败分类计数；修复提 PR 之前，在最新的 main 上不带修复重跑一次它的 gate，main 上已经不失败的不提 PR |
 | `investigator` | Investigate、Diagnose | 先跑对照实验，再一次只验证一个机制，并维护假设台账；返回修复工作包、基线同样存在的已知问题、无法定论的结论，或者（对 issue 而言）不在 AMD 这一侧的根因；探测代码只放在开关后面 |
 | `perf_engineer` | Profile、Performance | 先确认运行走了预期的路径，再把稳态 trace 整理成固定的表格（kernel、重叠、融合模式、层）、指标和带上限的优化机会；在固定负载上以同等预算评估改动，对照噪声和任务指定的守护负载（任务要求时再加 held-out 工作点和更多守护负载），并逐项检查已知的测量类 hack；对照 base 测量修复，以及性能问题必须恢复的数值 |
 | `reviewer` | Review、Reply | 像维护者一样阅读 diff 和证据，以已知 reward hack 目录为起点：shape、dtype、并行布局、graph、回退路径、不造成损害、框架的惯例、公平的基准测试；要求的修改，以及为每个确认的 hack 写的测试，以工作包形式返回；在报告前把 issue 的回复草稿逐条对照运行记录核对；可以换用另一个模型（`review_model`） |
@@ -349,15 +349,14 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `reported_on` | `issue`：报告里这个问题所在的模型和启动配置（如 `DeepSeek-V4.1, --tp-size 8`）。一次运行如果发现它要处理的问题不在自己准备好的配置上，会在 Reproduce 之前停下，并在结果里把这个字段交给下一次运行（`next.rerun_with`；报告里其他问题用 `next.start`）：没有给 `gpu_ids` 时，Setup 按这个配置需要的数量选 GPU，并按它写启动脚本 |
 | `confirm_leads` | 默认 `false`：线索（角色遇到的、不属于本任务的问题）在报告里列出，附上复现方法，Spinoff 不占用 GPU；为 `true` 时，在报告前把每条线索放到 base 提交上确认，能复现的起草 issue |
 | `stop_after` | 在该模式的指定阶段之后停下（例如 `Design`、`Reproduce`）；填了该模式没有的阶段，会作为问题返回 |
-| `resume_from`、`run_dir` | `feature`：人审阅通过 `design.md` 后，用 `implement` 继续一个停在 Design 的运行 |
+| `resume_from`、`run_dir` | `feature`：人审阅通过 `design.md` 后，用 `implement` 继续一个停在 Design 的运行。如果这份设计是在长上下文和稳定性还是两个门禁时通过的，spec 或测试计划里还留着其中某个门禁的测试，运行会再次停在 Design：先把验收标准改成现在的门禁，重新审阅通过后再继续。审阅通过的 spec 或测试计划把 G3 列为验收标准、而继续运行时 `stress` 没有开启的，同样会停在 Design：否则通过审阅的测试会被漏掉 |
 | `auto_approve_design` | `feature`，默认 `true`：architect 标记需要人审的设计和 L3 任务直接进入 Implement，报告会写明设计没有经过人审。设为 `false` 时，这样的设计会停在 Design 等人审（`awaiting_design_review`）。`stop_after` 仍然生效 |
 | `held_out`、`guards`、`sweep` | 任务 workload 和 goal 之外的性能检查，默认都不开启：`held_out` 在 held-out 工作点（一半并发）上再测一次收益，并要求收益在那里同样成立；`guards` 在 goal 指定的守护负载之外，再加 InferPilot 自己选的守护负载；`sweep` 测 workload 之外的点（更多并发或长度） |
 | `tune` | `feature`，默认 `false`：功能按目标 PR 或设计的配置运行（FLy 就是 vLLM 的 window 2、threshold 0.3、top-k 3），并要在这个配置下达标；设为 `true` 时增加一个通过测量来选参数的工作包 |
-| `long_context`、`stability` | 默认门禁之外的正确性门禁，默认都不开启：`long_context` 运行 G3，即任务自己的长上下文测试（`long_context_script`：在长 prompt 上做 needle-in-a-haystack 测试）；`stability` 运行 G4，即对同一个 server 把 `client_script` 一遍接一遍地连续运行 48 小时以上（`scripts/stability.sh`；任何模式下任务都要给出自己的 `server_script` 和 `client_script`，缺哪个就问哪个：G4 不会自行改用模板），一次运行里只跑一次：之后代码再有改动不会重跑，报告会写明它跑在哪个 commit 上。带它的一轮 Verify 会申请约 6 天的时间上限并且拿得到（最多 7 天），不需要为此另外设置 `agent_timeout_ms`；只有 G4 失败、基线要跑同样的测试作对照时才会用满 |
-| `long_context_script` | 你自己的长上下文测试脚本，对 `PORT` 上的 server 跑测试，把每个请求的结果写到 `OUT_DIR`；G3 在 baseline 和改动上原样运行它，至少跑两个并发（`CONCURRENCY`）；打开 `long_context` 时必填，任务没给时会提问：InferPilot 没有对应的模板（[`templates/task_definition.md`](templates/task_definition.md) §1.1） |
+| `stress` | workload 压测，默认门禁之外的正确性门禁，默认不开启：`stress` 运行 G3，即长上下文的压测：对同一个 server 把长 prompt 的 `client_script` 一遍接一遍地连续运行 48 小时以上（`scripts/stability.sh`；任何模式下任务都要给出自己的 `server_script` 和 `client_script`，缺哪个就问哪个：G3 不会自行改用模板），一次运行里只跑一次：之后代码再有改动不会重跑，报告会写明它跑在哪个 commit 上。带它的一轮 Verify 会申请约 6 天的时间上限并且拿得到（最多 7 天），不需要为此另外设置 `agent_timeout_ms`；只有 G3 失败、基线要跑同样的测试作对照时才会用满。这个字段可以由用户直接给出，也可以由 Intake 从 request 里理解出来：压测、长上下文测试、稳定性或 soak 测试，要的都是它。长上下文和稳定性原来是两个门禁（G3 和 G4），现在合成了这一次测试 |
 | `review_model` | reviewer 使用的模型，随它的 agent 调用一起传入（InferPilot 的 runner 把它作为命令行工具的 `--model` 传入；在 Claude Code 里取决于它的 Workflow 工具） |
 | `max_fix_rounds`、`max_investigate_rounds`、`max_review_rounds`、`max_work_packages` | 预算 |
-| `agent_retries`、`agent_timeout_ms` | agent 调用出错时会重试（重试前先检查失败的那次留下了什么），超时则不重试：超时的 agent 可能还在运行，会被记入报告里的待人工处理清单，它所在的工作包也不再开新一轮、不做 rollback。默认超时 3 小时，verify engineer、performance engineer、investigator 和 issue 的复现为 6 小时；Verify 一轮或一次复现需要更长时间时，会说明需要多久并获得一次延长，最多到上限的 2 倍（`stability` 打开时，Verify 一轮最多可到 7 天，这是 G4 及其对照所需的时间），除非给了 `agent_timeout_ms`：任务自己给的超时就是上限 |
+| `agent_retries`、`agent_timeout_ms` | agent 调用出错时会重试（重试前先检查失败的那次留下了什么），超时则不重试：超时的 agent 可能还在运行，会被记入报告里的待人工处理清单，它所在的工作包也不再开新一轮、不做 rollback。默认超时 3 小时，verify engineer、performance engineer、investigator 和 issue 的复现为 6 小时；Verify 一轮或一次复现需要更长时间时，会说明需要多久并获得一次延长，最多到上限的 2 倍（`stress` 打开时，Verify 一轮最多可到 7 天，这是 G3 及其对照所需的时间），除非给了 `agent_timeout_ms`：任务自己给的超时就是上限 |
 
 除 `inferpilot_dir`、`request`、`answers`、`exp_root`、`review_model` 和各项预算外，其余参数都属于任务定义；每次已启动的运行，其结果都会记录所用的任务定义（`task_def`）、每个字段的来源（`provenance`）以及 intake 的假设（`assumptions`）。
 
@@ -365,7 +364,7 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 
 每个结果最后都有 `next`，说明运行结束后接下来做什么，对 Claude Code、Cursor 的 agent 和 runner 的日志都一样：`say` 是写给你的一句话；`ask` 是只有你能回答的问题；`rerun_with` 是再跑一次之前要设置的参数，其余参数不变（answers 会和已有的回答合并）；`start` 是它建议发起的新运行及其参数：scan 排在前面的任务，issue 报告里的其他问题；`user` 是只有你能做的事：推送、发出回复、分享 director 没能分享的日报。
 
-**一台机器一个任务。** 运行在创建任何东西之前先占住这台机器：锁放在 `/dev/shm`，所有用 `--ipc=host` 启动的容器都和宿主机共用它，其他机器看不到；运行在写完报告后释放。另一个任务占着机器时，新的运行会立即以 `busy` 结束，并说明是谁占着。除 scan 外，每种模式还要求机器上的 GPU 都没有被别的任务占用（`scripts/gpu_status.py --check all`）：Setup 时发现有别的任务占着卡，运行同样以 `busy` 结束；之后的性能测量前发现，这次测量就报告为没跑成。如果持有锁的运行已经结束，或者它的 runner（`runtime/run.mjs`，从同一个容器里看）已经不在，或者在两倍于最长 agent 调用（按它能拿到的最长加时算）的时间里（默认 24 小时，`stability` 打开时为 14 天；给了 `agent_timeout_ms` 时为它的两倍）没往运行目录写过任何东西，下一个运行会直接接管。另一个容器里的运行不会因为没动静而被接管，因为这里看不到它的运行目录；确认那次运行已经不在之后，用第二条命令释放机器，和释放意外中断的运行留下的锁一样：
+**一台机器一个任务。** 运行在创建任何东西之前先占住这台机器：锁放在 `/dev/shm`，所有用 `--ipc=host` 启动的容器都和宿主机共用它，其他机器看不到；运行在写完报告后释放。另一个任务占着机器时，新的运行会立即以 `busy` 结束，并说明是谁占着。除 scan 外，每种模式还要求机器上的 GPU 都没有被别的任务占用（`scripts/gpu_status.py --check all`）：Setup 时发现有别的任务占着卡，运行同样以 `busy` 结束；之后的性能测量前发现，这次测量就报告为没跑成。如果持有锁的运行已经结束，或者它的 runner（`runtime/run.mjs`，从同一个容器里看）已经不在，或者在两倍于最长 agent 调用（按它能拿到的最长加时算）的时间里（默认 24 小时，`stress` 打开时为 14 天；给了 `agent_timeout_ms` 时为它的两倍）没往运行目录写过任何东西，下一个运行会直接接管。另一个容器里的运行不会因为没动静而被接管，因为这里看不到它的运行目录；确认那次运行已经不在之后，用第二条命令释放机器，和释放意外中断的运行留下的锁一样：
 
 ```bash
 python3 scripts/run_lock.py status            # 谁占着这台机器
@@ -383,12 +382,12 @@ python3 scripts/run_lock.py release --force   # 那个运行已经中断时，�
 | `scripts/scan_issues.py` | 开放的 AMD issue，附关联 PR（以及其中哪些会关闭这个 issue）、回复情况和预计的 60 天自动关闭日期 |
 | `scripts/scan_ci.py` | 从 main 上 AMD CI 自己的运行和日志读出现状（每个失败 job：从何时开始失败、上次通过的时间、失败的测试、第一条错误），以及 Failure Tracker 的失败簇 |
 | `scripts/eval_accuracy.sh` | 用 evalscope（bootstrap 会安装）测一个正在运行的 server 的精度，即 G2 门禁（每个测试集比基线低不超过 1 个点）：默认跑 gsm8k 全部 1319 题；任务说明改动可能有损时，再加跑 gpqa_diamond 和 simple_qa（LLM judge 打分）；其他测试集按名字指定；每次都重新采样，从不用 evalscope 的缓存；有题没拿到答案的测试集不出成绩；key 只从环境变量读取 |
-| `scripts/stability.sh` | G4 的负载，在 `stability` 打开时使用：对同一个 server 把这次运行的 `client_script` 一遍接一遍地运行，直到过了 `HOURS`（G4 用 48；正在跑的那一遍会跑完），每一遍在 `OUT_DIR/stability.jsonl` 里记一行：client 的退出状态和结果，以及每张 GPU 和主机已用的内存。第一遍失败时就结束 |
+| `scripts/stability.sh` | G3 的负载，在 `stress` 打开时使用：对同一个 server 把这次运行的 `client_script` 一遍接一遍地运行，直到过了 `HOURS`（G3 用 48；正在跑的那一遍会跑完），每一遍在 `OUT_DIR/stability.jsonl` 里记一行：client 的退出状态和结果，以及每张 GPU 和主机已用的内存。第一遍失败时就结束 |
 | `scripts/harness.py` | InferPilot 的模板（`templates/harness/`）：`show` 列出 server、性能压测 client 和精度三个模板的参数和默认值；`render` 生成一次运行要用的脚本（没有自己脚本的用户选了模板的 server 或 client、任务没带精度脚本时的精度脚本、Spec 的备用 client），参数先取任务给的值，再取 feature 源头测试用的值，server 的参数再取模型的 sglang cookbook 配方（`--cookbook`），最后用默认值，并写出 `harness.json`，记录每个值的来源 |
 | `scripts/scan_upstream.py` | 已合入的上游提交：新增的 CUDA 门控、CUDA 优先的特性、新模型 |
 | `scripts/audit_platform_gates.py` | 换到新架构时需要重新检查的平台门控（在 gfx1250 上为真的能力判断、wave32 假设） |
 | `scripts/audit_host_syncs.py` | 热路径上的 host-device 同步和拷贝候选点（供 profile 参考的线索） |
-| `scripts/baseline_cache.py` | 把基线测量结果保存在 `<exp_root>/baseline_cache` 里复用，键是框架 commit、模型文件、server、client 和精度脚本的内容、负载、精度测试集连同 `scripts/eval_accuracy.sh` 的内容、它读取的设置和 evalscope 版本、GPU、正在运行的镜像，以及测量时遵循的规则（所有 GPU 空闲）；Setup 命中 7 天内的结果，精度和性能都不再重测，只保存通过了的基线，命中时仍会用几道题检查精度评测环境 |
+| `scripts/baseline_cache.py` | 把基线测量结果保存在 `<exp_root>/baseline_cache` 里复用，键是框架 commit、模型文件、server、client 和精度脚本的内容、负载、精度测试集连同 `scripts/eval_accuracy.sh` 的内容、它读取的设置和 evalscope 版本（以及 `longbench_v2` 本地副本里题目的内容）、GPU、正在运行的镜像，以及测量时遵循的规则（所有 GPU 空闲）；Setup 命中 7 天内的结果，精度和性能都不再重测，只保存通过了的基线，命中时仍会用几道题检查精度评测环境 |
 | `scripts/gpu_status.py` | 按 HIP 编号列出 GPU（也就是 `HIP_VISIBLE_DEVICES` 用的编号，即 KFD 节点的顺序，rocm-smi 的 Device 编号可能与之不同），以及每张卡的 VRAM% 和 GPU%（与 rocm-smi 显示的一致）、任何容器里在卡上占用显存的进程；只要有卡在用（任一项达到 5%），`--check all` 就失败，除 scan 外的每种模式在开始时和每次性能测量前都会运行它 |
 | `scripts/leak_scan.py` | 一个分支会把这台机器的哪些信息公开出去（上游代码里没有出现过的本地路径、主机名、内部站点、`root` 提交），检查范围是每个提交新增的行（后来的提交删掉的也算，推送会把历史一起公开）、提交信息和 PR 描述；PR engineer 交出分支前会运行它 |
 

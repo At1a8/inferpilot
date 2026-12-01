@@ -1,8 +1,8 @@
 #!/bin/bash
-# G4's load (knowledge/validation_doctrine.md): the run's performance client, run back to back against one
+# G3's load (knowledge/validation_doctrine.md): the run's performance client, run back to back against one
 # server until HOURS have passed. The pass then in progress finishes, so the load lasts longer than HOURS.
 #
-#   PORT=30000 OUT_DIR=RUN_DIR/logs/g4_feature HOURS=48 CONCURRENCY=64 \
+#   PORT=30000 OUT_DIR=RUN_DIR/logs/g3_feature HOURS=48 CONCURRENCY=64 \
 #     bash scripts/stability.sh RUN_DIR/scripts/perf.sh
 #
 # The client is the task's client_script, or InferPilot's templates/harness/perf.sh as rendered for the
@@ -20,7 +20,7 @@
 # directory with nothing new for hours as a dead run's.
 #
 # The first pass whose client does not exit 0 ends the run: a request failed or the server is gone, and
-# G4 has failed there. Exit status: 0 after HOURS of passes that all exited 0, 1 when one did not, 2 on a
+# G3 has failed there. Exit status: 0 after HOURS of passes that all exited 0, 1 when one did not, 2 on a
 # usage error.
 set -u
 usage() {

@@ -14,8 +14,8 @@ depends_on: ["vllm-project/vllm#53987", "vllm-project/vllm#66593"]   # FLy in vL
 reference_pr: "sgl-project/sglang#50238"
 expects:
   accuracy: "lossy by design: gsm8k and gpqa_diamond within noise; simple_qa loss grows with the deferral rate (default W2/0.5 -0.8pp, W2/0.7 -0.4pp, W2/0.3 -1.6pp, pooled)"
-  long_context: "not claimed: FLy changes only the accept decision (G3 not run)"
-  stability: "no crash or failed launch over every sweep server (G4 as a dedicated stress test not run)"
+  long_context: "not claimed: FLy changes only the accept decision (no long-context test run)"
+  stability: "no crash or failed launch over every sweep server (G3 as a dedicated stress test not run)"
   perf: "8k/1k total tok/s +1.9..3.7% for W2 (default W2/0.5 +2.4%), accept length +6..12% on the accuracy datasets; 100k/1k unchanged (prefill-bound)"
 validation:
   status: validated                  # for the gates claimed below: G0, G1, G2, G5
@@ -171,8 +171,9 @@ sglang serve --trust-remote-code --model-path <model_dir>/DeepSeek-V4.1-Flash --
 | G2 | evalscope gsm8k (1319); gpqa_diamond (198) and simple_qa (4326, LLM judge) as well when `goal` says the change may lose accuracy (this validation ran all three); thinking on, `reasoning_effort` max, `max_tokens` 102400, the server's default sampling; `POST /flush_cache` before each dataset and `avg_spec_accept_length` from `/server_info` after it; plus the CI test | baseline (5 runs): gsm8k 0.9713, gpqa_diamond 0.9101, simple_qa 0.4452 (range 0.4434–0.4475), accept length about 3.79 / 3.15 / 3.06. CI: gsm8k >= 0.91 |
 | G5 | `scripts/lockstep_ab.sh`: two TP4 lanes benching at the same time, arms swapped between lanes each round, `scripts/bench_random.sh` with 8000 / 1000 tokens at concurrency 32 / 64 / 128 (prompts 4x, warm-up 2x the concurrency, T = 1.0, cache flushed after warm-up); 3 rounds; summary `scripts/ab_table.py` | baseline (6 runs) 34,727 / 45,553 / 54,169 total tok/s; see the parameter table below |
 
-- G3 / G4 were not run: FLy adds no memory or long-context path. A 100k/1k run (single runs, every
-  configuration) moved total throughput by at most ±0.6%: at 100k input the total is ~99% prefill.
+- G3 was not run, nor a long-context test: FLy adds no memory or long-context path. A 100k/1k run
+  (single runs, every configuration) moved total throughput by at most ±0.6%: at 100k input the total
+  is ~99% prefill.
 - Engagement evidence: the `FlyConfig(...)` startup line, and accept length on the accuracy datasets
   (FLy configurations raise it, W4 barely).
 
@@ -240,7 +241,7 @@ three-round sweep, the mean change over the three accuracy sets. W1 and W4: one 
   fails until they are added).
 - Settings were swept on DeepSeek-V4.1-Flash at gamma 5 and T = 1.0 only; greedy was measured only in
   early runs. Accuracy for W2/0.4, W2/0.6 and most W3 settings rests on one run each.
-- G3 / G4 not run.
+- G3 not run.
 
 ## Porting checklist (another speculative algorithm or platform)
 
