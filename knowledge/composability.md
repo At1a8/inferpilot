@@ -42,6 +42,14 @@ cell names its reason: rejected at startup, disabled by a platform gate, crashes
 bound, or not implemented. The scout updates the cells it can test cheaply on each scan; every change of
 state cites a run.
 
+Where it is kept: the model support dashboard (`model_support.md`) holds the matrix for the roadmap
+models, each feature on its own, in every scan's daily report, each scan going on from the report
+before it (`model_support.json` is its definition and the table as it started). Its cells are read, not
+run: each says what the framework's main and its pull requests show (merged with what runs it,
+reachable, in a pull request, refused at startup), which a scan can keep up to date every day. A cell
+there is *available* in this section's sense only once a run on that platform has passed, which the
+dashboard does not record yet.
+
 Rules:
 
 - A combination the code cannot support must be rejected at startup with a message naming the flag,

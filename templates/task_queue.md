@@ -29,7 +29,12 @@
 {"mode": "issue", "task": "<issue URL>", "framework_dir": "<checkout>", "model_path": "<the reporter's model>"}
 ```
 
-## Ecosystem matrix changes
+## Model support dashboard changes
+
+<!-- The cells of the model support dashboard (../knowledge/model_support.md) that changed since the
+     one this scan started from (the previous report's, else the repository's), as section 5 of the
+     daily report lists them (`scripts/model_support.py render`); the whole dashboard is
+     `model_support.json`. "none" when no cell changed. -->
 
 | Feature | Model | Platform | Was | Now | Evidence |
 |---|---|---|---|---|---|
