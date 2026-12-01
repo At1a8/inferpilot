@@ -130,4 +130,6 @@ Return:
 `provenance` says where each field came from: `given` (set in the call), `user` (an answer),
 `inferred` (the request or a check), `default`. Leave a field out of `task_def` rather than filling it
 with a guess. `inferpilot.js` checks the result against what the mode needs and adds a question for anything
-still missing.
+still missing. Where `stress` came from it says itself, whatever you write for it: with the gate on,
+its log says before anything starts whose word turned it on, and of a `stress` you read from the
+request, that it is your reading and not the user's word.
