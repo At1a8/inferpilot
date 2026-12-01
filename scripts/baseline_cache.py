@@ -14,11 +14,13 @@ server and client scripts, the workload, the accuracy sets with the contents of 
 scripts/eval_accuracy.sh,
 the settings it reads from the environment that change a score (ENABLE_THINKING, REASONING_EFFORT,
 MAX_TOKENS, TOP_P, TOP_K, DATASET_HUB, JUDGE_MODEL, JUDGE_URL, LONGBENCH_LOCAL_PATH) and the version of the
-evalscope installed ($EVALSCOPE, else evalscope on PATH), the GPU (its architecture and product name), the
+evalscope installed ($EVALSCOPE, else evalscope on PATH), the questions of a local copy of longbench_v2 where
+the baseline measures one (the contents of LONGBENCH_LOCAL_PATH/default_test.jsonl: a copy written again at
+the same path is another set, whatever its size), the GPU (its architecture and product name), the
 running image ($INFERPILOT_IMAGE unless --image is given), --extra for anything else (the GPU count), and the
 rule it was measured under (every GPU of the machine idle: an entry stored under an older one is measured
-again). Without a known image, or without a known evalscope version for a baseline with accuracy sets,
-nothing is looked up or stored.
+again). Without a known image, without a known evalscope version for a baseline with accuracy sets, or with a
+local copy whose questions cannot be read, nothing is looked up or stored.
 
 A stored baseline holds RUN_DIR/baseline.json (the scores, the client's runs and their spread, and how long
 each launch, set and client run took), RUN_DIR/accuracy/ when it measured sets and RUN_DIR/bench/baseline/
@@ -55,13 +57,33 @@ EVAL_ENV = ("ENABLE_THINKING", "REASONING_EFFORT", "MAX_TOKENS", "TOP_P", "TOP_K
 # The rule a baseline is measured under; a new one makes every entry measured under an older one miss.
 POLICY = "every GPU of the machine idle (scripts/gpu_status.py)"
 SMALL = 16 << 20  # a model file up to this size is fingerprinted by its contents, a larger one by its size
+# A local copy of this set is a directory, named in this variable, whose questions are in this file:
+# scripts/eval_accuracy.sh counts its lines and gives the directory to evalscope.
+LOCAL_COPY_SET, LOCAL_COPY_ENV, LOCAL_COPY_FILE = "longbench_v2", "LONGBENCH_LOCAL_PATH", "default_test.jsonl"
 
 
 def sha_of(path: str) -> str:
     if not path:
         return ""
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+    h = hashlib.sha256()
+    with open(path, "rb") as f:  # in blocks: the questions of a long-context set run to hundreds of megabytes
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def local_copy(sets: str, env=os.environ) -> str | None:
+    """The questions of a local copy of longbench_v2, by content. Its path is in the fingerprint already, and
+    says nothing of what is at it: a copy written again there, for another context say, is another set, and one
+    with as many questions passes every count. None where the baseline measures no such copy; '' where its
+    questions cannot be read, which no fingerprint vouches for."""
+    path = env.get(LOCAL_COPY_ENV, "")
+    if not path or LOCAL_COPY_SET not in sets.split():
+        return None
+    try:
+        return sha_of(os.path.join(path, LOCAL_COPY_FILE))
+    except OSError:
+        return ""
 
 
 def model_fingerprint(path: str) -> str:
@@ -93,13 +115,18 @@ def evalscope_version(exe: str) -> str:
 
 def key_of(a, env=os.environ) -> dict:
     sets = " ".join(sorted(a.sets.split()))
-    return {"commit": a.commit, "model": a.model, "model_files": model_fingerprint(a.model),
-            "server_script": sha_of(a.server_script), "client_script": sha_of(a.client_script),
-            "workload": a.workload, "sets": sets, "accuracy_script": sha_of(a.accuracy_script) if sets else "",
-            "harness": sha_of(a.harness) if sets else "",
-            "eval_env": {k: env.get(k, "") for k in EVAL_ENV} if sets else {},
-            "evalscope": evalscope_version(a.evalscope) if sets else "",
-            "gpu": a.gpu, "image": a.image, "extra": a.extra, "policy": POLICY}
+    key = {"commit": a.commit, "model": a.model, "model_files": model_fingerprint(a.model),
+           "server_script": sha_of(a.server_script), "client_script": sha_of(a.client_script),
+           "workload": a.workload, "sets": sets, "accuracy_script": sha_of(a.accuracy_script) if sets else "",
+           "harness": sha_of(a.harness) if sets else "",
+           "eval_env": {k: env.get(k, "") for k in EVAL_ENV} if sets else {},
+           "evalscope": evalscope_version(a.evalscope) if sets else "",
+           "gpu": a.gpu, "image": a.image, "extra": a.extra, "policy": POLICY}
+    # Only where the baseline measures a local copy: every other fingerprint, and what is stored under it, stays.
+    copy = local_copy(sets, env)
+    if copy is not None:
+        key["local_copy"] = copy
+    return key
 
 
 def digest(key: dict) -> str:
@@ -112,6 +139,9 @@ def unusable(key: dict) -> str:
         return "the running image is unknown"
     if key["sets"] and not key["evalscope"]:
         return "the evalscope version is unknown"
+    if key.get("local_copy") == "":
+        return (f"the questions of the local copy of {LOCAL_COPY_SET} cannot be read "
+                f"(${LOCAL_COPY_ENV}/{LOCAL_COPY_FILE})")
     return ""
 
 

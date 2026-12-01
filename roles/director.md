@@ -208,7 +208,9 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
      'gpus=<n>' --restore-to RUN_DIR`, with the run's scripts (rendered ones hold no time, so the same
      values give the same fingerprint); the running image comes from `$INFERPILOT_IMAGE` (give `--image`
      when InferPilot runs on the host), the accuracy settings and the evalscope version from the
-     environment. A hit restores `RUN_DIR/baseline.json` and the results it names, and skips the
+     environment. A local copy of `longbench_v2` is fingerprinted by its questions, which the script
+     finds by `LONGBENCH_LOCAL_PATH`: give `lookup` and `store` the variable as the accuracy runs have
+     it. A hit restores `RUN_DIR/baseline.json` and the results it names, and skips the
      measurements below; record the run they came from in the ledger. The warm-up still runs, and on its
      server a probe of the accuracy harness that counts for nothing: `API_URL=http://127.0.0.1:<port>/v1
      LIMIT=2 TAG=probe RESULT_ROOT=RUN_DIR/accuracy_probe bash <accuracy_script> <the same sets>`, a few

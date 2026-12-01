@@ -77,7 +77,10 @@ Two rules hold across the dimensions:
   to 2 million words, which evalscope sends whole, so a model with a shorter context is measured on
   a local copy of the questions that fit (`LONGBENCH_LOCAL_PATH`, a directory whose
   `default_test.jsonl` holds them and gives the script their number), and the score is reported
-  with that number.
+  with that number. A baseline kept for reuse is kept for those questions, by their content and not
+  by the path alone (`scripts/baseline_cache.py`): a copy written again at the same path, for
+  another context, is another set, with as many questions or not, and its baseline is measured
+  again.
 - **Parity with a reference**, for a new model, a new kernel or a refactor: logprobs or the KL
   divergence against the reference implementation (Hugging Face, or the model's official one) on a fixed
   prompt set, and the official benchmark scores matched. sglang's own skills do this

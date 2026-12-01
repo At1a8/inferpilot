@@ -1605,6 +1605,36 @@ class StressGateTest(unittest.TestCase):
             self.assertTrue(any(line.startswith('%s="${%s' % (name, name)) for line in lines),
                             "templates/harness/%s has no parameter %s for a task to set" % (template, name))
 
+    def test_a_baseline_kept_for_a_local_copy_is_kept_for_its_questions(self):
+        """The part of a long-context set that fits a context is a local copy, which can be written again at the
+        same path for another context, with as many questions. The baseline cache holds the copy's questions by
+        content (tests/test_scripts.py, BaselineCacheTest), reads the file the harness reads, and the documents
+        that tell a task to measure a copy say so."""
+        cache = (ROOT / "scripts" / "baseline_cache.py").read_text(encoding="utf-8")
+        for line, broken in (
+                ('LOCAL_COPY_SET, LOCAL_COPY_ENV, LOCAL_COPY_FILE = "longbench_v2", "LONGBENCH_LOCAL_PATH", "default_test.jsonl"\n',
+                 "the cache looks for the questions of a local copy elsewhere than the harness reads them"),
+                ("    copy = local_copy(sets, env)\n    if copy is not None:\n        key[\"local_copy\"] = copy\n    return key\n",
+                 "the questions of a local copy are not in the fingerprint, or are in every fingerprint"),
+                ('    if key.get("local_copy") == "":\n', "a copy whose questions cannot be read vouches for a baseline")):
+            self.assertIn(line, cache, broken)
+        self.assertIn('"JUDGE_MODEL", "JUDGE_URL", "LONGBENCH_LOCAL_PATH")', cache, "the path of the copy is no longer in the fingerprint")
+        # the file is the one scripts/eval_accuracy.sh counts and gives to evalscope
+        self.assertIn('"${LONGBENCH_LOCAL_PATH}/default_test.jsonl"', (ROOT / "scripts" / "eval_accuracy.sh").read_text(encoding="utf-8"))
+        for path, said in (
+                ("knowledge/acceptance.md", "A baseline kept for reuse is kept for those questions, by their content and not by the path "
+                                            "alone (`scripts/baseline_cache.py`): a copy written again at the same path, for another "
+                                            "context, is another set, with as many questions or not, and its baseline is measured again"),
+                ("roles/director.md", "A local copy of `longbench_v2` is fingerprinted by its questions, which the script finds by "
+                                      "`LONGBENCH_LOCAL_PATH`: give `lookup` and `store` the variable as the accuracy runs have it"),
+                ("README.md", "the settings it reads and the evalscope version (and the questions of a local copy of `longbench_v2`, by "
+                              "content)"),
+                ("README.zh-CN.md", "它读取的设置和 evalscope 版本（以及 `longbench_v2` 本地副本里题目的内容）"),
+                ("scripts/baseline_cache.py", "the questions of a local copy of longbench_v2 where the baseline measures one (the contents "
+                                              "of LONGBENCH_LOCAL_PATH/default_test.jsonl: a copy written again at the same path is "
+                                              "another set, whatever its size)")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
     def test_a_design_approved_for_the_gates_before_g3_is_not_implemented_against(self):
         """A run that resumes an approved design (resume_from) verifies what was approved. Criteria written for
         G3 as the task's long-context test, or for a G4, are ones Verify no longer runs: the architect names
