@@ -15,7 +15,7 @@ until it does, the director and the reviewer apply this document by hand.
 | Correctness | the change does what it claims, and nothing when it is off | G0 feature off (a change with a switch), G1 unit / oracle, startup rejection of unsupported combinations; parity with a reference implementation for a new model, kernel or refactor (§1.1) |
 | Accuracy | model outputs keep their quality, or lose no more than a declared budget | §1.1 |
 | Performance | the claimed gain exists, and nothing else regresses | gain items and guard items, §1.2 |
-| Stability | no crash, hang or leak, under pressure and over time | G4, when the task asks (`stability`): the task's performance test at high concurrency on long prompts, run back to back for more than 48 hours, with no crash, hang or failed request and with throughput and memory flat (`validation_doctrine.md`); cancelled requests, oversized inputs, out-of-memory fallback; a restart; injected faults for a feature that spans instances, a network or storage (a timeout, a peer down, a backend unavailable): requests fail cleanly and nothing hangs |
+| Stability | no crash, hang or leak, under pressure and over time | G3, when the task asks (`stress`): the task's performance test at high concurrency on long prompts, run back to back for more than 48 hours, with no crash, hang or failed request and with throughput and memory flat (`validation_doctrine.md`); cancelled requests, oversized inputs, out-of-memory fallback; a restart; injected faults for a feature that spans instances, a network or storage (a timeout, a peer down, a backend unavailable): requests fail cleanly and nothing hangs |
 | Compatibility | other platforms, features and configurations behave as before | the CUDA path untouched by a HIP change (`pr_playbook.md`); the combinations in `composability.md`; the platform matrix the task asks for |
 | Engineering | upstream can take it | lint, tests registered in CI, docs, the PR description (`pr_playbook.md`), upstream CI green, a maintainer's approval |
 | Requirement | the requester's own definition of done | §1.3 |
@@ -59,9 +59,28 @@ Two rules hold across the dimensions:
   measured whatever its fix changes, a fix to the test alone included: G2 reads the score the fix
   must restore, with the failing test's own measurement, and a threshold moved in the test restores
   nothing (`validation_doctrine.md`, *G2 for an accuracy problem in CI*).
-- **Capability suites**, for what the change touches: long context (needle-in-a-haystack, G3, when the
-  task asks with `long_context`, on the task's own test, its `long_context_script`), reasoning (GPQA,
-  AIME), tool calls, multimodal input.
+- **Capability suites**, for what the change touches: long context (a long-context set that the
+  user's request or `goal` names: `longbench_v2` through `eval_accuracy.sh`, or the task's own
+  through its `accuracy_script`; G3 keeps long prompts under load and judges no outputs), reasoning
+  (GPQA, AIME), tool calls, multimodal input.
+- **A long-context set needs room for its prompts.** sglang rejects a request whose prompt and
+  `MAX_TOKENS` together exceed the server's context, and a set with a question left unanswered has
+  no score. Left to itself, `eval_accuracy.sh` lowers `MAX_TOKENS` only until 2048 tokens of the
+  context remain, the room of a short question: with its default of 32768 tokens an answer, a
+  server whose context is 32768 tokens takes no prompt above 2048. So the task sets both before
+  anything runs, the same for every arm: the context of the accuracy server (`CONTEXT_LENGTH` in
+  `harness` on the template server, what the task's `server_script` sets otherwise), no more than
+  the model and the feature support, and `MAX_TOKENS` (in `harness`; an `accuracy_script` of the
+  task's sets its own), what an answer needs with its reasoning. The first less the second is the
+  longest prompt the set may hold, counted in the model's tokens. Where the set holds longer ones,
+  the task names the part to measure: `longbench_v2` has 503 questions on contexts of 8 thousand
+  to 2 million words, which evalscope sends whole, so a model with a shorter context is measured on
+  a local copy of the questions that fit (`LONGBENCH_LOCAL_PATH`, a directory whose
+  `default_test.jsonl` holds them and gives the script their number), and the score is reported
+  with that number. A baseline kept for reuse is kept for those questions, by their content and not
+  by the path alone (`scripts/baseline_cache.py`): a copy written again at the same path, for
+  another context, is another set, with as many questions or not, and its baseline is measured
+  again.
 - **Parity with a reference**, for a new model, a new kernel or a refactor: logprobs or the KL
   divergence against the reference implementation (Hugging Face, or the model's official one) on a fixed
   prompt set, and the official benchmark scores matched. sglang's own skills do this
@@ -134,7 +153,7 @@ extra items of its feature classes (§1.4).
 | Correctness | required | required; the reproduction becomes a regression test | required; the failing test passes on every lane it failed on | required | required |
 | Accuracy | required: gsm8k, and gpqa_diamond and simple_qa when the user says the change may lose accuracy; each at most 1 point below the baseline (§1.1) | required when the fix changes anything but tests, documentation and CI files: gsm8k at most 1 point below the base, or the task's own output comparison for a model that answers no text questions (§1.1); a loss the issue reports comes back as well | required when the fix changes anything but tests, documentation and CI files, as for an issue fix; none for a fix to tests, documentation or CI files alone | required, as for a feature (§1.1) | on the requester's data set |
 | Performance | required: the gain the feature claims, or, where it claims none, no slower than the baseline (§1.2) | required when the fix changes anything but tests, documentation and CI files: no slower than the base (§1.2); always when the issue is a performance problem: the reported number comes back | required when the fix changes anything but tests, documentation and CI files, as for an issue fix; always when the failure is a performance problem: the number its test measures comes back; none for any other fix to tests, documentation or CI files alone | required: the gain; a guard and a held-out point when the task asks (`guards`, `held_out`) | the requester's SLA |
-| Stability | when the task asks (`stability`, G4) | when the task asks (`stability`, G4); a reported crash or hang is judged by its reproduction | a flaky test passes repeatedly (§4) | when the task asks (`stability`, G4) | when the requester asks (`stability`, G4) |
+| Stability | when the task asks (`stress`, G3) | when the task asks (`stress`, G3); a reported crash or hang is judged by its reproduction | a flaky test passes repeatedly (§4) | when the task asks (`stress`, G3) | when the requester asks (`stress`, G3) |
 | Compatibility | required | required | required | required | the requester's platforms |
 | Engineering | required | required | required | required | when the change goes upstream |
 | Requirement | — | when a requester reported it: the reporter confirms the fix | — | when a requester asked for it | required; the requirement owner signs off |
@@ -183,7 +202,7 @@ this form after the fact:
   warm-up (`perf_evaluation.md` §3). A result that misses its expectation (accuracy below its budget,
   no performance gain, a slowdown where none is claimed) is reproduced at most twice, so three results
   at most, and the verdict is their median. Failure rates at least 4 per configuration
-  (`validation_doctrine.md`); G4 one run of more than 48 hours; a flaky test passes in every one of at
+  (`validation_doctrine.md`); G3 one run of more than 48 hours; a flaky test passes in every one of at
   least 10 runs.
 - **Distribution tests** (a goal that claims a sampler or a verification change keeps the target
   distribution exactly): per tested prompt, compare the sampled tokens with the target distribution

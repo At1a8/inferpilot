@@ -207,8 +207,8 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    task without a `model_path` stops before any fix: prepare only what its reproduction needs, and
    render nothing.
    - **InferPilot's templates** (`task_definition.md` §1.2). The scripts the task brings
-     (`server_script`, `client_script`, `accuracy_script`, and `output_script` and
-     `long_context_script`, for which there is no template) run as given. From
+     (`server_script`, `client_script`, `accuracy_script`, and `output_script`, for which there is
+     no template) run as given. From
      `templates/harness/` into `RUN_DIR/scripts/`, render only the
      server or the client the user answered `template` for, and `accuracy.sh` unless the task brings an
      `accuracy_script`: `python3 <inferpilot_dir>/scripts/harness.py
@@ -285,7 +285,9 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
      'gpus=<n>' --restore-to RUN_DIR`, with the run's scripts (rendered ones hold no time, so the same
      values give the same fingerprint); the running image comes from `$INFERPILOT_IMAGE` (give `--image`
      when InferPilot runs on the host), the accuracy settings and the evalscope version from the
-     environment. A hit restores `RUN_DIR/baseline.json` and the results it names, and skips the
+     environment. A local copy of `longbench_v2` is fingerprinted by its questions, which the script
+     finds by `LONGBENCH_LOCAL_PATH`: give `lookup` and `store` the variable as the accuracy runs have
+     it. A hit restores `RUN_DIR/baseline.json` and the results it names, and skips the
      measurements below; record the run they came from in the ledger. The warm-up still runs, and on its
      server a probe of the accuracy harness that counts for nothing: `API_URL=http://127.0.0.1:<port>/v1
      LIMIT=2 TAG=probe RESULT_ROOT=RUN_DIR/accuracy_probe bash <accuracy_script> <the same sets>`, a few
@@ -551,14 +553,13 @@ Return:
    A/B round on the task's workload (`perf_evaluation.md` §3). A result that misses is reproduced at
    most twice and judged on the median. The feature's knobs take the values of the target PR or design;
    only with `tune` on are they chosen by measurement (`perf_evaluation.md` §3).
-6. Long context and stability: G3 is a criterion only with `long_context` on, G4 only with `stability`
-   on (`validation_doctrine.md`: G3, the task's `long_context_script`; G4, the run's `client_script` run
-   back to back for more than 48 hours). With its field off, a gate's row says `not run: not asked` and
-   is no criterion; never add one from the kind of change, nor from `goal`. G3's row names the task's
-   script and the concurrencies it runs at, two or more, and says so when the feature does not engage
-   on its prompts: G3 then shows the server's long-context path, not the feature's. G4's row names the
-   workload it keeps up, the task's at its highest concurrency, and says so when the feature does not
-   engage on it: G4 then shows the server's stability, not the feature path's.
+6. Workload stress: G3 is a criterion only with `stress` on (`validation_doctrine.md`: the run's
+   `client_script`, on long prompts, run back to back for more than 48 hours). With the field off,
+   G3's row says `not run: not asked` and is no criterion; never add it from the kind of change, nor
+   from `goal`. G3's row names the workload it keeps up, the task's at its highest concurrency, with
+   the prompt and answer lengths the client runs, and says so when the feature does not engage on
+   it: G3 then shows the server's stability, not the feature's long-context path. It is one test:
+   the row names no long-context test beside it.
 
 Return:
 
@@ -617,20 +618,22 @@ have left servers or suites running, where any did), for a scan
   sharing it.
 - `scan` with `share_daily_report` false (its Dispatch failed or timed out): share nothing, since a daily
   report it left may be partial; say where it is, if there is one, and that it was not shared.
-- List the intake's `assumptions` (defaults it chose, values it inferred) so a human can check them,
-  and the scripts: which were the task's and which were InferPilot's templates the user took (on
-  InferPilot's client a feature's numbers never stand for its source's gain: G5 judged there only
-  that it is no slower than the baseline), the cookbook recipe the template server followed, and each
-  rendered parameter's value and source (`RUN_DIR/scripts/harness.json`), the feature's and the
-  cookbook's with the words they came from.
+- List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
+  the request, the words it was read from) so a human can check them, and the scripts: which were
+  the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's
+  numbers never stand for its source's gain: G5 judged there only that it is no slower than the
+  baseline), the cookbook recipe the template server followed, and each rendered parameter's value
+  and source (`RUN_DIR/scripts/harness.json`), the feature's and the cookbook's with the words they
+  came from.
   `harness.json` holds only what Setup rendered. Spec's fallback client, where the user took it (the
   run's `client_script` is a `fallback_client.sh`), has its own record beside it, `fallback_client.json`:
   give the lengths and the concurrency it measured with from there, or from the script itself when
   it was written by hand at Spec.
-- G4 (`stability`): give its verdict with the commit it ran on (the verify engineer's `gates`, the
-  ledger). It runs once in a run: when the branch's head is a later commit, say near the top that the
-  code handed over has not been through G4, and since which commit. A G4 that failed where the baseline
-  failed too is reported as failed, with the known issue.
+- G3 (`stress`): give its verdict with the commit it ran on and the load it kept up, the prompt and
+  answer lengths and the concurrency (the verify engineer's `gates`, the ledger). It runs once in a
+  run: when the branch's head is a later commit, say near the top that the code handed over has not
+  been through G3, and since which commit. A G3 that failed where the baseline failed too is reported
+  as failed, with the known issue.
 - A Design phase with the verdict `auto_approved` (`auto_approve_design`): no human approved the
   design. Say so near the top, with what the architect wanted a human to review, so the PR's reviewer
   checks it there.
@@ -704,6 +707,10 @@ have left servers or suites running, where any did), for a scan
   (`kernel_backend=geak` with `kernel_backend_dir`, or `kernel_backend=command` with
   `kernel_backend_command`; `knowledge/kernel_backends.md`). List reply drafts. State the timezone of
   every time.
+- With `legacy_gates` (a resumed design whose spec or test plan still has criteria for the gates
+  before G3: its long-context test, a row for G4): say near the top that nothing was implemented, list
+  each row whole, and say what resumes the run: the criteria brought to the gates as they are, with G3
+  as the workload stress test or `not run: not asked`, and approved again.
 - With `unchecked` (a ci task of which a part is outside what the run answers for: tests or lanes it
   could not run on this machine, tests that fail only now and then next to ones that fail every
   time), name that part and say that the fix does not answer for it: it is handed over, to be run

@@ -14,8 +14,8 @@ of it.
 | `framework_dir` | the framework checkout each task works in, on its own branch from the current main (absolute path; for sglang the image's `/sgl-workspace/sglang` when not given, which the image installs sglang from) | required | required | required | required | the upstream scan reads it |
 | `model_path` | the model the baseline and the gates run | required | required unless `stop_after` ends the run before a fix: the reporter's model, which G2 measures the fix on | required unless `stop_after` ends the run before a fix: the model G2 measures the fix on, the one the failing test serves when it serves one | required | — |
 | `workload` | the fixed benchmark, e.g. `{"isl": 8192, "osl": 1024, "conc": 64}` | when the task measures a workload of its own; required with `client_script: template` | required with `client_script: template` | required with `client_script: template` | required | — |
-| `server_script` | the user's script that starts one server for `model_path` (§1.1), or `template`: InferPilot's, after the model's sglang cookbook recipe (§1.2) | required | recommended; required with `stability` on | required with `stability` on | required | — |
-| `client_script` | the user's script that runs the fixed workload against that server (§1.1), or `template`: InferPilot's, on the workload; on it a feature is judged as no slower than the baseline, never on its source's gain (§1.2) | required: G5 measures every feature | required unless `stop_after` ends the run before a fix: G5 measures the fix on it; with `stability` on, required either way | as for an issue | required | — |
+| `server_script` | the user's script that starts one server for `model_path` (§1.1), or `template`: InferPilot's, after the model's sglang cookbook recipe (§1.2) | required | recommended; required with `stress` on | required with `stress` on | required | — |
+| `client_script` | the user's script that runs the fixed workload against that server (§1.1), or `template`: InferPilot's, on the workload; on it a feature is judged as no slower than the baseline, never on its source's gain (§1.2) | required: G5 measures every feature | required unless `stop_after` ends the run before a fix: G5 measures the fix on it; with `stress` on, required either way | as for an issue | required | — |
 | `accuracy_script` | the user's script that measures accuracy against that server (§1.1); without one, InferPilot's (§1.2) | optional | optional | — | optional | — |
 | `output_script` | the user's test that compares the outputs of a model that answers no text questions (a diffusion, speech or embedding model), the fix's against the base's, in gsm8k's place (§1.1) | — | required for such a model unless `stop_after` ends the run before a fix | required for such a model unless `stop_after` ends the run before a fix | — | — |
 | `text_model` | your word on what the model is, where Setup's is wrong: `true` for one that answers text questions (G2 runs gsm8k), `false` for one that answers none (G2 is the output comparison). Left out, Setup says (§1.1) | — | optional | optional | — | — |
@@ -33,8 +33,7 @@ of it.
 | `auto_approve_design` | default `true`: a design the architect flags goes on to Implement and the report says so; `false`: it waits for a human review | optional | | | | |
 | `tune` | default `false`: the feature runs at the configuration of the target PR or design; `true`: a work package chooses its knobs by measurement | optional | | | | |
 | `held_out`, `guards`, `sweep` | performance checks beyond the task's workload and goal, each off by default: a held-out operating point the gain must also hold at, guard workloads of InferPilot's choosing, points beyond the workload's own | optional | optional | | optional | |
-| `long_context`, `stability` | correctness gates beyond the default ones, each off by default: `long_context` runs G3 (the task's `long_context_script`: needle-in-a-haystack on long prompts), `stability` runs G4 (the `client_script` run back to back for more than 48 hours against the server `server_script` starts, so the task names both) | optional | optional | optional | optional | |
-| `long_context_script` | the user's script that runs the long-context test against that server, which G3 runs unchanged on every arm (§1.1); InferPilot has no template for it | with `long_context` on | with `long_context` on | with `long_context` on | with `long_context` on | — |
+| `stress` | the workload stress test, a correctness gate beyond the default ones, off by default: `stress` runs G3 (the `client_script`, on long prompts, run back to back for more than 48 hours against the server `server_script` starts, so the task names both) | optional | optional | optional | optional | |
 | `kernel_backend` with `kernel_backend_dir` or `kernel_backend_command` | where kernel hand-offs go | optional | optional | optional | optional | |
 
 `inferpilot.js` checks the required fields (and a back end's own field) for every definition; one that
@@ -112,33 +111,37 @@ the user, but for the server a fix is measured on (G2, G5) when the report or th
   that left G2 out does not give. The word is `true` or `false`, as a boolean or as that word;
   anything else is asked about. Only you give it: what the Intake reads into a request, or a scan
   writes for a task it offers, is not taken for it.
-- **`long_context_script`**, with `long_context` on, runs the task's long-context test against `PORT`
-  and writes its results to `OUT_DIR`, a directory InferPilot makes for each run before it starts the
-  script: for each request, whether it passed, with its output, and the per-token logprobs when the
-  script records them, which lets a failure be classified (`../knowledge/validation_doctrine.md`,
-  *Failure taxonomy*). The test is the user's: its prompts, their lengths, the needles, the seed and
-  the scoring are fixed in it. InferPilot runs it unchanged on every arm, at least 4 times at each of
-  two or more concurrencies (`CONCURRENCY`, one value a run, when the script reads it), flushing the
-  prefix cache between runs. It has no template for one, and writes none.
-- **Long context and stability** (G3, G4) run only when the task sets `long_context` or `stability`: G3
-  as the task's `long_context_script`, G4 as the `client_script` run back to back for more than 48 hours
-  against one server, at the highest concurrency of the workload (`../knowledge/validation_doctrine.md`;
+- **The workload stress test** (G3) runs only when the task sets `stress`. It is one test, a
+  long-context stress test: the `client_script` run back to back for more than 48 hours against one
+  server, at the highest concurrency of the workload (`../knowledge/validation_doctrine.md`;
   `scripts/stability.sh` runs it). The user asked for the gate and says what it runs: a task with
-  `long_context` on names its `long_context_script`, and a task with `stability` on names its
-  `server_script` and its `client_script`, whatever its mode, and is asked for the one it lacks. No
-  template is offered for either on G4's account, and InferPilot has none for G3. A task that sets
+  `stress` on names its `server_script` and its `client_script`, whatever its mode, and is asked for
+  the one it lacks. No template is offered for either on G3's account. A task that sets
   `client_script: template` all the same gives the `workload` it runs, and is asked for that: the
   template's own lengths and concurrency are a load nobody chose. The workload to keep up is long
-  prompts at high concurrency. `goal` does not turn the gates on; from a request in plain words, the
-  intake sets them. A task that sets neither is reported with both as `not run: not asked`. G4 runs
-  once in a run: after a later change to the code, a review's for one, it is not run again, and the
-  report says which commit it ran on. With `stability` on, a Verify round asks for a limit of about 6
-  days, and uses it in full only when G4 fails and the baseline runs the same test as its control.
-  It gets that limit, up to 7 days: the task asked for G4, and sets no `agent_timeout_ms` to have
-  it. While the run holds the machine, another task then takes it over only after 14 days without
-  a write in the run directory, in place of one day. A timeout the task does give stays the limit
-  of every call, this round's too: a G4 that does not fit in it stops the run at Verify, and the
+  prompts at high concurrency: the long context is the workload's own, and the result gives the
+  lengths the client ran. A client that logs the prompt and answer lengths and the concurrency it
+  ran lets the result give them as run; of one that does not, the result says that its logs do not
+  show them, and gives what the `workload` asks for. `goal` does not turn the gate on; from a
+  request in plain words, the intake sets it: a request for a stress test or for a long-context test
+  asks for this gate. A task that does not set it is reported with G3 as `not run: not asked`. G3
+  runs once in a run: after a later change to the code, a review's for one, it is not run again, and
+  the report says which commit it ran on. With `stress` on, a Verify round asks for a limit of about
+  6 days, and uses it in full only when G3 fails and the baseline runs the same test as its control.
+  It gets that limit, up to 7 days: the task asked for G3, and sets no `agent_timeout_ms` to have
+  it. While the run holds the machine, another task then takes it over only after 14 days without a
+  write in the run directory, in place of one day. A timeout the task does give stays the limit of
+  every call, this round's too: a G3 that does not fit in it stops the run at Verify, and the
   machine is taken over after twice that timeout without a write, not after 14 days.
+- **Long context and stability were two gates**, G3 and G4, each with a field of its own, and are
+  that one test now. There is no long-context test beside it and no G4, and the fields of the two
+  gates are gone, with the script of the long-context test: a definition that still sets one is
+  read without it, and `stress` alone turns the test on. A run that resumes a design approved for
+  the two gates (`resume_from`) stops at Design where its spec or its test plan still has a test
+  for one of them: the criteria are brought to the gates as they are and approved again. So does a
+  resumed run whose approved spec or test plan has G3 as a criterion while `stress` is off: the
+  approved test would be left out. With `stress` on and no such criterion, G3 runs on the run's
+  word.
 
 ```bash
 # server.sh
@@ -202,7 +205,9 @@ A rendered script holds its values: no variable of the environment changes them,
 run's GPUs, port, tree or model is dropped and recorded.
 On the template server, an accuracy run keeps the model's own context when the feature's cannot hold the
 answers (`accuracy_server_env`); on any server, `eval_accuracy.sh` lowers `MAX_TOKENS` to what the
-server's context leaves beside a question.
+server's context leaves beside a question. That is the room of a short question, 2048 tokens: a task
+that names a long-context set gives `CONTEXT_LENGTH` and `MAX_TOKENS` for the longest prompt of the
+set (`../knowledge/acceptance.md` §1.1).
 
 ## 2. Telling the modes apart
 
@@ -261,4 +266,5 @@ The run starts nothing and returns:
 Answer, then run again with the same arguments plus `answers` (`{"workload": {"isl": 8192, ...}}`), or
 with the fields set directly. Fields set in the call win over answers, answers over what the intake
 inferred. `rejected` carries a `reason` and what to do instead. A run that started records the
-definition it used (`task_def`) and the intake's `assumptions` in its result and report.
+definition it used (`task_def`) and the intake's `assumptions` in its result and report, and says
+the assumptions in its log before anything starts.

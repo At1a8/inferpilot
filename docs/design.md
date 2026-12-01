@@ -46,7 +46,7 @@ Where that stands, from sglang's history and issues (October 2026):
 |---|---|---|---|---|
 | goal | one faster kernel | a faster serving stack | higher throughput for a workload (with a PR to start from) | the AMD ecosystem: periodic scanning, bug fixes, fast full-compatibility feature support, NV-level performance without a PR to start from |
 | input | kernel + reference | model + serving config | model + workload | upstream features, user issues, CI failures, with target model and platform |
-| judged by | correctness + speedup | e2e throughput | throughput gate, accuracy drop ≤ 0.05 | correctness gates first (accuracy, long context, stress, same-pattern baseline), then performance, then community submission standards |
+| judged by | correctness + speedup | e2e throughput | throughput gate, accuracy drop ≤ 0.05 | correctness gates first (accuracy, workload stress on long prompts, same-pattern baseline), then performance, then community submission standards |
 | output | kernel | tuned config + kernels | best config + local patches | upstream-quality PRs, validation reports, reusable feature skills |
 
 ## 3. Task sources
@@ -77,7 +77,7 @@ with what changed in it, and the next scan goes on from there.
 | issue handling: reproduce, locate, minimal fix PR | `issue_triager`, `investigator` (diagnose), `knowledge/issue_triage.md` |
 | CI failures: flaky / infrastructure / regression, culprit, fix PR | `ci_guardian`, `knowledge/ci_triage.md` |
 | performance optimization: bubbles, H2D/D2H copies, overlap; kernels to the kernel agent | `perf_engineer` (profile), `architect` (perf_plan), `knowledge/system_perf.md`, `scripts/audit_host_syncs.py`; kernel-level opportunities as kernel hand-offs |
-| accuracy validation: accuracy, long context, stress, concurrency, same-pattern baseline first | `verify_engineer`, `investigator`, `knowledge/validation_doctrine.md`, `debugging_playbook.md` |
+| accuracy validation: accuracy, workload stress on long prompts, concurrency, same-pattern baseline first | `verify_engineer`, `investigator`, `knowledge/validation_doctrine.md`, `debugging_playbook.md` |
 | performance and composability: A/B, combination tests (parallelism × speculative decoding × quantization × operator) | `perf_engineer` (perf_eval), `knowledge/perf_evaluation.md`, `composability.md` |
 | review before the PR: agents produce plausible changes, so the diff and its evidence get an independent read | `reviewer` (review; optionally on another model, `review_model`); requested changes go back through Implement and Verify |
 | PR and upstream CI: formatting, minimal diff, HIP-only or switch-gated, data in the description, CI fixes and rebases; owner answers review, maintainers merge | `pr_engineer`, `knowledge/pr_playbook.md`, `guardrails.md` |

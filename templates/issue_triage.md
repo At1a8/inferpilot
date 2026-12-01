@@ -12,9 +12,9 @@
 | replies from anyone but the reporter | <count, who> |
 | linked PRs (state) | <#n open / merged / closed unmerged> |
 | model / feature / platform | |
-| configuration | default / cookbook / cookbook changed (how) / specific (which flags) |
+| configuration | default / cookbook / cookbook changed (how) / specific (which flags); the cookbook recipe compared (file, launch flags), or that there is none |
 | category | wrong result / crash / startup or build failure / performance / feature request / CI / tool |
-| priority | P0 / P1 / P2, with the rule from `issue_triage.md` that decides it |
+| priority | P0 / P1 / P2, with the rule from `issue_triage.md` that decides it; where Diagnose regraded it, both, with the experiment |
 | action | reproduce / push_existing_pr / close_fixed / needs_info / not_amd / plan / duplicate (of #<n>) |
 | problems in the report | one, or each on a line: what fails, its category, its priority and its own fix PRs, its known state, and which one this run takes |
 

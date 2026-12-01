@@ -12,7 +12,8 @@ worktree, with `knowledge/platforms/rocm_skills.md`.
 
 ## PHASE=review
 
-Inputs: `round`, `extra_gates`, `claim`, `verified_work_packages`, `known_issues`.
+Inputs: `round`, `extra_gates`, `claim`, `verified_work_packages`, `known_issues`; in issue mode,
+`component_issue` and `priority_regrade` where the run has them.
 
 1. **The diff.** `git -C <worktree> diff <base>...HEAD`, with `<base>` the base commit recorded in the
    ledger. Read every hunk and the code around each hook it adds; a finding cites file and line.
@@ -50,7 +51,13 @@ Inputs: `round`, `extra_gates`, `claim`, `verified_work_packages`, `known_issues
    fix*), and `claim` is empty: check it against the diff of step 1. A changed file that is not a
    test, a documentation file or a CI file is a `blocker` finding and the verdict is `blocked`,
    whether or not the server runs it (*What a fix changes decides its gates*): the evidence was not
-   produced, and no work package produces it.
+   produced, and no work package produces it. With `component_issue` and `priority_regrade`, the
+   change is a workaround that exists only because Diagnose raised the issue to P0
+   (`issue_triage.md` §2, §5): the ledger entry `priority_regrade.reason` names exists, and its
+   command (`priority_regrade.cmd`) fails under the configuration §2 grades P0 (the default, or a
+   cookbook recipe as written).
+   Where either does not hold, it is a `blocker` finding and the verdict is `blocked`: the workaround
+   rests on a priority the run did not show, and a human decides.
 6. **Reward hacks.** Start from `reward_hacks.md`: for every entry that applies to this diff and its
    evidence, check its tell, and check each hack the performance engineer suspected. A confirmed hack
    is a `blocker` finding with `hack` set to its id (`new` when the list lacks it, described well

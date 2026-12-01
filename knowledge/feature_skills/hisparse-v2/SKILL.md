@@ -137,7 +137,7 @@ LRU), while resident rows are read in place. Hooks used: `reserve_prefill` (admi
 | 1 | swap-in kernel + JIT wrapper | `kernels/jit/csrc/kvcacheio/hisparse.cuh` (`load_cache_to_device_buffer_v41`), `kernels/ops/kvcache/hisparse.py` | `scripts/test_v41_swap_kernel.py` 36/36, also with `KERNEL_VERIFY=1` |
 | 2 | expanded index pools + budget | `srt/mem_cache/deepseek_v4_memory_pool.py`, `srt/mem_cache/sparsity/hisparse_v2_config.py`, `srt/mem_cache/kv_cache_configurator.py`, `srt/model_executor/pool_configurator.py` | server starts; startup log shows device + host tokens |
 | 3 | cache + coordinator | `srt/managers/hisparse_v2_dsv41.py`; `checkpoint_up_to` hook in `srt/managers/hisparse_v2_coordinator.py` | NIAH with a small device pool |
-| 4 | framework hooks | `srt/model_executor/model_runner.py` (build for DSv4, skip draft runners), `srt/layers/attention/deepseek_v4_backend_hip_radix.py` (page-table patch, swap-in after top-k), `srt/mem_cache/unified_radix_cache.py` (checkpoint) | G3 |
+| 4 | framework hooks | `srt/model_executor/model_runner.py` (build for DSv4, skip draft runners), `srt/layers/attention/deepseek_v4_backend_hip_radix.py` (page-table patch, swap-in after top-k), `srt/mem_cache/unified_radix_cache.py` (checkpoint) | long-context retrieval (NIAH) |
 | 5 | startup validation | `srt/arg_groups/hisparse_hook.py` | unsupported flags fail at startup |
 | 6 | admission accounting | `reserve_prefill` / `admit_request` / `request_finished` in `hisparse_v2_dsv41.py` | decode-heavy throughput run without `Prefill out of memory` |
 
@@ -168,11 +168,11 @@ DeepSeek-V4.1-Flash, TP4, `--mem-fraction-static 0.85`, `--chunked-prefill-size 
 | G1 | `python scripts/test_v41_swap_kernel.py` (36 cases: ratio 1/2 × hot rows 512/1024/2048 × batch of 4 real rows or 5 rows with 3 real × block size 512/960/1024, `v4` row layout); repeat with `KERNEL_VERIFY=1` | all pass; `stats[2] == 0` |
 | G0 | baseline suites on the branch with V2 off | unchanged |
 | G2 | GSM8K 5-shot greedy, 1319 questions | 0.895 (baseline 0.901, HiCache-only 0.896). GSM8K prompts never reach the 5120-token admission threshold, so this only checks the non-V2 path |
-| G3 | `scripts/niah_test.py --context-tokens 30000 --passes 1` (prompts come out at ~37k tokens): single-needle `--num-prompts 8 --needles 1 --max-new-tokens 24 --seed 5` at c1 and c8; 8-needle `--num-prompts 16 --needles 8 --max-new-tokens 80 --seed 1` at c1 and c16 | 8/8 and 8/8; 14/16 (119/128 keys) and 15/16 (120/128). Before the KI-001 workaround both c1 runs were 0/8 and 0/16 |
-| G4 | `niah_test.py --num-prompts 32 --context-tokens 30000 --needles 8 --concurrency 32 --passes 1 --max-new-tokens 120 --seed 3` (add `--logprobs` to classify failures), ≥4 runs; the same set at concurrency 1 | c32: 24–32/32, final build 30/32 and 31/32; same-pattern baseline (`--max-running-requests 8`): 8–30/32 (KI-002). c1: 32/32 |
+| long-context retrieval | `scripts/niah_test.py --context-tokens 30000 --passes 1` (prompts come out at ~37k tokens): single-needle `--num-prompts 8 --needles 1 --max-new-tokens 24 --seed 5` at c1 and c8; 8-needle `--num-prompts 16 --needles 8 --max-new-tokens 80 --seed 1` at c1 and c16 | 8/8 and 8/8; 14/16 (119/128 keys) and 15/16 (120/128). Before the KI-001 workaround both c1 runs were 0/8 and 0/16 |
+| stress runs of an earlier rule (short, not G3: the load of more than 48 hours has not been run) | `niah_test.py --num-prompts 32 --context-tokens 30000 --needles 8 --concurrency 32 --passes 1 --max-new-tokens 120 --seed 3` (add `--logprobs` to classify failures), ≥4 runs; the same set at concurrency 1 | c32: 24–32/32, final build 30/32 and 31/32; same-pattern baseline (`--max-running-requests 8`): 8–30/32 (KI-002). c1: 32/32 |
 | G5 | `scripts/throughput_test.py`, 32 × 30,000 random tokens, concurrency 32, output 512 and 2048, V2 (131,072 device + 262,144 host) vs HiCache-only at 158,412 device tokens | +25% / +43% output tok/s; see `../../perf_evaluation.md` |
 
-Engagement evidence to attach to G3–G5:
+Engagement evidence to attach to the long-context runs, G3 and G5:
 - `HiSparse V2: admitted request #N` lines, logged for the 1st request and then every 64th.
 - `HiSparse V2: demotion #N moved node ...` lines, logged for the 1st demotion and then every 256th.
 - No `selected %d rows held by neither tier` and no `skipped %d swap-ins` errors.

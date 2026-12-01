@@ -39,7 +39,7 @@ PR; its Motivation names that pull request and what it did not pass (`pr_playboo
      change to outputs carries one end-to-end accuracy test at the feature's defaults (sglang: GSM8K
      under `test/registered/amd/accuracy/...` with `register_amd_ci`, as its `write-sglang-test` skill
      describes). The
-     oracles and harnesses of InferPilot's gates (G1, G3–G5) stay in `RUN_DIR/tests`: a work package
+     oracles and harnesses of InferPilot's gates (G1, G3, G5) stay in `RUN_DIR/tests`: a work package
      takes them off the branch.
    - **The smallest diff:** every hunk is needed by the change. Code CUDA also runs changes only by
      addition: a new branch behind the switch or a module-level platform constant (sglang:
@@ -89,7 +89,11 @@ PR; its Motivation names that pull request and what it did not pass (`pr_playboo
    one sentence per changed file, HIP-only checked and said, GSM8K 1319 at the defaults, one speed
    scenario against the baseline, the way a person writes) and §Attribution (its line word for word,
    where that section puts it); title in the repository's convention
-   (sglang: `[Type] [Hardware] scope: title`). When the run verified someone else's pull request
+   (sglang: `[Type] [Hardware] scope: title`). With `component_issue` and `priority_regrade` the
+   change is a workaround that exists only because Diagnose raised the issue to P0
+   (`issue_triage.md` §2, §5): the Motivation says so in one sentence, with what
+   `priority_regrade.reason` shows, in the reader's terms (the configuration that fails and the run
+   that showed it), not this run's rubric. When the run verified someone else's pull request
    (`existing_prs` in your inputs names it: the one the user named, for an issue or a CI failure),
    write the verification comment for that PR instead, at the same path, with no attribution line.
    Go by that input and by nothing else: without it the branch holds the run's own fix, whatever

@@ -22,7 +22,21 @@ If `approved_design` is true, a human approved `design.md`: do not change it. Re
 work packages exactly as written (`gate_ok` true if they still satisfy the rules below), with
 `perf_claim` and `perf_cost` copied from `RUN_DIR/feature_spec.md` (an empty claim when it claims
 none; `perf_cost` true when the claim is a cost the user stated): the resumed run measures exactly
-that claim.
+that claim. What was approved is also what the run verifies. A spec or a test plan written before long
+context and stability became one test (`validation_doctrine.md`, *G3 is one test, where there were two
+gates*) has criteria the run no longer verifies: G3 as the task's long-context test, a row for G4. A
+row that only says its gate is not run (`not run: not asked`) asks for no test, and is none of them.
+Where `RUN_DIR/feature_spec.md` or the test plan of `design.md` has one, return each such row in
+`legacy_gates`, as it is written there, with `gate_ok` false. The run stops at Design, before it
+implements against them: a human brings the criteria to the gates as they are, with G3 as the workload
+stress test or `not run: not asked`, and approves them again. Without such a row, leave `legacy_gates`
+out. Return `g3_criterion` as well, what the approved design has of G3, in its spec and in the test
+plan of `design.md`: true when either makes the workload stress test a criterion or a test to run,
+false when each says `not run: not asked` or has no row for it. InferPilot holds it against the run's
+`stress`. A criterion with `stress` off stops the run at Design, since Verify would leave the approved
+test out and report it as not asked: a human runs it again with `stress` on, or approves the two
+without the test. With `stress` on and no criterion, the test runs on the run's word, and the phase
+says so.
 
 Otherwise complete `RUN_DIR/design.md` (`templates/design.md`) sections 4–11:
 
@@ -58,6 +72,9 @@ Return:
  "needs_human_review": false, "perf_claim": "", "perf_cost": false,
  "summary": "<n packages, key decisions>"}
 ```
+
+With `approved_design`, the answer has `"g3_criterion": true` or `false` as well, and `legacy_gates`
+where the spec or the test plan has such rows.
 
 ## PHASE=perf_plan (perf)
 

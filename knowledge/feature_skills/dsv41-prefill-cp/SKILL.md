@@ -15,10 +15,10 @@ reference_pr: "sgl-project/sglang#43465"
 expects:
   accuracy: "GSM8K (1319) with CP within 0.01 of TP alone"
   long_context: "not claimed: no NIAH run; GSM8K's ~1k-token prompts never reach a long prefix"
-  stability: "not claimed, and known to fail without Fix 1: a request group with no rows on a rank faults the FP4 prefill indexer kernel (#44730); neither main c86973c11c nor aiter (ROCm/aiter#6562, open) guards it"
+  stability: "not claimed; a short stress load faults without Fix 1: a request group with no rows on a rank faults the FP4 prefill indexer kernel (#44730); neither main c86973c11c nor aiter (ROCm/aiter#6562, open) guards it"
   perf: "100k input / 500 output, TP8 CP8 vs TP8: >= 1.2x total tok/s with lower TTFT and TPOT at concurrency 8-64"
 validation:
-  status: validated                  # for the gates claimed: G2, G5 (G0, G1, G3, G4 not claimed)
+  status: validated                  # for the gates claimed: G2, G5 (G0, G1, G3 not claimed)
   last_verified: "2026-11-18"        # the PR head; its numbers were recorded on or before it
   framework_commit: "ec93a369b6 (PR head)"
   model: DeepSeek-V4.1-Flash
@@ -245,11 +245,12 @@ To land #43465 on a newer main, or take the next step:
    `test_dsv4_hip_bcg_metadata.py` pass.
 2. Fix 1 with its unit test. Closes with the test failing on the parent and passing with the hunk, and
    the end-to-end case running clean.
-3. G3: NIAH with prompts longer than `--chunked-prefill-size`, so later chunks run CP over a long
-   prefix. Closes at the TP8 pass rate, concurrency 1, 8 and 16.
-4. G4: #44730's case (a ~600k-token request with a one-token extend, CP4, two rounds) and a
-   mixed-length load at concurrency 64 (long prompts plus short ones and one-token extends, e.g.
-   radix-cache hits). Closes with no fault and the failure taxonomy of TP8 in the same pattern.
+3. Long-context retrieval: NIAH with prompts longer than `--chunked-prefill-size`, so later chunks
+   run CP over a long prefix. Closes at the TP8 pass rate, concurrency 1, 8 and 16.
+4. Stress regression: #44730's case (a ~600k-token request with a one-token extend, CP4, two rounds)
+   and a mixed-length load at concurrency 64 (long prompts plus short ones and one-token extends, e.g.
+   radix-cache hits). Closes with no fault and the failure taxonomy of TP8 in the same pattern. These
+   are short loads, not G3: the task's client kept up for more than 48 hours is a run of its own.
 5. Fix 2, then measure `--enable-cp-decode-attn-tp` in G2 and G5.
 6. Fix 3, with an image set (MMMU-Pro) in G2 on a launch that builds the vision tower.
 7. Fix 4 when aiter has a fix; Fix 5 at any time.
@@ -288,12 +289,14 @@ sglang serve --trust-remote-code --model-path <model_dir>/DeepSeek-V4.1-Flash --
 | G0 | the branch with CP off (TP8) against main: GSM8K and the 100k/500 point | not recorded; equal within noise |
 | G1 | `test_dsv4_hip_bcg_metadata.py`; the unit tests of Fixes 1 and 2 | pass; each new test fails without its fix |
 | G2 | GSM8K, 1319 questions, TP8 and TP8 CP8 (`scripts/eval_accuracy.sh`), and the CI test; MMMU-Pro on a vision launch after Fix 3 | PR: 0.902 → 0.907; CI 0.915 (>= 0.89); #44730: MMMU-Pro 76.5% → 78.0% (200 questions) |
-| G3 | NIAH (`../hisparse-v2/scripts/niah_test.py`), single and 8 needles at 30k and 100k tokens (several 8192-token chunks), concurrency 1 / 8 / 16, both arms | not run |
-| G4 | WP 4's loads, and the same pattern on TP8 | not run on #43465; #44730 faulted without Fix 1 and ran clean with it |
+| long-context retrieval | NIAH (`../hisparse-v2/scripts/niah_test.py`), single and 8 needles at 30k and 100k tokens (several 8192-token chunks), concurrency 1 / 8 / 16, both arms | not run |
+| stress regression (short loads, not G3) | WP 4's loads, and the same pattern on TP8 | not run on #43465; #44730 faulted without Fix 1 and ran clean with it |
+| G3 | the task's client on long prompts at high concurrency, run back to back for more than 48 hours | not run |
 | G5 | `INPUT_LEN=100000 OUTPUT_LEN=500 CONCURRENCY="8 16 32 64" bash ../fly-dspark/scripts/bench_random.sh <port> <out_dir>`, TP8 vs TP8 CP8 (`perf_evaluation.md`); after Fix 2 also CP8 with `--enable-cp-decode-attn-tp` | PR: total tok/s 1.20–1.23x, TTFT 1.20–1.30x, TPOT 1.17–1.23x |
 
 - G2 engages CP (a batch of ~1k-token prompts is far above 8 × 16 tokens) but only with short
-  prefixes; long prompts, where compressed positions and the tail run at length, are G3's.
+  prefixes; long prompts, where compressed positions and the tail run at length, are the
+  long-context retrieval test's.
 - `acceptance.md` asks context parallelism for a length sweep up to the longest supported length; the
   PR measured 100k only.
 
@@ -332,7 +335,7 @@ sglang serve --trust-remote-code --model-path <model_dir>/DeepSeek-V4.1-Flash --
 
 - #43465 is open without a review (2026-11-19); main rejects V4.1 prefill CP on HIP until it merges.
 - Fixes 1–3 are not in #43465 yet; Fix 4 waits for aiter.
-- G3 and G4 not run on #43465.
+- G3, the stress regression and long-context retrieval not run on #43465.
 - The 16-token floor: batches under 16 × cp tokens run unsharded.
 - No prefill graph, multi-node CP or two-batch overlap with CP on HIP.
 - Accuracy on GSM8K only; performance at 100k/500 only, no length sweep.
@@ -357,7 +360,7 @@ Then redo WP 1–4 and run G0–G5.
 
 ## Scripts
 
-None of its own. G2: `scripts/eval_accuracy.sh` and the CI test above; G3:
+None of its own. G2: `scripts/eval_accuracy.sh` and the CI test above; long-context retrieval:
 `../hisparse-v2/scripts/niah_test.py`; G5: `../fly-dspark/scripts/bench_random.sh`.
 
 ## Sources

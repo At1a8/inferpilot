@@ -915,94 +915,6 @@ class ExistingFixFailsTest(unittest.TestCase):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
 
-class LongContextScriptTest(unittest.TestCase):
-    """G3 runs the task's own long-context test, `long_context_script`, as G4 keeps up the task's own client
-    (knowledge/validation_doctrine.md): the user who asks for the gate says what it runs. A task with
-    `long_context` on that names none is asked for it; InferPilot has no template for one, and no role writes
-    one in its place. inferpilot.js, the roles, the templates and both READMEs say the same."""
-
-    FIELD = "long_context_script"
-
-    @staticmethod
-    def flat(path):
-        return " ".join((ROOT / path).read_text(encoding="utf-8").split())
-
-    def test_the_task_definition_takes_the_script_and_every_role_reads_it(self):
-        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        keys = re.search(r"const TASK_KEYS = \[(.*?)\];", src, re.S).group(1)
-        intake = re.search(r"const TASK_DEF = S\(\{(.*?)\n\}\);", src, re.S).group(1)
-        self.assertIn("'%s'" % self.FIELD, keys, "inferpilot.js does not take the script")
-        self.assertIn("\n  %s: str," % self.FIELD, intake, "the intake cannot return the script")
-        self.assertIn("\n  %s: String(A.%s || '').trim()," % (self.FIELD, self.FIELD), src, "the script does not reach the roles")
-        self.assertIn("args.%s" % self.FIELD, src, "inferpilot.js's whenToUse does not name the script")
-        fields = (ROOT / "templates" / "task_definition.md").read_text(encoding="utf-8")
-        row = [line for line in fields.splitlines() if line.startswith("| `%s` |" % self.FIELD)]
-        self.assertEqual(len(row), 1, "templates/task_definition.md has no row for the script")
-        self.assertEqual(row[0].count("| with `long_context` on "), 4, "a feature, an issue, a ci and a perf task each name it with the gate on")
-        self.assertIn("InferPilot has no template for it", row[0])
-        gates = [line for line in fields.splitlines() if line.startswith("| `long_context`, `stability` |")]
-        self.assertEqual(len(gates), 1)
-        self.assertRegex(gates[0], r"\| optional \| optional \| optional \| optional \| \|$",
-                         "the two gates are any task's that changes code to ask for, a ci task's too")
-        for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
-            self.assertIn(self.FIELD, table_names(text), "%s has no row for the script" % name)
-
-    def test_with_long_context_on_the_task_is_asked_for_its_test_and_nothing_stands_in(self):
-        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        self.assertIn("const g3script = String(a.long_context_script || '').trim();\n"
-                      "  if (mode !== 'scan' && asked(a.long_context) === 'true' && (!g3script || isTemplate(g3script))) {\n"
-                      "    ask('long_context_script',", src, "long_context is on without a test for G3 to run: a path of blanks is none")
-        question = re.search(r"\n    ask\('long_context_script',(.*?)\);\n", src, re.S)
-        self.assertIsNotNone(question)
-        self.assertNotIn("TEMPLATE", question.group(1), "the question offers a template InferPilot does not have")
-        self.assertIn("InferPilot has no template for it", question.group(1))
-        self.assertFalse((ROOT / "templates" / "harness" / "long_context.sh").exists(), "a template nobody asked for")
-
-    def test_g3_runs_the_tasks_own_test_unchanged_on_both_arms(self):
-        note = [i for i in items("knowledge/validation_doctrine.md") if i.startswith("- **G3 is the task's own long-context test.**")]
-        self.assertEqual(len(note), 1, "knowledge/validation_doctrine.md does not say what G3 runs")
-        for said in ("The user who asks for G3 says what it runs: the task's `long_context_script`",
-                     "It runs unchanged on the baseline and on the change",
-                     "A task with `long_context` on that names none is asked for it, in any mode",
-                     "InferPilot has no template for a long-context test, and no role writes one in its place or changes the task's",
-                     "G3 showed the server's long-context path, not the feature's"):
-            self.assertIn(said, note[0])
-        gate = [line for line in (ROOT / "knowledge" / "validation_doctrine.md").read_text(encoding="utf-8").splitlines()
-                if line.startswith("| G3 long context |")]
-        self.assertEqual(len(gate), 1)
-        self.assertIn("the task's own long-context test (`long_context_script`)", gate[0])
-        for path, said in (("roles/verify_engineer.md", "G3 long context is the task's own test, its `long_context_script`"),
-                           ("roles/verify_engineer.md", "each run in a directory of its own that you make first: `mkdir -p "
-                                                        "RUN_DIR/logs/g3_<arm>_c<n>_<run>`"),
-                           ("roles/verify_engineer.md", "CONCURRENCY=<n> bash <long_context_script>"),
-                           ("templates/task_definition.md", "a directory InferPilot makes for each run before it starts the script"),
-                           ("roles/verify_engineer.md", "at two or more concurrencies, at least 4 runs each"),
-                           ("roles/verify_engineer.md", "Never write a long-context test of your own, and never change the task's"),
-                           ("roles/verify_engineer.md", "A script that does not read `CONCURRENCY` runs at its own"),
-                           ("roles/verify_engineer.md", "G3 then showed the server's long-context path, not the feature's"),
-                           ("roles/director.md", "and `long_context_script`, for which there is no template) run as given"),
-                           ("roles/director.md", "G3, the task's `long_context_script`"),
-                           ("roles/director.md", "G3's row names the task's script and the concurrencies it runs at"),
-                           ("roles/intake.md", "`long_context_script` (`task_definition.md` §1.1): the user's own long-context test"),
-                           ("roles/intake.md", "never answer `template`: InferPilot has no long-context test of its own"),
-                           ("roles/intake.md", "With `long_context` on and no script, the run asks for it"),
-                           ("knowledge/acceptance.md", "on the task's own test, its `long_context_script`"),
-                           ("templates/task_definition.md", "**`long_context_script`**, with `long_context` on, runs the task's long-context "
-                                                            "test against `PORT` and writes its results to `OUT_DIR`"),
-                           ("templates/task_definition.md", "at least 4 times at each of two or more concurrencies"),
-                           ("templates/task_definition.md", "It has no template for one, and writes none"),
-                           ("templates/task_definition.md", "a task with `long_context` on names its `long_context_script`"),
-                           ("templates/task_definition.md", "InferPilot has none for G3"),
-                           ("templates/feature_spec.md", "the task's `long_context_script` at <two or more concurrencies>, at least 4 runs "
-                                                         "each")):
-            self.assertIn(said, self.flat(path), "%s does not say it" % path)
-        for name, text, said in (("README.md", EN, "G3 runs it unchanged on the baseline and on the change"),
-                                 ("README.zh-CN.md", ZH, "G3 在 baseline 和改动上原样运行它")):
-            row = [line for line in text.splitlines() if line.startswith("| `%s` |" % self.FIELD)]
-            self.assertEqual(len(row), 1, name)
-            self.assertIn(said, row[0], "%s: the long_context_script row" % name)
-
-
 class RecheckOnMainTest(unittest.TestCase):
     """A fix is verified against the commit its run began on, and main moves meanwhile. Before the pull request
     is prepared, the fix's gate runs again on the latest main without the fix (roles/verify_engineer.md,
@@ -1325,7 +1237,7 @@ class G2NumbersTest(unittest.TestCase):
                                              "`fix` is then the median of the change's runs, and the baseline stays Setup's"),
                 ("roles/verify_engineer.md", "Where the harness ended without its report there is no count either: give the set by its name, and "
                                              "report the failure"),
-                ("roles/verify_engineer.md", "It is never another gate of the run's (G3, G4, the fix's own gates) nor another item of the matrix "
+                ("roles/verify_engineer.md", "It is never another gate of the run's (G3, the fix's own gates) nor another item of the matrix "
                                              "(`STB-`, `PRF-`, `REQ-`): a stability failure that does not block excuses no loss of accuracy"),
                 ("roles/verify_engineer.md", "A report-only item that you list in `failures` as one that does not block is your own report, whatever "
                                              "became of its run (a miss, a question unanswered, no report): give what you have of it, and "
@@ -1373,69 +1285,584 @@ class G2NumbersTest(unittest.TestCase):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
 
-class LongGatesTest(unittest.TestCase):
-    """G3 and G4 run only when the task sets `long_context` or `stability`, two fields inferpilot.js takes
-    and hands to every role. G4 is the task's performance client run back to back for more than 48 hours
-    (scripts/stability.sh), once in a run, judged between its first hours and its last; its failure gets
-    its baseline control in the same round, is the baseline's only at a comparable time, and is never
-    reported as a pass (knowledge/validation_doctrine.md). The roles, the templates and both READMEs say
-    the same."""
+def documents():
+    """What a role, a user or a run reads: the roles, the knowledge, the templates, the READMEs and the other
+    documents, the orchestration and the scripts. Not the tests, which name what they test for."""
+    paths = [p for pattern in ("roles/*.md", "knowledge/**/*.md", "knowledge/**/*.yaml", "templates/**/*.md", "docs/*.md",
+                               "*.md", "inferpilot.js", "scripts/*.sh", "scripts/*.py", "templates/harness/*.sh", "runtime/*.mjs")
+             for p in sorted(ROOT.glob(pattern))]
+    return [str(p.relative_to(ROOT)) for p in paths if p.is_file()]
 
-    FLAGS = ("long_context", "stability")
+
+class StressGateTest(unittest.TestCase):
+    """G3, the workload stress test, runs only when the task sets `stress`, one field inferpilot.js takes and
+    hands to every role. It is one test: the task's performance client, on long prompts, run back to back for
+    more than 48 hours (scripts/stability.sh), once in a run, judged between its first hours and its last; its
+    failure gets its baseline control in the same round, is the baseline's only at a comparable time, and is
+    never reported as a pass (knowledge/validation_doctrine.md). Long context and stability were two gates, G3
+    and G4, each with a field of its own: there is no long-context test beside the load now, and no G4. Their
+    fields went with them, and nothing reads one. The user sets `stress`, or the Intake reads it from a request
+    for a stress test or for a long-context test. The roles, the templates and both READMEs say the same."""
+
+    FLAG = "stress"
+    RETIRED = ("long_context", "stability", "long_context_script")
+    # What a paragraph that still names G4 says of it: that it was a gate, and is none.
+    GONE = re.compile(r"were (?:two gates(?:\*\*)?, )?G3 and G4|and no G4|there is no G4|the earlier G4|a row for G4|"
+                      r"原来是两个门禁（G3 和 G4）")
 
     @staticmethod
     def flat(path):
         return " ".join((ROOT / path).read_text(encoding="utf-8").split())
 
-    def test_the_task_definition_takes_the_two_fields_off_by_default(self):
+    def test_the_task_definition_takes_the_one_field_off_by_default(self):
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         keys = re.search(r"const TASK_KEYS = \[(.*?)\];", src, re.S).group(1)
         intake = re.search(r"const TASK_DEF = S\(\{(.*?)\n\}\);", src, re.S).group(1)
         fields = (ROOT / "templates" / "task_definition.md").read_text(encoding="utf-8")
-        row = [line for line in fields.splitlines() if line.startswith("| `long_context`, `stability` |")]
-        self.assertEqual(len(row), 1, "templates/task_definition.md has no row for the two fields")
-        self.assertIn("each off by default", row[0])
-        for flag in self.FLAGS:
-            self.assertIn("'%s'" % flag, keys, "inferpilot.js does not take %s" % flag)
-            self.assertIn("\n  %s: { enum: [true, false, 'true', 'false', ''] }," % flag, intake,
-                          "the intake's %s is not true or false: another word would be read as off" % flag)
-            self.assertRegex(src, r"\nconst [A-Z_]+ = on\(A\.%s\);" % flag, "%s is not off unless the task sets it" % flag)
-            self.assertRegex(src, r"\n  %s: [A-Z_]+,\n" % flag, "%s does not reach the roles" % flag)
-            self.assertIn("args.%s" % flag, src, "inferpilot.js's whenToUse does not name %s" % flag)
-            for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
-                self.assertIn(flag, table_names(text), "%s has no row for %s" % (name, flag))
+        row = [line for line in fields.splitlines() if line.startswith("| `%s` |" % self.FLAG)]
+        self.assertEqual(len(row), 1, "templates/task_definition.md has no row for the field")
+        self.assertIn("off by default", row[0])
+        self.assertRegex(row[0], r"\| optional \| optional \| optional \| optional \| \|$",
+                         "the gate is any task's that changes code to ask for, a ci task's too")
+        self.assertIn("'%s'" % self.FLAG, keys, "inferpilot.js does not take %s" % self.FLAG)
+        self.assertIn("\n  %s: { enum: [true, false, 'true', 'false', ''] }," % self.FLAG, intake,
+                      "the intake's %s is not true or false: another word would be read as off" % self.FLAG)
+        self.assertIn("\nconst STRESS = stressWord(A.%s) === true;" % self.FLAG, src, "%s is not off unless the task sets it" % self.FLAG)
+        self.assertIn("\n  %s: STRESS,\n" % self.FLAG, src, "%s does not reach the roles" % self.FLAG)
+        # One reading of the field, for the check of the definition, for the questions that follow from the gate
+        # and for the gate: a word the check let through and the gate read another way (" true " as off, a list
+        # that reads "true" as on) would leave G3 out in silence, or run its two days on no word of the user's.
+        self.assertIn("\nconst stressWord = modelWord;\n", src, "the gate's field is not read as a word of the user's is")
+        self.assertIn("  const stress = stressWord(a.stress);\n", src, "the check of the definition reads the field another way")
+        self.assertEqual(len(re.findall(r"\b[Aa]\.stress\b", src)), 5,
+                         "the field is read somewhere else than by stressWord and the check for a value that is no word")
+        self.assertNotRegex(src, r"\bon\(\s*[Aa]\.stress\b", "the gate is turned on by another reading than the check's")
+        # The Intake's schema takes the word as true or false and in no other form. The caller's word reaches it as
+        # the word itself, however it was written: an answer that copied " true " would fail the schema as a whole,
+        # and the reading of the request would be lost with it. A value that is no such word is not handed to it.
+        for line, broken in (
+                ("  const worded = (def) => {\n    if (stressWord(def.stress) !== null) def.stress = stressWord(def.stress);\n"
+                 "    return def;\n  };\n  worded(given);\n  worded(answers);\n",
+                 "the caller's word on the gate is handed on as it was written, which the Intake's schema refuses when copied"),
+                ("  const toIntake = (def) => Object.fromEntries(Object.entries(def).filter(([k, v]) => k !== 'stress' || "
+                 "stressWord(v) !== null));\n", "a value that is no word on the gate is given to the Intake to copy"),
+                ("{ request, given: toIntake(given), answers: toIntake(answers), inferpilot_dir: INFERPILOT },\n",
+                 "the Intake is given the caller's fields with a stress its schema refuses"),
+                ("const read = worded(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {});",
+                 "the Intake's own word on the gate is recorded as it was written")):
+            self.assertIn(line, src, broken)
+        self.assertIn("args.%s" % self.FLAG, src, "inferpilot.js's whenToUse does not name %s" % self.FLAG)
+        for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
+            self.assertIn(self.FLAG, table_names(text), "%s has no row for %s" % (name, self.FLAG))
 
-    def test_g3_and_g4_run_only_when_the_task_sets_their_field(self):
+    def test_the_fields_of_the_two_gates_are_gone_and_nothing_reads_one(self):
+        """One field turns the one test on. The fields of the gates before G3, and the script of the long-context
+        test, are no part of the task definition, and nothing looks for one: a definition that still sets one is
+        read without it, as with any name that is no field. No document of InferPilot's names one either."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        keys = re.search(r"const TASK_KEYS = \[(.*?)\];", src, re.S).group(1)
+        intake = re.search(r"const TASK_DEF = S\(\{(.*?)\n\}\);", src, re.S).group(1)
+        context = re.search(r"\nconst C = \{(.*?)\n\};", src, re.S).group(1)
+        for old in self.RETIRED:
+            self.assertNotIn("'%s'" % old, keys, "%s is still a field of the task definition" % old)
+            self.assertNotRegex(intake, r"\n  %s:" % old, "the intake can still return %s" % old)
+            self.assertNotRegex(context, r"\n  %s:" % old, "%s still reaches the roles" % old)
+            for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
+                self.assertNotIn(old, table_names(text), "%s still has a row for %s" % (name, old))
+        # nothing in the script looks for one: no field, no answer, no question and no sentence of the run's
+        self.assertNotRegex(src, r"long_context|RETIRED|retired", "inferpilot.js still looks for a field of the gates before G3")
+        self.assertNotRegex(src, r"\bstability\s*:|\.stability\b|['\"]stability['\"]", "inferpilot.js still reads stability")
+        # the check of a definition and the start without the Intake are the ones every definition has
+        self.assertIn("\nfunction missingFields(a) {\n", src, "the check of a definition is given something beside the definition")
+        self.assertIn("  if (!request && missingFields({ ...answers, ...given }).length === 0) return { args: { ...raw, ...answers, "
+                      "...given } };\n", src, "a definition that is complete does not start as it is")
+        # no document names one: not the roles, the knowledge, the templates, the READMEs or the scripts. A feature
+        # skill's record has keys of its own by those names (expects: long_context, stability), which are no fields
+        named = re.compile(r"long_context_script|`long_context`|`stability`|\b(?:long_context|stability)\s*[:=]\s*(?:true|false)\b")
+        skill = re.compile(r"long_context_script|\b(?:long_context|stability)\s*[:=]\s*(?:true|false)\b")
+        checked = documents()
+        self.assertGreater(len(checked), 60, "the documents were not found")
+        for path in checked:
+            self.assertNotRegex((ROOT / path).read_text(encoding="utf-8"), skill if path.startswith("knowledge/feature_skills/") else named,
+                                "%s still names a field of the gates before G3" % path)
+        for path, said in (
+                ("knowledge/validation_doctrine.md", "The fields of the two gates are gone with them, and so is the script of the long-context "
+                                                     "test: a definition that still sets one is read without it, and `stress` alone turns "
+                                                     "the test on"),
+                ("templates/task_definition.md", "the fields of the two gates are gone, with the script of the long-context test: a definition "
+                                                 "that still sets one is read without it, and `stress` alone turns the test on")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_stress_is_the_users_to_set_or_the_intakes_to_read_from_a_request(self):
+        """The user sets the field, or the Intake reads it from the words of the request: a stress test, a
+        long-context test, a stability or soak run all ask for the one test. The caller's own word wins, the
+        Intake's without a request is not taken, and what the Intake assumed is in the log before the run starts."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        for line, broken in (
+                # fields win over answers, answers over what the Intake read; and the Intake reads the gate from a request
+                ("  if (!request) delete read.stress;\n  const merged = { ...read, ...answers, ...given };\n",
+                 "without a request to read, the Intake's word turns the gate on, or the caller's word no longer wins over the Intake's"),
+                # nor does the Intake ask against the caller's word: its question, put again by every rerun, would never be settled
+                ("  const put = asked.filter((q) => !(stressWord({ ...answers, ...given }.stress) !== null && q && q.field === 'stress'));\n",
+                 "the Intake's question on the gate is put against the caller's word, and the rerun asks again for good"),
+                ("  const questions = [...put, ...missingFields(merged).filter((q) => !put.some((a) => a.field === q.field))];\n",
+                 "the questions the run returns are not the ones left after the caller's word"),
+                # nor is the gate a scan's to turn on: a field offered with a task reaches the run it starts as the caller's own
+                ("    const unasked = (args) => Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'stress'));\n",
+                 "a task a scan offers carries a stress its dispatcher set, which the run it starts takes for the user's word"),
+                ("        args: { inferpilot_dir: INFERPILOT, ...unasked(offered(t.task_def)) } }));\n",
+                 "the tasks a scan offers are not passed through it"),
+                # a load of more than two days is in the log, with the words it was read from, before it starts
+                ("  const assumptions = [...new Set(((res && res.assumptions) || []).map((a) => String(a == null ? '' : a).trim())"
+                 ".filter(Boolean))];\n  assumptions.forEach((a) => log(`[inferpilot] the Intake assumes: ${a}`));\n",
+                 "what the Intake assumed is not in the log before the run starts, or a line is there twice")):
+            self.assertIn(line, src, broken)
+        use = re.search(r"\n  whenToUse: '(.*)',\n", src).group(1)
+        self.assertIn("a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those "
+                      "words", use, "whenToUse does not say where the field comes from")
+        for path, said in (
+                ("roles/intake.md", "a stress test (压测, workload 压测), a long-context test (长上下文测试), a stability or soak run"),
+                ("roles/intake.md", "They are one test, the task's client on long prompts kept up for more than 48 hours against one server, "
+                                    "and the one field turns it on"),
+                ("roles/intake.md", "Where you read it from the request, say in `assumptions` which words you read it from: the run says "
+                                    "your assumptions in its log before anything starts"),
+                ("roles/intake.md", "A `stress` the caller gave, as a field or as an answer, is the definition's: leave it as it is, and ask "
+                                    "nothing about it"),
+                ("roles/intake.md", "Without a request there is nothing to read it from: leave it out, since what you return of it then is "
+                                    "not taken"),
+                ("roles/intake.md", "G3 runs that client and no other test: where the request names a script of its own for such a test, "
+                                    "say in `assumptions` that no gate runs it"),
+                ("knowledge/validation_doctrine.md", "The user sets it, or the intake does when the user's request asks for the gate, in "
+                                                     "whatever words: a stress test, a long-context test, a stability or soak run are this "
+                                                     "one test"),
+                ("templates/task_definition.md", "from a request in plain words, the intake sets it: a request for a stress test or for a "
+                                                 "long-context test asks for this gate"),
+                ("templates/task_definition.md", "the intake's `assumptions` in its result and report, and says the assumptions in its log "
+                                                 "before anything starts"),
+                ("roles/director.md", "List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from the "
+                                      "request, the words it was read from) so a human can check them"),
+                ("roles/dispatcher.md", "Never set `stress`: G3's load of more than two days starts on the user's word, and what a scan sets "
+                                        "of it is not offered with the task"),
+                ("README.md", "The field is the user's to set, or the Intake's to read from a request: a stress test, a long-context test, "
+                              "a stability or soak run all ask for it"),
+                ("README.zh-CN.md", "这个字段可以由用户直接给出，也可以由 Intake 从 request 里理解出来：压测、长上下文测试、稳定性或 soak 测试，"
+                                    "要的都是它")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_g3_is_one_test_and_runs_no_long_context_test_beside_its_load(self):
+        """Long context is the load's own: the client's prompts. No role is given a long-context test to run, the
+        task definition has no script for one, and InferPilot has no template for one."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        self.assertNotIn("long_context", src, "the run still knows a long-context test")
+        self.assertFalse((ROOT / "templates" / "harness" / "long_context.sh").exists(), "a template nobody asked for")
+        doctrine = self.flat("knowledge/validation_doctrine.md")
+        for said in ("G3 is one test, where there were two gates",
+                     "They are one test now, the workload stress test: long prompts kept up for more than 48 hours, which one field turns on",
+                     "There is no long-context test beside it, and no G4",
+                     "The load is long prompts at high concurrency, on which the feature engages",
+                     "The long context is the workload's own, and no test beside it: the result gives the prompt and answer lengths the "
+                     "client ran",
+                     "the report says that G3 showed the server's stability, not the feature's long-context path",
+                     # the load should engage the feature, and sizing it is the task's: no role makes it so
+                     "The sizing is the task's, in the workload its client runs: the spec says whether the feature engages on it, no role "
+                     "changes the client's prompts to make it so, and a run on which it did not engage is reported as the server's "
+                     "stability alone",
+                     # what G3 does not show: it judges no outputs, and the doctrine no longer says that it does
+                     "G3 keeps the feature path under load, where the task's prompts are long enough to engage it, and shows that the "
+                     "server holds: it judges no outputs",
+                     "Where a task has neither, nothing has checked those outputs, whatever G2 and G3 show"):
+            self.assertIn(said, doctrine)
+        gate = [line for line in (ROOT / "knowledge" / "validation_doctrine.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("| G3 ")]
+        self.assertEqual(len(gate), 1)
+        self.assertTrue(gate[0].startswith("| G3 workload stress | no crash, hang or out-of-memory under sustained load on long prompts; "
+                                           "throughput and memory hold |"), gate[0][:140])
+        verify = self.flat("roles/verify_engineer.md")
+        for said in ("G3 is one long-context stress run, not repeated and not taken to other concurrencies",
+                     "The long context is the load's own: the client's prompts are the task's, as its concurrency is",
+                     "Never lengthen them, never run another client in its place, and never add a long-context test of your own beside it",
+                     "`gates` gives the load with G3's result, the prompt and answer lengths the client ran and its concurrency",
+                     "G3 then showed the server's stability, not the feature's long-context path",
+                     'a task that did not ask for it has `"G3": "not run: not asked"` in `gates`',
+                     "G3 is in `gates` with the commit it ran on and the load it kept up"):
+            self.assertIn(said, verify)
+        self.assertNotIn('"G4"', verify, "the verify engineer still reports a gate G4")
+        self.assertIn("against one server that is not restarted, on the task's workload as it is", verify)
+        self.assertNotIn("sized so the feature engages", verify, "the verify engineer is told to size a load that is the task's")
+        for path in documents():
+            self.assertNotIn("long_context_script", self.flat(path), "%s still has a long-context test for a role to run" % path)
+        for path, said in (
+                ("roles/director.md", "G3's row names the workload it keeps up, the task's at its highest concurrency, with the prompt and "
+                                      "answer lengths the client runs"),
+                ("roles/director.md", "It is one test: the row names no long-context test beside it"),
+                ("roles/director.md", "give its verdict with the commit it ran on and the load it kept up, the prompt and answer lengths and "
+                                      "the concurrency"),
+                ("roles/intake.md", "They are one test, the task's client on long prompts kept up for more than 48 hours against one server"),
+                ("roles/intake.md", "G3 runs that client and no other test"),
+                ("templates/task_definition.md", "It is one test, a long-context stress test: the `client_script` run back to back for more than "
+                                                 "48 hours against one server"),
+                ("templates/task_definition.md", "the long context is the workload's own, and the result gives the lengths the client ran"),
+                ("templates/task_definition.md", "There is no long-context test beside it and no G4"),
+                ("knowledge/acceptance.md", "G3 keeps long prompts under load and judges no outputs"),
+                ("knowledge/reward_hacks.md", "G3 keeps that path under load and judges no outputs"),
+                ("README.md", "`stress` runs G3, a long-context stress test, the `client_script` on long prompts run back to back for more than "
+                              "48 hours against one server"),
+                ("README.zh-CN.md", "`stress` 运行 G3，即长上下文的压测：对同一个 server 把长 prompt 的 `client_script` 一遍接一遍地连续运行 48 小时以上")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+        spec = (ROOT / "templates" / "feature_spec.md").read_text(encoding="utf-8")
+        row = [line for line in spec.splitlines() if line.startswith("| G3 ")]
+        self.assertEqual(len(row), 1, "the acceptance criteria of a feature have one row for G3")
+        self.assertIn("on long prompts: the prompt and answer lengths it runs", row[0])
+        # Whether the feature engages on the task's load is what the row says of its coverage, not a threshold: a
+        # run on a client that does not engage it passes, and is reported as the server's stability alone.
+        gate, suite, threshold = [cell.strip() for cell in row[0].strip().strip("|").split("|")]
+        self.assertNotRegex(threshold, r"engage", "a G3 whose load does not engage the feature would fail, where the rule reports it")
+        self.assertIn("<whether the feature engages on that load: where it does not, G3 shows the server's stability, not the feature's "
+                      "long-context path>", suite)
+        self.assertTrue(threshold.startswith("no crash, hang, out-of-memory or failed request;"), threshold[:80])
+
+    def test_what_judges_outputs_on_long_prompts_is_an_accuracy_set_and_no_test_of_g3s(self):
+        """G3 judges no outputs, and no role adds a long-context test of its own to it. That rule is G3's: the
+        long-context retrieval the composability gates ask of a KV-cache or attention dtype judges outputs, so it
+        is an accuracy measurement, on the set the task names or by the task's own script, and where a task names
+        none the round says that no long prompt checked the dtype. The matrix and the role say the same."""
+        row = [line for line in (ROOT / "knowledge" / "composability.md").read_text(encoding="utf-8").splitlines()
+               if line.startswith("| FP8 / MXFP4 KV cache or attention |")]
+        self.assertEqual(len(row), 1, "the matrix has one row for the dtypes of the KV cache and of attention")
+        for said in ("a stated accuracy bound plus long-context retrieval (needle-in-a-haystack) per dtype.",
+                     "The retrieval test judges outputs, so it is an accuracy measurement and runs as one (G2): on the long-context set "
+                     "the user's request or `goal` names, or by the task's own test, its `accuracy_script` (`acceptance.md` §1.1)",
+                     "It is no part of G3, the workload stress test, which judges no outputs, and no role adds one the task did not "
+                     "name: `gates` then says that no long prompt checked the dtype"):
+            self.assertIn(said, row[0], "the matrix asks a retrieval test of the dtype that no gate may run")
+        verify = self.flat("roles/verify_engineer.md")
+        for said in (
+                # where the role is told to run the composability gates, it is told what this one is
+                "composability gates for every dimension the task touches (acceptance length for speculative decoding, accuracy "
+                "bounds per KV dtype, PD transfer checks). The long-context retrieval of a KV-cache or attention dtype is an "
+                "accuracy set, one of the other data sets below, and no test of G3's",
+                # the rule against a long-context test of the role's own is G3's, and says where such a test runs
+                "never add a long-context test of your own beside it: long context and stability were two gates, G3 and G4, and are "
+                "this one test. It judges no outputs. What does, on long prompts, is an accuracy measurement the task names, and "
+                "runs as one, with the other data sets (below): the long-context set of `goal`, and the retrieval test "
+                "`composability.md` §2 asks of a KV-cache or attention dtype",
+                "A long-context set is one of them, and what judges outputs on long prompts: `longbench_v2` through `accuracy.sh`, "
+                "or the task's own through its `accuracy_script`, on the server context and the `MAX_TOKENS` the task set for its "
+                "longest prompt (`acceptance.md` §1.1)",
+                "For a task that touches a KV-cache or attention dtype it is that dimension's long-context retrieval "
+                "(`composability.md` §2)",
+                "Never add one on your own reading of the change: where such a task names none, say in `gates`, after G2's result, "
+                "that no long prompt checked the dtype (`\"G2\": \"pass 0.895 vs 0.901 (1319 q); no long prompt checked the FP8 KV "
+                "cache\"`)"):
+            self.assertIn(said, verify, "the verify engineer is asked for a retrieval test it is told never to run")
+        # the role reads the matrix it is held to, and the two agree with what an accuracy set is run on
+        self.assertIn("`knowledge/composability.md` §2", verify)
+        acceptance = self.flat("knowledge/acceptance.md")
+        self.assertIn("long context (a long-context set that the user's request or `goal` names: `longbench_v2` through "
+                      "`eval_accuracy.sh`, or the task's own through its `accuracy_script`; G3 keeps long prompts under load and "
+                      "judges no outputs)", acceptance)
+
+    def test_a_long_context_set_is_given_room_for_its_prompts(self):
+        """eval_accuracy.sh keeps 2048 tokens of the server's context for a question, the room of a short one, and a
+        prompt that does not fit beside MAX_TOKENS is rejected, which leaves its set without a score. So a task
+        that names a long-context set gives the server's context and MAX_TOKENS for the longest prompt, and
+        measures the part of a set that fits (longbench_v2, from a local copy). The numbers are the script's."""
+        acceptance = self.flat("knowledge/acceptance.md")
+        for said in ("**A long-context set needs room for its prompts.** sglang rejects a request whose prompt and `MAX_TOKENS` "
+                     "together exceed the server's context, and a set with a question left unanswered has no score",
+                     "Left to itself, `eval_accuracy.sh` lowers `MAX_TOKENS` only until 2048 tokens of the context remain, the room "
+                     "of a short question: with its default of 32768 tokens an answer, a server whose context is 32768 tokens takes "
+                     "no prompt above 2048",
+                     "So the task sets both before anything runs, the same for every arm: the context of the accuracy server "
+                     "(`CONTEXT_LENGTH` in `harness` on the template server, what the task's `server_script` sets otherwise), no "
+                     "more than the model and the feature support, and `MAX_TOKENS` (in `harness`; an `accuracy_script` of the "
+                     "task's sets its own), what an answer needs with its reasoning",
+                     "The first less the second is the longest prompt the set may hold, counted in the model's tokens",
+                     "Where the set holds longer ones, the task names the part to measure: `longbench_v2` has 503 questions on "
+                     "contexts of 8 thousand to 2 million words, which evalscope sends whole, so a model with a shorter context is "
+                     "measured on a local copy of the questions that fit (`LONGBENCH_LOCAL_PATH`, a directory whose "
+                     "`default_test.jsonl` holds them and gives the script their number), and the score is reported with that "
+                     "number"):
+            self.assertIn(said, acceptance, "the acceptance rules name a long-context set and not the room it needs")
+        self.assertIn("That is the room of a short question, 2048 tokens: a task that names a long-context set gives `CONTEXT_LENGTH` "
+                      "and `MAX_TOKENS` for the longest prompt of the set (`../knowledge/acceptance.md` §1.1)",
+                      self.flat("templates/task_definition.md"))
+        # what the rule says of the script is what the script does
+        script = (ROOT / "scripts" / "eval_accuracy.sh").read_text(encoding="utf-8")
+        for line, about in (
+                ("MAX_TOKENS=${MAX_TOKENS:-32768}\n", "the default answer length"),
+                ("QUESTION_ROOM=2048\n", "the room the script keeps for a question"),
+                ('if [ -n "${CONTEXT}" ] && [ "${MAX_TOKENS}" -gt $((CONTEXT - QUESTION_ROOM)) ]; then\n',
+                 "when the script lowers the answer length"),
+                ("    MAX_TOKENS=$((CONTEXT - QUESTION_ROOM))\n", "what the script lowers the answer length to"),
+                ("        longbench_v2) DS_TOTAL=503\n", "the size of the set"),
+                ('                          DS_TOTAL=$(grep -c . "${LONGBENCH_LOCAL_PATH}/default_test.jsonl" 2>/dev/null || echo 0)\n',
+                 "the size of a local copy")):
+            self.assertIn(line, script, "eval_accuracy.sh has changed %s: knowledge/acceptance.md §1.1 describes it" % about)
+        # and both settings are ones the task's `harness` can give
+        for template, name in (("server.sh", "CONTEXT_LENGTH"), ("accuracy.sh", "MAX_TOKENS")):
+            lines = (ROOT / "templates" / "harness" / template).read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any(line.startswith('%s="${%s' % (name, name)) for line in lines),
+                            "templates/harness/%s has no parameter %s for a task to set" % (template, name))
+
+    def test_a_baseline_kept_for_a_local_copy_is_kept_for_its_questions(self):
+        """The part of a long-context set that fits a context is a local copy, which can be written again at the
+        same path for another context, with as many questions. The baseline cache holds the copy's questions by
+        content (tests/test_scripts.py, BaselineCacheTest), reads the file the harness reads, and the documents
+        that tell a task to measure a copy say so."""
+        cache = (ROOT / "scripts" / "baseline_cache.py").read_text(encoding="utf-8")
+        for line, broken in (
+                ('LOCAL_COPY_SET, LOCAL_COPY_ENV, LOCAL_COPY_FILE = "longbench_v2", "LONGBENCH_LOCAL_PATH", "default_test.jsonl"\n',
+                 "the cache looks for the questions of a local copy elsewhere than the harness reads them"),
+                ("    copy = local_copy(sets, env)\n    if copy is not None:\n        key[\"local_copy\"] = copy\n    return key\n",
+                 "the questions of a local copy are not in the fingerprint, or are in every fingerprint"),
+                ('    if key.get("local_copy") == "":\n', "a copy whose questions cannot be read vouches for a baseline")):
+            self.assertIn(line, cache, broken)
+        self.assertIn('"JUDGE_MODEL", "JUDGE_URL", "LONGBENCH_LOCAL_PATH")', cache, "the path of the copy is no longer in the fingerprint")
+        # the file is the one scripts/eval_accuracy.sh counts and gives to evalscope
+        self.assertIn('"${LONGBENCH_LOCAL_PATH}/default_test.jsonl"', (ROOT / "scripts" / "eval_accuracy.sh").read_text(encoding="utf-8"))
+        for path, said in (
+                ("knowledge/acceptance.md", "A baseline kept for reuse is kept for those questions, by their content and not by the path "
+                                            "alone (`scripts/baseline_cache.py`): a copy written again at the same path, for another "
+                                            "context, is another set, with as many questions or not, and its baseline is measured again"),
+                ("roles/director.md", "A local copy of `longbench_v2` is fingerprinted by its questions, which the script finds by "
+                                      "`LONGBENCH_LOCAL_PATH`: give `lookup` and `store` the variable as the accuracy runs have it"),
+                ("README.md", "the settings it reads and the evalscope version (and the questions of a local copy of `longbench_v2`, by "
+                              "content)"),
+                ("README.zh-CN.md", "它读取的设置和 evalscope 版本（以及 `longbench_v2` 本地副本里题目的内容）"),
+                ("scripts/baseline_cache.py", "the questions of a local copy of longbench_v2 where the baseline measures one (the contents "
+                                              "of LONGBENCH_LOCAL_PATH/default_test.jsonl: a copy written again at the same path is "
+                                              "another set, whatever its size)")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_design_approved_for_the_gates_before_g3_is_not_implemented_against(self):
+        """A run that resumes an approved design (resume_from) verifies what was approved. Criteria written for
+        G3 as the task's long-context test, or for a G4, are ones Verify no longer runs: the architect names
+        them, and the run stops at Design for a human to bring them to the gates as they are."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        design = re.search(r"\nconst DESIGN = S\(\{(.*?)\n\}, \[", src, re.S).group(1)
+        self.assertIn("\n  legacy_gates: strs,\n", design, "the architect has nowhere to name the rows")
+        resumed = re.search(r"\n  if \(RESUME === 'implement'\) \{\n(.*?)\n  \}\n\n  enter\('Spec'\);", src, re.S)
+        self.assertIsNotNone(resumed)
+        for line, broken in (
+                ("const legacy = ((approved && approved.legacy_gates) || []).map((g) => String(g || '').trim()).filter(Boolean);\n"
+                 "    if (legacy.length) {\n", "the rows the architect names are not looked at"),
+                # the stop says what a human does first: a note keeps 600 characters, and the rows of a spec are long
+                ("note('Design', 'fail', 'the approved design has criteria for gates the run no longer has: long context and stability "
+                 "are one test '\n        + 'now, G3, the workload stress test, which stress turns on, and there is no G4. Bring the "
+                 "criteria of the spec and the test '\n        + `plan of the design to the gates as they are, approve them again, and "
+                 "resume. The spec: ${C.spec_path}; the design: `\n", "the stop does not say what a human does with the criteria, or says "
+                                                                        "it after rows that a note cuts"),
+                ("        + `${C.design_path}. The rows (legacy_gates has them whole): ${legacy.join('; ')}`);\n",
+                 "the stop does not name the rows it stops for"),
+                # and the rows are whole in the result and for the report
+                ("      C.legacy_gates = R.legacy_gates = legacy;\n", "the rows are cut with the note, in the result or for the report"),
+                ("${legacy.join('; ')}`);\n      return finish('blocked', 'Design');\n    }\n"
+                 "    if (!approved || approved.gate_ok !== true",
+                 "the run goes on to implement against criteria it does not verify, or the stop comes after the gate of the design")):
+            self.assertIn(line, resumed.group(1), broken)
+        self.assertLess(resumed.group(1).index("if (legacy.length) {"), resumed.group(1).index("return deliver("),
+                        "the packages are delivered before the criteria are looked at")
+        for path, said in (
+                ("roles/architect.md", "What was approved is also what the run verifies"),
+                ("roles/director.md", "With `legacy_gates` (a resumed design whose spec or test plan still has criteria for the gates before "
+                                      "G3: its long-context test, a row for G4): say near the top that nothing was implemented, list each "
+                                      "row whole, and say what resumes the run"),
+                ("roles/architect.md", "has criteria the run no longer verifies: G3 as the task's long-context test, a row for G4"),
+                ("roles/architect.md", "return each such row in `legacy_gates`, as it is written there, with `gate_ok` false"),
+                # a gate the approved spec did not ask for has no criterion to lose: such a row stops nothing
+                ("roles/architect.md", "A row that only says its gate is not run (`not run: not asked`) asks for no test, and is none of them"),
+                ("templates/task_definition.md", "A run that resumes a design approved for the two gates (`resume_from`) stops at Design where "
+                                                 "its spec or its test plan still has a test for one of them"),
+                ("README.md", "A design approved while long context and stability were two gates, whose spec or test plan still has a test "
+                              "for one of them, stops at Design again"),
+                ("README.zh-CN.md", "spec 或测试计划里还留着其中某个门禁的测试，运行会再次停在 Design"),
+                ("roles/architect.md", "a human brings the criteria to the gates as they are, with G3 as the workload stress test or "
+                                       "`not run: not asked`, and approves them again"),
+                ("knowledge/validation_doctrine.md", "A design a human approved before may still have criteria for those two gates: a run "
+                                                     "that resumes it (`resume_from`) and finds them in its spec or its test plan stops at "
+                                                     "Design, before it implements against criteria it would not verify")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_resumed_run_holds_the_approved_spec_to_its_own_stress(self):
+        """A run that resumes an approved design takes stress from its own arguments, and the approved spec has
+        its row for G3 from the run that wrote it. With G3 a criterion there and stress off here, Verify would
+        leave out a test a human approved and report it as not asked: the run stops at Design. The other way
+        round the user's word decides, and the phase says that the spec has no criterion for the test."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        design = re.search(r"\nconst DESIGN = S\(\{(.*?)\n\}, \[", src, re.S).group(1)
+        self.assertIn("\n  g3_criterion: bool,\n", design, "the architect has nowhere to say what the approved spec has of G3")
+        # an answer without that word is asked for again: taken for a no, it would let an approved test be left out
+        self.assertIn("\nconst APPROVED_DESIGN = S(DESIGN.properties, [...DESIGN.required, 'g3_criterion']);\n", src,
+                      "the architect's silence on G3 is taken for a no")
+        self.assertEqual(src.count("APPROVED_DESIGN);"), 1, "only the design a run resumes is asked for it")
+        resumed = re.search(r"\n  if \(RESUME === 'implement'\) \{\n(.*?)\n  \}\n\n  enter\('Spec'\);", src, re.S).group(1)
+        for line, broken in (
+                ("const approved = await call('architect', 'design', inputs({ approved_design: true }), APPROVED_DESIGN);\n",
+                 "the resumed run does not ask what the approved spec has of G3"),
+                ("    const criterion = approved.g3_criterion === true;\n    if (criterion && !STRESS) {\n",
+                 "an approved G3 that stress off would leave out is implemented without it, or stress on without a criterion stops "
+                 "the run against the user's word"),
+                ("note('Design', 'fail', 'the approved design has G3, the workload stress test, as a criterion, in its spec or in its "
+                 "test plan, and '\n        + 'stress is off in this run: Verify would not run the test, and would report it as not asked. "
+                 "Run again with stress: true, or '\n        + `bring the rows of G3 to \"not run: not asked\" and approve them again: "
+                 "${C.spec_path}, ${C.design_path}`);\n      return finish('blocked', 'Design');\n",
+                 "the stop does not say what was approved, what the run would do, and the two ways on"),
+                ("      + (STRESS && !criterion ? '; stress is on, and neither the approved spec nor the test plan has a criterion for G3: "
+                 "the test runs '\n", "stress on without an approved criterion runs G3 without a word")):
+            self.assertIn(line, resumed, broken)
+        # after the criteria of the gates before G3 and the design's own gate, before anything is delivered
+        self.assertLess(resumed.index("if (legacy.length) {"), resumed.index("if (criterion && !STRESS) {"))
+        self.assertLess(resumed.index("approved.gate_ok !== true"), resumed.index("if (criterion && !STRESS) {"))
+        self.assertLess(resumed.index("if (criterion && !STRESS) {"), resumed.index("return deliver("))
+        for path, said in (
+                # the test plan of the approved design has a row for G3 of its own, which a human approved as well
+                ("roles/architect.md", "Return `g3_criterion` as well, what the approved design has of G3, in its spec and in the test plan of "
+                                       "`design.md`: true when either makes the workload stress test a criterion or a test to run, false "
+                                       "when each says `not run: not asked` or has no row for it"),
+                ("roles/architect.md", "A criterion with `stress` off stops the run at Design, since Verify would leave the approved test out "
+                                       "and report it as not asked: a human runs it again with `stress` on, or approves the two without the "
+                                       "test"),
+                ("roles/architect.md", "With `stress` on and no criterion, the test runs on the run's word, and the phase says so"),
+                ("roles/architect.md", 'With `approved_design`, the answer has `"g3_criterion": true` or `false` as well'),
+                ("knowledge/validation_doctrine.md", "A resumed run verifies what was approved, G3 too"),
+                ("knowledge/validation_doctrine.md", "Where either has G3 as a criterion and `stress` is off, Verify would leave out a test a "
+                                                     "human approved, and report it as not asked: the run stops at Design"),
+                ("knowledge/validation_doctrine.md", "With `stress` on and no criterion in either, G3 runs on the run's word"),
+                ("templates/task_definition.md", "So does a resumed run whose approved spec or test plan has G3 as a criterion while `stress` "
+                                                 "is off: the approved test would be left out"),
+                ("README.md", "So does a run whose approved spec or test plan has G3 as a criterion while `stress` is off: the approved test "
+                              "would be left out"),
+                ("README.zh-CN.md", "审阅通过的 spec 或测试计划把 G3 列为验收标准、而继续运行时 `stress` 没有开启的，同样会停在 Design")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_task_that_asked_for_g3_is_not_accepted_without_its_result(self):
+        """With stress on, a round that passes gives G3's result in gates: a pass, with the commit it ran on, or a
+        failure known_issues holds as the baseline's, listed without blocking. A round that left the gate out, did
+        not run it or reports it at odds with its failures is not taken: two days that never ran show nothing.
+        What the result says of the load is what the client's logs show, and says so where they show nothing."""
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        for line, broken in (
+                ("    const stressGate = String((v.gates || {}).G3 || '').trim();\n"
+                 "    const stressListed = failures.some((f) => String(f.gate || '').trim() === 'G3');\n",
+                 "the round's word on G3 is not read, or not held against its failures"),
+                ("    if (STRESS && (v.all_pass === true || (failures.length && !blocking.length)) && !(stressListed ? stressFailed : "
+                 "stressPassed)) {\n      await refused();\n",
+                 "a round of a task that asked for G3 is accepted without its result, a task that did not ask is held to one, or a "
+                 "round at odds with itself is taken"),
+                # the word is read in any of its forms (passed, passes, passing; failed, fails, failing, failure,
+                # failures), at the start of the result and as a whole word: two days of load are not run again over
+                # "passed" for "pass"
+                ("    const stressPassed = /^pass(?:ed|es|ing)?\\b/i.test(stressGate);\n"
+                 "    const stressFailed = /^fail(?:ed|s|ing|ures?)?\\b/i.test(stressGate);\n",
+                 "a G3 that ran for two days is refused over the form of its word, or a result that begins with neither word is taken"),
+                ("      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `\"${stressGate}\"` "
+                 ": 'not reported'}`\n", "the stop does not say what the round reported of G3")):
+            self.assertIn(line, src, broken)
+        loop = src[src.index("\nasync function verifyLoop("):]
+        self.assertLess(loop.index("if (STRESS && (v.all_pass === true"), loop.index("note('Verify', 'pass',"),
+                        "the round is accepted before its G3 is looked at")
+        for path, said in (
+                ("roles/verify_engineer.md", "With `stress` on, run it whatever the row for G3 in the spec or in the test plan says: the field "
+                                             "decides, and InferPilot accepts no round of such a task without G3's result in `gates`"),
+                ("roles/verify_engineer.md", "It begins with `pass` or `fail`, the word InferPilot reads of it: a round of a task with `stress` "
+                                             "on whose G3 begins with neither is not accepted, and the run that follows runs its two days "
+                                             "again"),
+                ("knowledge/validation_doctrine.md", "A task that asked is not accepted without it: a round that passes gives G3's result, a "
+                                                     "pass or a failure the baseline shares, and the run takes no round that left the gate "
+                                                     "out"),
+                # the lengths and the concurrency of the load are what the client's logs show, and a client need not log them
+                ("roles/verify_engineer.md", "A client of the task's own need not log them: where its logs do not show a length or the "
+                                             "concurrency, say which they do not show, and give what the task's `workload` names as what "
+                                             "was asked for, never as what ran and never a number of your own"),
+                ("knowledge/validation_doctrine.md", "the result gives the prompt and answer lengths the client ran, or says that the client's "
+                                                     "logs do not show them"),
+                ("templates/task_definition.md", "A client that logs the prompt and answer lengths and the concurrency it ran lets the result "
+                                                 "give them as run; of one that does not, the result says that its logs do not show them, "
+                                                 "and gives what the `workload` asks for")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_feature_skill_gives_g3_only_the_load_of_more_than_48_hours(self):
+        """A skill written for the gates before G3 has short stress loads (a reproducer of two rounds, a set of
+        prompts run a few times). They are regressions worth keeping, and no G3: a row or a status that gives
+        one as G3's result claims a gate that was never run."""
+        skills = sorted((ROOT / "knowledge" / "feature_skills").glob("*/SKILL.md"))
+        self.assertGreater(len(skills), 4, "the feature skills were not found")
+        rows = 0
+        for skill in skills:
+            name = str(skill.relative_to(ROOT))
+            for line in skill.read_text(encoding="utf-8").splitlines():
+                if not re.match(r"\| G3\b", line):
+                    continue
+                rows += 1
+                self.assertRegex(line, r"^\| G3 \| the task's client on long prompts at high concurrency, run back to back for more than "
+                                       r"48 hours \| ", "%s gives G3 another load than the gate's: %s" % (name, line[:160]))
+        self.assertGreaterEqual(rows, 3, "no feature skill has a row for G3")
+        dsv41 = self.flat("knowledge/feature_skills/dsv41-prefill-cp/SKILL.md")
+        for said in ('stability: "not claimed; a short stress load faults without Fix 1:',
+                     "4. Stress regression: #44730's case",
+                     "These are short loads, not G3: the task's client kept up for more than 48 hours is a run of its own",
+                     "| stress regression (short loads, not G3) | WP 4's loads, and the same pattern on TP8 | not run on #43465; #44730 "
+                     "faulted without Fix 1 and ran clean with it |",
+                     "| G3 | the task's client on long prompts at high concurrency, run back to back for more than 48 hours | not run |"):
+            self.assertIn(said, dsv41)
+        self.assertIn("| stress runs of an earlier rule (short, not G3: the load of more than 48 hours has not been run) |",
+                      self.flat("knowledge/feature_skills/hisparse-v2/SKILL.md"))
+        index = (ROOT / "knowledge" / "feature_skills" / "index.yaml").read_text(encoding="utf-8")
+        self.assertNotRegex(index, r"G3 (?:known to fail|fails|passes|passed)", "the index gives a short load's result as G3's")
+        self.assertIn("# gates G2, G5; G0, G1, G3 not claimed; a short stress load faults without Fix 1 (#44730)", index)
+
+    def test_there_is_no_g4_and_no_document_runs_one(self):
+        """The number is given to no other gate, so that a record written before reads as it was written. What
+        still names G4 says that it was a gate."""
+        doctrine = (ROOT / "knowledge" / "validation_doctrine.md").read_text(encoding="utf-8")
+        gates = [line.split("|")[1].strip() for line in doctrine.splitlines() if re.match(r"\| G\d ", line)]
+        self.assertEqual(gates, ["G0 feature off", "G1 unit / oracle", "G2 accuracy", "G3 workload stress", "G5 performance"],
+                         "the gates of knowledge/validation_doctrine.md")
+        self.assertIn("There is no long-context test beside it, and no G4: the number is given to no other gate, so that a ledger, a "
+                      "report or a feature skill written before reads as it was written", self.flat("knowledge/validation_doctrine.md"))
+        self.assertIn("long context and stability were two gates, G3 and G4, and are this one test", self.flat("roles/verify_engineer.md"))
+        spec = (ROOT / "templates" / "feature_spec.md").read_text(encoding="utf-8")
+        self.assertEqual([line for line in spec.splitlines() if line.startswith("| G4 ")], [], "the spec still has a row for G4")
+        checked = documents()
+        self.assertGreater(len(checked), 60, "the documents were not found")
+        for path in checked:
+            for item in items(path):
+                if re.search(r"\bG4\b", item) and not self.GONE.search(item):
+                    self.fail("%s still names G4 as a gate: %s" % (path, item[:200]))
+
+    def test_g3_runs_only_when_the_task_sets_its_field(self):
         for path in ("knowledge/validation_doctrine.md", "knowledge/acceptance.md", "knowledge/dev_methodology.md",
                      "roles/intake.md", "roles/director.md", "roles/verify_engineer.md",
                      "templates/task_definition.md", "templates/feature_spec.md"):
             text = self.flat(path)
-            for flag in self.FLAGS:
-                self.assertIn("`%s`" % flag, text, "%s does not name %s" % (path, flag))
-            self.assertNotRegex(text, r"G3 and G4[^.|]*`goal`[^.|]* asks", "%s still makes `goal` the switch" % path)
-        self.assertIn("G3 only with `long_context` on, G4 only with `stability` on", self.flat("roles/verify_engineer.md"))
+            self.assertIn("`%s`" % self.FLAG, text, "%s does not name %s" % (path, self.FLAG))
+            self.assertNotRegex(text, r"G3[^.|]*`goal`[^.|]* asks", "%s still makes `goal` the switch" % path)
+        self.assertIn("G3, the workload stress test, only with `stress` on", self.flat("roles/verify_engineer.md"))
+        self.assertIn("Never run it on your own reading of the change or of `goal`", self.flat("roles/verify_engineer.md"))
         self.assertIn("`goal` does not turn a gate on", self.flat("knowledge/validation_doctrine.md"))
         self.assertIn("a `goal` the caller gave does not drop what the request asked", self.flat("roles/intake.md"))
         spec = (ROOT / "templates" / "feature_spec.md").read_text(encoding="utf-8")
-        for gate, flag in zip(("G3", "G4"), self.FLAGS):
-            row = [line for line in spec.splitlines() if line.startswith("| %s " % gate)]
-            self.assertEqual(len(row), 1, gate)
-            self.assertIn("only with `%s` on; else `not run: not asked`" % flag, row[0], gate)
+        row = [line for line in spec.splitlines() if line.startswith("| G3 ")]
+        self.assertEqual(len(row), 1, "the acceptance criteria of a feature have one row for G3")
+        self.assertIn("only with `%s` on; else `not run: not asked`" % self.FLAG, row[0])
         acceptance = (ROOT / "knowledge" / "acceptance.md").read_text(encoding="utf-8")
-        profile = [line for line in acceptance.splitlines() if line.startswith("| Stability | ") and "G4)" in line]
+        profile = [line for line in acceptance.splitlines() if line.startswith("| Stability | ") and "G3)" in line]
         self.assertEqual(len(profile), 1)
-        self.assertNotIn("required", profile[0], "no profile makes G4 required")
+        self.assertNotIn("required", profile[0], "no profile makes G3 required")
 
-    def test_g4_is_one_run_of_more_than_48_hours(self):
+    def test_g3_is_one_run_of_more_than_48_hours(self):
         for path in ("knowledge/validation_doctrine.md", "knowledge/acceptance.md", "roles/verify_engineer.md",
                      "roles/director.md", "roles/intake.md", "templates/task_definition.md", "templates/feature_spec.md"):
-            self.assertRegex(self.flat(path), r"more than 48 h(?:ours)?\b", "%s does not give G4 its 48 hours" % path)
+            self.assertRegex(self.flat(path), r"more than 48 h(?:ours)?\b", "%s does not give G3 its 48 hours" % path)
         verify = self.flat("roles/verify_engineer.md")
-        self.assertNotIn("G3/G4 at two or more concurrencies", verify, "G4 is one run, at one concurrency")
-        self.assertIn("G4 stability is one run, not repeated and not taken to other concurrencies", verify)
+        self.assertNotIn("at two or more concurrencies", verify, "G3 is one run, at one concurrency")
+        self.assertIn("G3 is one long-context stress run, not repeated and not taken to other concurrencies", verify)
         doctrine = self.flat("knowledge/validation_doctrine.md")
-        self.assertNotIn("Run G3/G4 at more than one concurrency", doctrine)
-        self.assertIn("G4 is the exception: one run of more than 48 hours", doctrine)
+        self.assertNotIn("Run G3 at more than one concurrency", doctrine)
+        self.assertIn("G3 is the exception: one run of more than 48 hours", doctrine)
+        # why that one concurrency is the workload's highest
+        self.assertIn("concurrency 1 often passes where concurrency 8–32 fails, since the batch-level interactions are where bugs live", doctrine)
 
     def test_a_drift_is_judged_between_the_first_hours_and_the_last(self):
         """Not by the spread of the whole run: a steady fall from 100 to 50 lies within its own range."""
@@ -1449,20 +1876,22 @@ class LongGatesTest(unittest.TestCase):
             self.assertIn(window, text, "%s does not compare the first hours with the last" % path)
             self.assertNotRegex(text, r"beyond the spread of (?:its hourly|the) samples", path)
 
-    def test_a_failed_g4_gets_its_control_in_the_round_and_stays_failed(self):
+    def test_a_failed_g3_gets_its_control_in_the_round_and_stays_failed(self):
         verify = self.flat("roles/verify_engineer.md")
-        self.assertIn("A failed G4 gets its control in this round", verify)
-        self.assertIn("its estimate counts G4 twice, its run and the control a failure would need", verify)
-        self.assertIn("A known issue never turns a failed G4 into a pass** (step 4 does not apply to it)", verify)
+        self.assertIn("A failed G3 gets its control in this round", verify)
+        self.assertIn("its estimate counts G3 twice, its run and the control a failure would need", verify)
+        self.assertIn("A known issue never turns a failed G3 into a pass** (step 4 does not apply to it)", verify)
         self.assertIn("until `known_issues` holds it as the baseline's: from then on report it as failed, with that "
                       "issue, in `failures` with `blocking: false`", verify)
         investigator = self.flat("roles/investigator.md")
-        self.assertIn("comes with its same-pattern baseline control already run", investigator)
+        self.assertIn("**A failed G3** comes with its same-pattern baseline control already run", investigator)
+        self.assertIn("InferPilot then reports G3 as failed with the known issue", investigator)
         doctrine = self.flat("knowledge/validation_doctrine.md")
-        self.assertIn("A failed G4 gets its baseline control in the same round, and stays failed", doctrine)
-        self.assertIn("G4 keeps its verdict even so", doctrine)
+        self.assertIn("A failed G3 gets its baseline control in the same round, and stays failed", doctrine)
+        self.assertIn("G3 is reported as failed with that issue, without blocking the change", doctrine)
+        self.assertIn("G3 keeps its verdict even so", doctrine)
 
-    def test_a_g4_failure_is_the_baselines_only_at_a_comparable_time(self):
+    def test_a_g3_failure_is_the_baselines_only_at_a_comparable_time(self):
         """The same signature is not enough: hour 1 against the baseline's hour 47 is a change in rate."""
         for path in ("knowledge/validation_doctrine.md", "roles/investigator.md"):
             text = self.flat(path)
@@ -1478,113 +1907,113 @@ class LongGatesTest(unittest.TestCase):
         self.assertIn("never start a run that cannot finish in it", investigator)
         self.assertIn("return `inconclusive` with the long controls still to run", investigator)
 
-    def test_g4_runs_once_in_a_run_and_its_result_names_its_commit(self):
-        self.assertIn("G4 runs once in a run, and its result names its commit", self.flat("knowledge/validation_doctrine.md"))
+    def test_g3_runs_once_in_a_run_and_its_result_names_its_commit(self):
+        self.assertIn("G3 runs once in a run, and its result names its commit", self.flat("knowledge/validation_doctrine.md"))
         verify = self.flat("roles/verify_engineer.md")
-        self.assertIn("**G4 runs once in a run.** Write the commit it ran on", verify)
-        self.assertIn("say in `gates` that this commit has not been through G4", verify)
-        self.assertIn("Only a G4 whose failure was the change's is run again, on the fix", verify)
-        self.assertIn("the code handed over has not been through G4", self.flat("roles/director.md"))
-        self.assertIn("G4 runs once in a run", self.flat("templates/task_definition.md"))
+        self.assertIn("**G3 runs once in a run.** Write the commit it ran on", verify)
+        self.assertIn("say in `gates` that this commit has not been through G3", verify)
+        self.assertIn("Only a G3 whose failure was the change's is run again, on the fix", verify)
+        self.assertIn("the code handed over has not been through G3", self.flat("roles/director.md"))
+        self.assertIn("G3 runs once in a run", self.flat("templates/task_definition.md"))
         self.assertIn("once in a run", EN)
         self.assertIn("一次运行里只跑一次", ZH)
 
-    def test_a_round_with_g4_gets_the_limit_it_asks_for(self):
-        # G4 and the control a failure needs are about 6 days, which no multiple of a 6-hour limit reaches. The
-        # task asked for G4, so the round gets the limit it asks for, up to 7 days, and the user sets no
-        # agent_timeout_ms to make stability work. A timeout the user did give stays the limit, and the run
+    def test_a_round_with_g3_gets_the_limit_it_asks_for(self):
+        # G3 and the control a failure needs are about 6 days, which no multiple of a 6-hour limit reaches. The
+        # task asked for G3, so the round gets the limit it asks for, up to 7 days, and the user sets no
+        # agent_timeout_ms to make stress work. A timeout the user did give stays the limit, and the run
         # lock's idle window follows the longest call the run can make.
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         for line, broken in (
-                ("const G4_ROUND_MS = 7 * 24 * 3600 * 1000;", "a round with G4 has another most than the documents say"),
+                ("const STRESS_ROUND_MS = 7 * 24 * 3600 * 1000;", "a round with G3 has another most than the documents say"),
                 # the seven days are the whole of it: a later round's limit is the days it was given, and twice that is no cap
                 ("const most = mostMs > 0 ? minutes(mostMs) : MAX_GRANT * limit;",
-                 "the limit a round with G4 may ask for is not used, or a later round may ask for twice the days it was given"),
-                # the days of G4 are the Verify round's alone: the role's other calls inherit at most an ordinary grant
+                 "the limit a round with G3 may ask for is not used, or a later round may ask for twice the days it was given"),
+                # the days of G3 are the Verify round's alone: the role's other calls inherit at most an ordinary grant
                 ("const ordinary = MAX_GRANT * minutes(defaultTimeout(role, sub));\n    if (mostMs > 0 && grant > ordinary) {\n"
                  "      GRANTED_MS[`${role}:${sub}`] = grant * 60000;\n"
                  "      GRANTED_MS[grantKey] = Math.max(GRANTED_MS[grantKey] || 0, ordinary * 60000);\n    } else {\n"
                  "      GRANTED_MS[grantKey] = grant * 60000;\n    }",
-                 "a GPU check or the check on the latest main gets the days of G4, or no longer has a round's ordinary grant"),
+                 "a GPU check or the check on the latest main gets the days of G3, or no longer has a round's ordinary grant"),
                 ("const timeoutFor = (role, sub) => GRANTED_MS[`${role}:${sub}`] || GRANTED_MS[role] || defaultTimeout(role, sub);",
                  "a call's own grant no longer comes before the role's"),
                 ("if (again || TIMEOUT_GIVEN) return { r, earlier, needs, limit, short: again ? 'the limit it asked for' : "
                  "'agent_timeout_ms' };", "a timeout the user gave no longer stays the limit, or more time is given twice"),
-                ("mostMs: STABILITY ? G4_ROUND_MS : 0,", "the Verify round does not get G4's days with stability on, or gets them without"),
-                ("const MAX_CALL_MS = TIMEOUT_GIVEN ? AGENT_TIMEOUT_MS : STABILITY ? G4_ROUND_MS : MAX_GRANT * 2 * AGENT_TIMEOUT_MS;",
-                 "the lock's idle window does not cover a round with G4, or no longer follows a timeout the user gave")):
+                ("mostMs: STRESS ? STRESS_ROUND_MS : 0,", "the Verify round does not get G3's days with stress on, or gets them without"),
+                ("const MAX_CALL_MS = TIMEOUT_GIVEN ? AGENT_TIMEOUT_MS : STRESS ? STRESS_ROUND_MS : MAX_GRANT * 2 * AGENT_TIMEOUT_MS;",
+                 "the lock's idle window does not cover a round with G3, or no longer follows a timeout the user gave")):
             self.assertIn(line, src, broken)
-        self.assertEqual(len(re.findall(r"^ +mostMs: ", src, re.M)), 1, "only the Verify round runs G4: a reproduction gets at most twice its limit")
+        self.assertEqual(len(re.findall(r"^ +mostMs: ", src, re.M)), 1, "only the Verify round runs G3: a reproduction gets at most twice its limit")
         for path, said in (
-                ("templates/task_definition.md", "With `stability` on, a Verify round asks for a limit of about 6 days"),
-                ("templates/task_definition.md", "It gets that limit, up to 7 days: the task asked for G4, and sets no `agent_timeout_ms` to "
+                ("templates/task_definition.md", "With `stress` on, a Verify round asks for a limit of about 6 days"),
+                ("templates/task_definition.md", "It gets that limit, up to 7 days: the task asked for G3, and sets no `agent_timeout_ms` to "
                                                  "have it"),
                 ("templates/task_definition.md", "another task then takes it over only after 14 days without a write in the run directory, in "
                                                  "place of one day"),
                 # the 14 days are for a task that gave no timeout: one that did has twice that timeout
-                ("templates/task_definition.md", "A timeout the task does give stays the limit of every call, this round's too: a G4 that does not "
+                ("templates/task_definition.md", "A timeout the task does give stays the limit of every call, this round's too: a G3 that does not "
                                                  "fit in it stops the run at Verify, and the machine is taken over after twice that timeout "
                                                  "without a write, not after 14 days"),
-                ("roles/verify_engineer.md", "InferPilot gives the round that limit, up to 7 days: the task asked for G4"),
+                ("roles/verify_engineer.md", "InferPilot gives the round that limit, up to 7 days: the task asked for G3"),
                 ("roles/verify_engineer.md", "A timeout the task gave is the exception: it stays the limit, and a round that does not fit in it "
                                              "says what it needs all the same, and the run stops there for a human"),
-                ("roles/verify_engineer.md", "It gives at most twice the limit the round had, and up to 7 days to a round with `stability` on"),
+                ("roles/verify_engineer.md", "It gives at most twice the limit the round had, and up to 7 days to a round with `stress` on"),
                 ("README.md", "A Verify round with it asks for a limit of about 6 days and gets it, up to 7 days, with no `agent_timeout_ms` "
                               "to set for it"),
-                ("README.md", "(with `stability` on, a Verify round gets up to 7 days, which G4 and its control need), unless "
+                ("README.md", "(with `stress` on, a Verify round gets up to 7 days, which G3 and its control need), unless "
                               "`agent_timeout_ms` is given: a timeout the task gives stays the limit"),
-                ("README.md", "(24 h by default, 14 days with `stability` on; with `agent_timeout_ms` given, twice that timeout)"),
+                ("README.md", "(24 h by default, 14 days with `stress` on; with `agent_timeout_ms` given, twice that timeout)"),
                 ("README.zh-CN.md", "带它的一轮 Verify 会申请约 6 天的时间上限并且拿得到（最多 7 天），不需要为此另外设置 `agent_timeout_ms`"),
-                ("README.zh-CN.md", "`stability` 打开时，Verify 一轮最多可到 7 天，这是 G4 及其对照所需的时间"),
+                ("README.zh-CN.md", "`stress` 打开时，Verify 一轮最多可到 7 天，这是 G3 及其对照所需的时间"),
                 ("README.zh-CN.md", "任务自己给的超时就是上限"),
-                ("README.zh-CN.md", "（默认 24 小时，`stability` 打开时为 14 天；给了 `agent_timeout_ms` 时为它的两倍）")):
+                ("README.zh-CN.md", "（默认 24 小时，`stress` 打开时为 14 天；给了 `agent_timeout_ms` 时为它的两倍）")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
 
-    def test_each_g4_attempt_has_a_directory_of_its_own(self):
-        """stability.sh adds to the files it finds and counts its passes from 1: a G4 started again in the
+    def test_each_g3_attempt_has_a_directory_of_its_own(self):
+        """stability.sh adds to the files it finds and counts its passes from 1: a G3 started again in the
         directory of one that a call without a result left unfinished would be judged with it, across two
         servers."""
         verify = self.flat("roles/verify_engineer.md")
         self.assertIn("Each attempt has a directory of its own", verify)
-        self.assertIn("leave it as it is and give this one `RUN_DIR/logs/g4_<arm>_<n>`, the first `<n>` from 2 not taken", verify)
-        self.assertIn("A G4 with no result in the ledger has not run: one that a call without a result left unfinished "
+        self.assertIn("leave it as it is and give this one `RUN_DIR/logs/g3_<arm>_<n>`, the first `<n>` from 2 not taken", verify)
+        self.assertIn("A G3 with no result in the ledger has not run: one that a call without a result left unfinished "
                       "(a run resumed from Verify) starts again from its first pass, on a server of its own", verify)
         self.assertIn("it starts in no directory an attempt wrote to (exit 2)", verify)
         self.assertIn("and the directory its passes are in", verify)
         script = (ROOT / "scripts" / "stability.sh").read_text(encoding="utf-8")
         self.assertIn("this run needs a directory of its own", script, "the script adds to an earlier run's passes")
 
-    def test_g4s_load_is_the_runs_performance_client_and_the_task_brings_one(self):
+    def test_g3s_load_is_the_runs_performance_client_and_the_task_brings_one(self):
         doctrine = self.flat("knowledge/validation_doctrine.md")
-        self.assertIn("G4 is the task's performance test, run back to back for more than 48 hours", doctrine)
+        self.assertIn("G3 is the task's performance test, run back to back for more than 48 hours", doctrine)
         self.assertNotIn("throughput_test.py", doctrine, "a finite batch looped lets the concurrency drain")
         for path in ("knowledge/validation_doctrine.md", "roles/verify_engineer.md", "templates/task_definition.md",
                      "templates/feature_spec.md", "README.md", "README.zh-CN.md"):
-            self.assertIn("scripts/stability.sh", self.flat(path), "%s does not name G4's script" % path)
+            self.assertIn("scripts/stability.sh", self.flat(path), "%s does not name G3's script" % path)
         self.assertTrue((ROOT / "scripts" / "stability.sh").is_file())
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        self.assertIn("const g4 = (mode === 'issue' || mode === 'ci') && asked(a.stability) === 'true';", src,
-                      "a feature and a perf task name their server and their client anyway: G4 asks an issue or a ci task")
-        self.assertIn("if ((g4 || fixes) && !a.client_script) {", src, "stability is on without a client to run")
-        for field in self.FLAGS:
-            self.assertIn("['%s', '" % field, src, "a value of %s that is neither true nor false is not asked about" % field)
+        self.assertIn("const g3 = (mode === 'issue' || mode === 'ci') && stress === true;", src,
+                      "a feature and a perf task name their server and their client anyway: G3 asks an issue or a ci task")
+        self.assertIn("if ((g3 || fixes) && !a.client_script) {", src, "stress is on without a client to run")
+        self.assertIn("if (a.stress != null && a.stress !== '' && stress === null) {\n    ask('stress',", src,
+                      "a value of stress that is neither true nor false is not asked about")
 
-    def test_with_stability_on_the_task_names_its_server_and_its_client_and_no_template_is_offered(self):
-        """The user asks for G4 and says what it keeps up for two days: the server and the client are the task's,
-        asked for where it lacks one, in any mode. No template stands in on G4's account, and InferPilot's client,
+    def test_with_stress_on_the_task_names_its_server_and_its_client_and_no_template_is_offered(self):
+        """The user asks for G3 and says what it keeps up for two days: the server and the client are the task's,
+        asked for where it lacks one, in any mode. No template stands in on G3's account, and InferPilot's client,
         where the task names it all the same, runs the task's workload, never lengths and a concurrency of its own."""
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        self.assertIn("if (g4 && !a.server_script) {", src,
-                      "an issue or a ci task with stability on may start without a server for G4")
-        self.assertIn("if ((g4 || fixes) && gaps.length) {", src, "the client template would keep up its own lengths and concurrency")
-        block = re.search(r"\n  const g4 = .*?\n  const kb = ", src, re.S)
-        self.assertIsNotNone(block, "the G4 questions are not where missingFields has them")
-        self.assertEqual(block.group(0).count("ask('"), 3, "G4 asks for its server, its client and the template's workload")
-        self.assertNotIn("[TEMPLATE]", block.group(0), "a G4 question offers the template")
-        self.assertNotIn("Or ${TEMPLATE}", block.group(0), "a G4 question offers the template")
-        self.assertNotIn("A.client_script = TEMPLATE", src, "the run takes the template for G4 without being told to")
+        self.assertIn("if (g3 && !a.server_script) {", src,
+                      "an issue or a ci task with stress on may start without a server for G3")
+        self.assertIn("if ((g3 || fixes) && gaps.length) {", src, "the client template would keep up its own lengths and concurrency")
+        block = re.search(r"\n  const g3 = .*?\n  const kb = ", src, re.S)
+        self.assertIsNotNone(block, "the G3 questions are not where missingFields has them")
+        self.assertEqual(block.group(0).count("ask('"), 3, "G3 asks for its server, its client and the template's workload")
+        self.assertNotIn("[TEMPLATE]", block.group(0), "a G3 question offers the template")
+        self.assertNotIn("Or ${TEMPLATE}", block.group(0), "a G3 question offers the template")
+        self.assertNotIn("A.client_script = TEMPLATE", src, "the run takes the template for G3 without being told to")
         for path, said in (("templates/task_definition.md", "names its `server_script` and its `client_script`, whatever its mode"),
-                           ("templates/task_definition.md", "No template is offered for either on G4's account"),
+                           ("templates/task_definition.md", "No template is offered for either on G3's account"),
                            ("templates/task_definition.md", "gives the `workload` it runs, and is asked for that"),
                            ("knowledge/validation_doctrine.md", "The server, the client and the workload are the task's to bring"),
                            ("knowledge/validation_doctrine.md", "no template is taken for it"),
@@ -1592,15 +2021,15 @@ class LongGatesTest(unittest.TestCase):
                            ("roles/intake.md", "a task without a `server_script` or without a `client_script` is asked for it, in any mode"),
                            ("roles/intake.md", "An issue's or a ci task's question offers no `template`"),
                            ("README.md", "names its `server_script` and its `client_script`, in any mode, and is asked for the one it lacks: "
-                                         "G4 takes no template of its own accord"),
-                           ("README.zh-CN.md", "任何模式下任务都要给出自己的 `server_script` 和 `client_script`，缺哪个就问哪个：G4 不会自行改用模板")):
+                                         "G3 takes no template of its own accord"),
+                           ("README.zh-CN.md", "任何模式下任务都要给出自己的 `server_script` 和 `client_script`，缺哪个就问哪个：G3 不会自行改用模板")):
             self.assertIn(said, self.flat(path), "%s does not say it" % path)
         fields = (ROOT / "templates" / "task_definition.md").read_text(encoding="utf-8")
         server = [line for line in fields.splitlines() if line.startswith("| `server_script` |")]
         self.assertEqual(len(server), 1)
-        self.assertIn("| recommended; required with `stability` on |", server[0], "an issue with stability on needs its server script")
-        both = [line for line in fields.splitlines() if line.startswith("| `long_context`, `stability` |")]
-        self.assertIn("so the task names both", both[0])
+        self.assertIn("| recommended; required with `stress` on |", server[0], "an issue with stress on needs its server script")
+        gate = [line for line in fields.splitlines() if line.startswith("| `stress` |")]
+        self.assertIn("so the task names both", gate[0])
 
 
 class ComponentCauseTest(unittest.TestCase):
@@ -2133,7 +2562,7 @@ class OutputComparisonTest(unittest.TestCase):
         note = [i for i in notes if i.startswith("- **G2 for a model that answers no text questions.**")]
         self.assertEqual(len(note), 1, "knowledge/validation_doctrine.md does not say how such a fix is measured")
         for said in ("Its G2 is an output comparison", "its `output_script`", "the same inputs with the same seeds to the base and to the fix, each once",
-                     "by the measure and within the tolerance the script fixes", "The test is the user's, as G3's is",
+                     "by the measure and within the tolerance the script fixes", "The test is the user's: InferPilot has no template for one",
                      "InferPilot has no template for one, and no role writes one in its place", "Setup says what the model is",
                      "is asked for it then, before anything else runs", "by the fix's files and after the reproduction or the failing test",
                      "the last commit that served the configuration where the base cannot",
@@ -2212,7 +2641,7 @@ class OutputComparisonTest(unittest.TestCase):
                            ("roles/director.md", "a run that can reach a fix without one stops after Setup and asks for it"),
                            ("roles/director.md", "Never write that test in the task's place"),
                            ("roles/director.md", 'An issue or a ci task with a `model_path` adds `"text_model": true | false`'),
-                           ("roles/director.md", "and `output_script` and `long_context_script`, for which there is no template) run as given"),
+                           ("roles/director.md", "and `output_script`, for which there is no template) run as given"),
                            ("roles/intake.md", "`output_script` (`task_definition.md` §1.1): the user's own test that compares the outputs"),
                            ("roles/intake.md", "Ask for it when the request names none, and offer nothing in its place"),
                            ("roles/intake.md", "Never ask it of a model that answers text questions"),
@@ -2389,8 +2818,8 @@ class FixPerformanceTest(unittest.TestCase):
 
     def test_an_issue_or_a_ci_task_that_can_reach_a_fix_names_its_client(self):
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
-        self.assertIn("if ((g4 || fixes) && !a.client_script) {\n", src, "a fix G5 will measure may start without a client")
-        self.assertIn("if ((g4 || fixes) && gaps.length) {\n    ask('workload',", src,
+        self.assertIn("if ((g3 || fixes) && !a.client_script) {\n", src, "a fix G5 will measure may start without a client")
+        self.assertIn("if ((g3 || fixes) && gaps.length) {\n    ask('workload',", src,
                       "InferPilot's client would measure a fix on lengths or a concurrency nobody chose")
         self.assertIn("const FIX_NEEDS = { model_path: 'the model', client_script: 'the client', "
                       "workload: \"the whole workload of InferPilot's client\" };", src,
@@ -2418,7 +2847,7 @@ class FixPerformanceTest(unittest.TestCase):
         fields = (ROOT / "templates" / "task_definition.md").read_text(encoding="utf-8")
         row = [line for line in fields.splitlines() if line.startswith("| `client_script` |")]
         self.assertEqual(len(row), 1)
-        self.assertIn("| required unless `stop_after` ends the run before a fix: G5 measures the fix on it; with `stability` on, "
+        self.assertIn("| required unless `stop_after` ends the run before a fix: G5 measures the fix on it; with `stress` on, "
                       "required either way | as for an issue |", row[0], "templates/task_definition.md: an issue's and a ci task's client")
         for name, text in (("README.md", EN), ("README.zh-CN.md", ZH)):
             row = [line for line in text.splitlines() if line.startswith("| `client_script` |")]
@@ -2627,7 +3056,8 @@ class CiAccuracyProblemTest(unittest.TestCase):
                 ("knowledge/validation_doctrine.md", "A fix with which the test still fails is measured all the same, both ways where it changes the "
                                                      "measurement"),
                 # a gate of the fix's own that still fails is the fix's failure, never the baseline's bug
-                ("roles/investigator.md", "Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `failing_test`, `accuracy_claim`"),
+                ("roles/investigator.md", "Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `regrade_repro`, "
+                                          "`failing_test`, `accuracy_claim`"),
                 # the gate of the fix's own that an integrated kernel breaks is still that kernel's
                 ("roles/investigator.md", "`kernel_regression` (below) stays the verdict for such a gate too, where it passes again with an "
                                           "integrated kernel reverted"),
@@ -3537,6 +3967,116 @@ class TriageCasesTest(unittest.TestCase):
             self.assertIn(said, src, why)
         self.assertNotIn("says for each of the others that it is not yet worked on", self.flat("knowledge/issue_triage.md"),
                          "another problem may have a fix already: the reply gives its known state")
+
+
+class TriageEvidenceTest(unittest.TestCase):
+    """What the priority and the answer of an issue rest on (knowledge/issue_triage.md §2, §4): the cookbook
+    recipe a configuration is graded against, the priority the experiments show where it is not the one Triage
+    gave, and a cause outside AMD code, which says where the fix belongs and not that AMD is unaffected."""
+
+    @staticmethod
+    def flat(path):
+        return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+
+    def test_default_or_cookbook_is_read_in_the_recipe(self):
+        for path, said in (
+                ("knowledge/issue_triage.md", "Default or cookbook is read in the cookbook, not in the report"),
+                ("knowledge/issue_triage.md", "The triage record cites the recipe (its file and launch flags) and names what the failure "
+                                              "needs that the recipe does not have"),
+                ("knowledge/issue_triage.md", "where there is no recipe for that model and platform, it says so"),
+                ("knowledge/issue_triage.md", "A new triage of an issue named here reads the recipe again: recipes change."),
+                ("roles/issue_triager.md", "Default or cookbook against specific is read in the framework's cookbook (§2)"),
+                ("templates/issue_triage.md", "the cookbook recipe compared (file, launch flags), or that there is none")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_priority_the_experiments_show_otherwise_is_taken_with_its_reason(self):
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        diag = src[src.index("const DIAG = S({"):src.index("const CLASSIFY = S({")]
+        self.assertIn("priority: { type: 'string', enum: ['P0', 'P1', 'P2', ''] },", diag, "Diagnose cannot return a priority")
+        self.assertIn("priority_reason: str,", diag, "Diagnose cannot say why")
+        self.assertIn("priority_cmd: str,", diag, "Diagnose cannot give the experiment a raise is verified on")
+        for path, said in (
+                ("knowledge/issue_triage.md", "**The priority follows what the experiments show.**"),
+                ("knowledge/issue_triage.md", "the rest of the run goes by it, the workaround a component's defect gets (§5) included"),
+                ("knowledge/issue_triage.md", "The run record keeps both."),
+                ("roles/investigator.md", "return `priority` with `priority_reason`: the rule, and the experiment that shows it"),
+                # the priority Diagnose is given is not always Triage's: an open fix PR that failed may have changed it
+                ("roles/investigator.md", "Leave them out where the experiments agree with the `priority` you are given, which is "
+                                          "Triage's, or the one without a usable fix PR (`priority_without_pr`)"),
+                ("roles/investigator.md", "Then by `priority` (the one you return, where you return one)"),
+                ("roles/investigator.md", '"priority_reason": "<the rule, and the experiment that shows it>"'),
+                # a regrade the run did not take also leaves a `priority` entry in phases: the reply goes by the record
+                ("roles/issue_triager.md", "`priority_regrade` (where the run took Diagnose's regrade: `from`, `to`, `reason`)"),
+                ("roles/issue_triager.md", "Where the run took Diagnose's regrade (`priority_regrade`), its *priority* row gives both"),
+                ("roles/issue_triager.md", "A `priority` entry in `phases` without it is a regrade the run did not take: the row keeps "
+                                           "its grade."),
+                ("templates/issue_triage.md", "where Diagnose regraded it, both, with the experiment")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_raise_is_verified_on_the_experiment_it_rests_on(self):
+        # a workaround a raise to P0 brings serves the configuration that made it a P0, so the fix is checked there
+        src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
+        self.assertIn("gates.push({ gate: 'regrade_repro', cmd, expect: 'fixed' })", src, "the raise's experiment is no gate")
+        for path, said in (
+                ("knowledge/issue_triage.md", "A raise comes with that experiment's command, and the fix is verified on it as well as on "
+                                              "the reproduction (`regrade_repro`)"),
+                ("knowledge/issue_triage.md", "and so does the experiment a raise of the priority rests on (`regrade_repro`, §2)"),
+                ("roles/investigator.md", "For a raise, also `priority_cmd`, that experiment's command: the fix is verified on it as "
+                                          "well (`regrade_repro`), and a raise without it is not taken."),
+                ("roles/investigator.md", "where you raise the issue to P0, the one `priority_cmd` runs (each package's `test` covers both)"),
+                ("roles/investigator.md", '"priority_cmd": "<for a raise: the command of that experiment>"'),
+                ("roles/investigator.md", "Never for a gate of the fix's own, in an issue or a ci task: `issue_repro`, `regrade_repro`, "
+                                          "`failing_test`, `accuracy_claim`"),
+                ("roles/verify_engineer.md", "`regrade_repro` (the same for the experiment Diagnose raised the priority on"),
+                ("roles/verify_engineer.md", "and `regrade_repro` where Diagnose raised the priority"),
+                ("roles/reviewer.md", "its command (`priority_regrade.cmd`) fails under the configuration §2 grades P0")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_workaround_a_regrade_brings_is_said_and_checked(self):
+        # the agent's own regrade is what unlocks a workaround for a component's defect: the PR says so and the
+        # reviewer checks the experiment, or nothing stops a priority raised to get one
+        for path, said in (
+                ("knowledge/issue_triage.md", "A workaround that exists only because Diagnose raised the issue to P0 says so in its pull "
+                                              "request, with the reason, and the reviewer checks the experiment that reason names"),
+                ("roles/pr_engineer.md", "With `component_issue` and `priority_regrade` the change is a workaround that exists only "
+                                         "because Diagnose raised the issue to P0"),
+                ("roles/pr_engineer.md", "the Motivation says so in one sentence, with what `priority_regrade.reason` shows"),
+                ("roles/reviewer.md", "`component_issue` and `priority_regrade` where the run has them"),
+                ("roles/reviewer.md", "the ledger entry `priority_regrade.reason` names exists, and its command "
+                                      "(`priority_regrade.cmd`) fails under the configuration §2 grades P0"),
+                ("roles/reviewer.md", "it is a `blocker` finding and the verdict is `blocked`: the workaround rests on a priority "
+                                      "the run did not show")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+
+    def test_a_cause_outside_amd_code_is_not_amd_being_unaffected(self):
+        rows = [line for line in (ROOT / "knowledge" / "issue_triage.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("| `not_amd` |")]
+        self.assertEqual(len(rows), 1, "knowledge/issue_triage.md §4 has no row for not_amd")
+        for said in ("the fix belongs to the framework's generic code or a third-party library",
+                     "says whether AMD users are affected, from whether that code runs on AMD and, where it does, whether the "
+                     "failing path was shown there (or does not depend on the platform) or only may be hit",
+                     "on AMD, what ran or that nothing did; a reproduction someone else reported is named as theirs",
+                     "where that code runs on AMD, the offer to check a fix there"):
+            self.assertIn(said, rows[0], "the reply for not_amd does not say it")
+        # flashinfer is a third-party library that runs on CUDA alone: AMD users do not hit what is wrong in it
+        self.assertNotIn("likely affected", rows[0])
+        for path, said in (
+                ("knowledge/issue_triage.md", "A root cause outside AMD code says where the fix belongs, not that AMD users are unaffected. "
+                                              "Where that code does not run on AMD (a CUDA-only library), they are not."),
+                # code that runs on AMD is not yet a failure shown there: the reply says which of the two it is
+                ("knowledge/issue_triage.md", "they are affected where the failing path ran on AMD or does not depend on the platform, and "
+                                              "may be where nothing has shown it there. The reply says which"),
+                ("roles/issue_triager.md", "`not_amd` says where the fix belongs; whether AMD users are affected is for its reply to say (§4)"),
+                ("roles/issue_triager.md", "A diagnosis that puts the cause outside AMD code (`not_amd_side`) is answered as `not_amd` is"),
+                ("roles/issue_triager.md", "whether AMD users are affected, from whether that code runs on AMD and, where it does, whether "
+                                           "the failing path was shown there or only may be hit"),
+                ("roles/investigator.md", "`root_cause` names the code or library and whether it runs on AMD, and whether the failing "
+                                          "path ran there or does not depend on the platform")):
+            self.assertIn(said, self.flat(path), "%s does not say it" % path)
+        for path in ("knowledge/issue_triage.md", "roles/issue_triager.md"):
+            self.assertNotIn("they hit the failure as well", self.flat(path), "a cause in a CUDA-only library is not one AMD users hit")
+            self.assertNotIn("they hit it wherever that code runs on AMD", self.flat(path),
+                             "code that runs on AMD is not a failure shown there")
 
 
 class DetachedRunTest(unittest.TestCase):

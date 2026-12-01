@@ -3,6 +3,7 @@
     python3 -m unittest discover -s tests -p 'test_*.py'
 """
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -3321,14 +3322,14 @@ class HarnessTest(unittest.TestCase):
 
 
 class StabilityTest(unittest.TestCase):
-    """scripts/stability.sh, G4's load, with a fake client and a fake DRM tree: the client run back to back,
+    """scripts/stability.sh, G3's load, with a fake client and a fake DRM tree: the client run back to back,
     one line a pass, until the hours have passed or a pass fails."""
     SCRIPT = SCRIPTS / "stability.sh"
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.out = self.tmp / "logs" / "g4_feature"
+        self.out = self.tmp / "logs" / "g3_feature"
         drm = self.tmp / "drm"
         for card, used in (("card1", "1000"), ("card2", "2000")):
             (drm / card / "device").mkdir(parents=True)
@@ -3471,6 +3472,8 @@ class StabilityTest(unittest.TestCase):
         self.assertIn("bash <inferpilot_dir>/scripts/stability.sh <client_script>", role)
         for name in ("PORT", "OUT_DIR", "HOURS", "CONCURRENCY"):
             self.assertRegex(role, r"`%s[=`]" % name, "the role does not give stability.sh its %s" % name)
+        self.assertIn("`OUT_DIR=RUN_DIR/logs/g3_<arm>`", role, "the role does not say where an arm's passes go")
+        self.assertNotIn("g4_<arm>", role, "the role still writes G3's passes to the directory of a gate that is gone")
 
 
 def git(*args, cwd=None):
@@ -4311,6 +4314,56 @@ class BaselineCacheTest(unittest.TestCase):
         self.assertIn("0.91", (Path(first["dir"]) / "accuracy" / "summary.txt").read_text())
         self.assertIn("0.92", (Path(second["dir"]) / "accuracy" / "summary.txt").read_text())
         self.assertFalse(list(Path(self.cache).rglob("meta.json.part")))
+
+    def test_a_local_copy_of_a_set_is_fingerprinted_by_its_questions(self):
+        """A local copy of longbench_v2 (LONGBENCH_LOCAL_PATH) is the part of the set a model's context holds
+        (knowledge/acceptance.md §1.1). Its path says nothing of what is at it: a copy written again there, for
+        another context, is another set, and one with as many questions passes every count. So the questions are
+        in the fingerprint by content, and a copy that cannot be read vouches for nothing."""
+        copy = self.root / "longbench_fit"
+        copy.mkdir()
+        questions = copy / "default_test.jsonl"
+        first = '{"_id": "a", "length": "short"}\n{"_id": "b", "length": "short"}\n'
+        questions.write_text(first)
+        env, sets = {**self.env, "LONGBENCH_LOCAL_PATH": str(copy)}, "gsm8k longbench_v2"
+        self.write_baseline(self.run_dir, sets.split(), client=True)
+        key = self.key(env=env, sets=sets)
+        self.assertEqual(key["local_copy"], hashlib.sha256(first.encode()).hexdigest())
+        self.assertEqual(key["eval_env"]["LONGBENCH_LOCAL_PATH"], str(copy), "the path is in the fingerprint as it was")
+        self.assertTrue(self.store(key, env=env)["stored"])
+        self.assertTrue(self.hit(self.key(env=env, sets=sets)))
+        # as many questions, and others: the counts are the same, and the baseline is not this set's
+        questions.write_text('{"_id": "c", "length": "short"}\n{"_id": "d", "length": "short"}\n')
+        self.assertFalse(self.hit(self.key(env=env, sets=sets)), "a copy written again at the same path takes the old baseline")
+        questions.write_text(first)
+        self.assertTrue(self.hit(self.key(env=env, sets=sets)), "the questions as they were")
+        # the same questions at another path are another fingerprint, as before
+        moved = self.root / "longbench_moved"
+        shutil.copytree(copy, moved)
+        self.assertFalse(self.hit(self.key(env={**env, "LONGBENCH_LOCAL_PATH": str(moved)}, sets=sets)))
+        # a copy whose questions cannot be read: nothing is looked up, and nothing stored
+        questions.unlink()
+        gone = self.key(env=env, sets=sets)
+        why = "the questions of the local copy of longbench_v2 cannot be read ($LONGBENCH_LOCAL_PATH/default_test.jsonl)"
+        self.assertEqual(gone["local_copy"], "")
+        self.assertEqual(baseline_cache.lookup(self.cache, gone, 7, now=2000.0), {"hit": False, "reason": why})
+        self.assertEqual(self.store(gone, env=env), {"stored": False, "reason": why})
+        self.assertEqual(len(self.published()), 1, "the one entry is the readable copy's")
+        # No copy is measured: the fingerprint is what it was, and what is stored under it stays. The set from
+        # the hub has its 503 questions, and a baseline without the set reads no copy, whatever the variable says.
+        fields = {"commit", "model", "model_files", "server_script", "client_script", "workload", "sets", "accuracy_script",
+                  "harness", "eval_env", "evalscope", "gpu", "image", "extra", "policy"}
+        for what, plain in [("the set from the hub", self.key(sets=sets)), ("no such set", self.key(env=env)),
+                            ("no accuracy sets", self.key(env=env, sets="", evalscope="", accuracy_script=""))]:
+            self.assertEqual(set(plain), fields, what)
+        self.assertEqual(set(self.key(env=env, sets=sets)), fields | {"local_copy"})
+
+    def test_a_file_is_fingerprinted_whole_however_long_it_is(self):
+        long = self.root / "long.jsonl"
+        data = (b"0123456789abcdef" * 65536) * 3 + b"the last line\n"  # three blocks of a megabyte, and a rest
+        long.write_bytes(data)
+        self.assertEqual(baseline_cache.sha_of(str(long)), hashlib.sha256(data).hexdigest())
+        self.assertEqual(baseline_cache.sha_of(""), "", "no file, as a task without a client has none")
 
     def test_an_entry_measured_under_an_older_rule_is_measured_again(self):
         older = {k: v for k, v in self.key().items() if k != "policy"}  # stored before every GPU had to be idle
