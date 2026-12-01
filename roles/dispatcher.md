@@ -69,7 +69,8 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`.
    remove the lines it lists, and of a line in the dashboard only the words that are private, in a
    title or a reason, never a cell; exit 4: shorten the sections you wrote; exit 5: write each pull
    request or issue it lists as `[#<n>](<url>) <title>`; exit 7: the dashboard is missing or does not
-   read back: step 7 again).
+   read back: step 7 again; exit 9: the header does not say when the scan started: the first cell
+   under `Scanned (UTC)` is that time, as step 6 has it, of the day the heading gives).
 
 Return, each top entry with the `task_def` that starts it, as in `queue.json` (the run's `next` offers
 them as runs to start), and `matrix_changes`, the number of dashboard cells that differ from the

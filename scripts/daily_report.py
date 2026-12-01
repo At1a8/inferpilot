@@ -10,8 +10,10 @@ check: exit 3 when a line holds a secret (a token or key by its form) or names a
 roots or one this machine mounts storage on, or the root itself), this machine or a sibling, or the company's network
 (the lines are listed, a secret redacted), exit 5 when a table row or list item names a pull request or issue by its
 number alone, without its title (the lines are listed), exit 7 when the report has no model support dashboard that
-reads back whole (scripts/model_support.py render writes it: no report goes out without it), exit 4 when the body
-is longer than a GitHub issue allows.
+reads back whole (scripts/model_support.py render writes it: no report goes out without it), exit 9 when its header
+does not say when its scan started (of two scans of a day, the one that started later has the day's report: a
+report that does not say could take the place of a later scan's), exit 4 when the body is longer than a GitHub
+issue allows.
 latest: the shared report of the latest date in InferPilot's repository (the origin of this checkout), an issue that
 carries the report's marker and was opened by an account that can write to the repository (anyone can open an issue
 there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set. In a repository a person
@@ -168,10 +170,17 @@ def untitled(body: str) -> list:
     return ["%d: %s" % (n, line.strip()[:160]) for n, line in enumerate(body.splitlines(), 1) if UNTITLED.match(line)]
 
 
+# A report's heading gives its day: # InferPilot daily report 2026-11-30 — sglang main `<sha>`
+HEADING = re.compile(r"^# InferPilot daily report (\d{4}-\d{2}-\d{2})\b", re.M)
+
+
 def check(body: str, host: str = "") -> dict:
     """What stands between a report and its sharing; `dashboard` says why its model support dashboard does not read
-    back, '' when it does."""
+    back, '' when it does; `scan_at` is when its scan started, as its header says it for the day of its heading,
+    '' when it does not say."""
+    heading = HEADING.search(body)
     return {"leaks": leaks(body, host), "untitled": untitled(body), "dashboard": model_support.problem(body),
+            "scan_at": scan_time(body, heading.group(1) if heading else ""),
             "chars": len(body), "limit": ISSUE_LIMIT, "marker": MARKER in body}
 
 
@@ -193,6 +202,12 @@ def verdict(r: dict) -> int:
     if r["chars"] > ISSUE_LIMIT:
         print("daily_report: %d characters, more than an issue's %d; shorten it" % (r["chars"], ISSUE_LIMIT), file=sys.stderr)
         return 4
+    if not r["scan_at"]:
+        print("daily_report: the report's header does not say when its scan started: the first cell of the table under its "
+              "heading is that time, YYYY-MM-DD HH:MM:SS (UTC), on the day the heading gives and not in time to come "
+              "(templates/daily_report.md). Of two scans of a day the one that started later has the day's report, and a "
+              "report that does not say when its own started could take the place of a later one's", file=sys.stderr)
+        return 9
     return 0
 
 
@@ -283,8 +298,9 @@ def writes(repo: str, issue: dict, asked: dict) -> bool:
 
 def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "", asked: dict | None = None) -> list:
     """The shared reports, the latest date first (by its title; one shared late is older all the same), `limit` of
-    them at most, all of them when 0: the issues that carry the marker and whose author can write to the
-    repository (writes), among the repository's issues, a page of 100 at a time from the newest on and `pages` of
+    them at most, all of them when 0: the issues that carry the marker, are titled as a day's report (report_date:
+    one of another use may carry the marker, and is none) and whose author can write to the repository (writes),
+    among the repository's issues, a page of 100 at a time from the newest on and `pages` of
     them at most. The issues come in the order they were opened in, which is not the order of the reports' dates:
     a report shared late sits before newer ones, so the first page that holds a report is not the last word. The
     reading stops where no issue further on can be among them: at the end of the issues, or, once `limit` of them
@@ -299,8 +315,10 @@ def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "", asked:
     found, asked = [], {} if asked is None else asked
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
+        # (titled as a report first: an issue of another use that carries the marker is none, and what GitHub says
+        # of its account, or does not say, is nothing to the reports)
         found += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")
-                  and (not before or "" < report_date(i) < before) and writes(repo, i, asked)]
+                  and report_date(i) and (not before or report_date(i) < before) and writes(repo, i, asked)]
         if len(batch) < 100:
             break
         newest, opened = sorted((report_date(i) for i in found), reverse=True)[:limit], [(b.get("created_at") or "")[:10] for b in batch]

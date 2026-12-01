@@ -4,11 +4,13 @@
     python3 scripts/share_daily_report.py RUN_DIR/daily_report.md
     python3 scripts/share_daily_report.py RUN_DIR/daily_report.md --dry-run
 
-The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4, 5 and 7
-come back as they are: 7 for a report without its model support dashboard) and what is posted. It must carry the
-report's marker and its date in the heading: the issue is titled "InferPilot daily report <date>" with the whole
-file as its body, which is how a later scan of the day, in any container, finds that day's issue
-(daily_report.py latest). A day has one report, the one of its latest scan, and every scan shares its own:
+The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4, 5, 7 and 9
+come back as they are: 7 for a report without its model support dashboard, 9 for one whose header does not say
+when its scan started) and what is posted. It must carry the report's marker and its date in the heading: the
+issue is titled "InferPilot daily report <date>" with the whole file as its body, which is how a later scan of the
+day, in any container, finds that day's issue (daily_report.py latest).
+
+A day has one report, the one of its latest scan, and every scan shares its own:
 where that day's issue is not there, the script opens it (action "created"); where it is, the report takes its
 place, the issue's text being replaced (action "updated"; GitHub keeps what it said before in the issue's edit
 history). Three cases leave the issue as it is. It says what this report says already ("exists"). It holds the
@@ -65,7 +67,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daily_report  # noqa: E402
 import model_support  # noqa: E402
 
-HEADING = re.compile(r"^# InferPilot daily report (\d{4}-\d{2}-\d{2})\b", re.M)
+HEADING = daily_report.HEADING
 TRIES = 3  # times a report is written to that day's issue while another scan's keeps coming after it
 GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError)
 
@@ -114,9 +116,10 @@ def newer_table(theirs: str) -> str:
 def kept(theirs: str, body: str, date: str) -> dict:
     """Why that day's shared report (`theirs`, the issue's text) keeps its place before this one, {} when it does
     not. `exists`: it says the same already. `newer`: its scan started later than this one's, as the two headers
-    say (of two containers that scan on a day, the one that started first may finish last; where either header
-    does not say, this report is the one in hand, and takes the place). `outdated`: a newer table of the model
-    support dashboard wrote it, with what this checkout's table does not define."""
+    say (of two containers that scan on a day, the one that started first may finish last). This report says when
+    its scan started, or it is not shared (daily_report.py check, exit 9); where the shared one does not, as one
+    from before the header gave the time, or put there by hand, this report takes the place. `outdated`: a newer
+    table of the model support dashboard wrote it, with what this checkout's table does not define."""
     if same(theirs, body):
         return {"action": "exists"}
     mine_at, theirs_at = daily_report.scan_time(body, date), daily_report.scan_time(theirs, date)

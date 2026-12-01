@@ -9,7 +9,9 @@ Read: `knowledge/dispatch.md`, `knowledge/issue_triage.md` §1, `knowledge/ci_tr
 
 Inputs: `sources` (`ci`, `issues` and `upstream`, which every scan collects, and `hardware`, `perf`
 where the caller added them), `framework_dir`, `upstream_repos` (more repositories to follow
-upstream, e.g. `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`).
+upstream, e.g. `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`),
+`collect_minutes` (the time the collecting commands have between them, half of yours; 0 when you
+have no limit, and then they get no `--deadline`).
 
 Every scan is a scan of its own, and looks at the community as it is now. It scans whatever was
 scanned before, an hour ago or on this very day, here or in another container: it asks nobody
@@ -21,17 +23,20 @@ and where the first is shared the second takes its place (the director shares it
 
 **All of it, or no report.** What a scan sets out to collect, it collects. Run each command that
 collects (the fetch of step 2, every script of step 3 with the clone or fetch of each of
-`upstream_repos`, and `refresh` in step 4) through `python3 <inferpilot_dir>/scripts/retry.py
---name <step> --log RUN_DIR/collect.log -- <the command>`: it says a failure in the log and on
-stderr and runs the command again, three more times at most (an attempt still running after half an
-hour is stopped, and has failed). A step ends well with exit 0 and in no
-other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub gave a
-part of a search or of a run's jobs, or a failing job's log or a tracker's state could not be read,
-`scan_upstream.py` with exit 1 where what main got in those days cannot be established, and
-`model_support.py refresh` with exit 4 where it could not read all the dashboard needs. When a step still fails after its retries, collect no further: `failed` is the
-last line `retry.py` wrote (which step, after how many retries, and why), `collected` names the
-steps that did end well, and you do step 6 and return. The run ends there with that error. Nothing
-is written from a part of what the scan set out to read, and nothing is passed over in silence.
+`upstream_repos`, and `refresh` in step 4) through `python3 <inferpilot_dir>/scripts/retry.py --name
+<step> --log RUN_DIR/collect.log --deadline "$DEADLINE" -- <the command>`: it says a failure in the
+log and on stderr and runs the command again, three more times at most (an attempt still running
+after half an hour is stopped with what it started, and has failed). `DEADLINE` is one time for all
+of them, set once when the scan starts (step 1): no attempt is begun at it or runs past it, so that
+a step that gave out is yours to report while you still have time to answer. A step ends well with
+exit 0 and in no other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4
+where GitHub gave a part of a search or of a run's jobs, or a failing job's log or a tracker's state
+could not be read, `scan_upstream.py` with exit 1 where what main got in those days cannot be
+established, and `model_support.py refresh` with exit 4 where it could not read all the dashboard
+needs. When a step still fails after its retries, collect no further: `failed` is the last line
+`retry.py` wrote (which step, after how many retries, and why), `collected` names the steps that did
+end well, and you do step 6 and return. The run ends there with that error. Nothing is written from
+a part of what the scan set out to read, and nothing is passed over in silence.
 
 1. Choose `RUN_DIR=<exp_root>/scan_<time>`, `<time>` from one reading of the clock, `date -u
    +%Y%m%d-%H%M%SZ` (UTC): when the scan started, which its report is dated and timed with. Take the
@@ -39,9 +44,10 @@ is written from a part of what the scan set out to read, and nothing is passed o
    acquire --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means
    another task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`,
    `candidates_path: ""`, `collected: []`, with the holder in `notes`. Otherwise create `RUN_DIR`,
-   and record the image the scan runs on, which the report names: `printf '%s\n%s\n'
-   "$INFERPILOT_IMAGE" "$(python3 <inferpilot_dir>/scripts/latest_image.py --compare
-   "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code and GitHub, so an older image does
+   set the collection's deadline,
+   `DEADLINE=$(date -u -d "+<collect_minutes> minutes" +%Y-%m-%dT%H:%M:%SZ)`, and record the image
+   the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
+   <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code and GitHub, so an older image does
    not stop it.
 2. **Current main** (step `main`). Read the framework as it is upstream now, not as `framework_dir`
    happens to be checked out: it may be on a task's branch, or still at the image's commit. `git -C
@@ -58,14 +64,18 @@ is written from a part of what the scan set out to read, and nothing is passed o
    - `issues`: `python3 <inferpilot_dir>/scripts/scan_issues.py --out RUN_DIR/issues.json`. An issue
      it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that
      cite it: say in its `evidence` that a linked pull request may be missing.
-   - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --days 7 --out
-     RUN_DIR/upstream.json` — what main got in the last 7 days, whenever it was made, by GitHub's
-     record of the branch's updates (exit 1 where that cannot be read, or the clone lacks the commit
-     the week starts at): merged PRs, CUDA-first features and new CUDA-only gates. For each of
-     `upstream_repos`, keep a blobless clone
-     at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>` when missing, else `git
-     fetch origin`), check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json` the
-     same way. `upstream` is collected when the framework's scan and each of these ended well.
+   - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --days 7
+     --fresh <collect_minutes> --out RUN_DIR/upstream.json` — what main got in the last 7 days,
+     whenever it was made, by GitHub's record of the branch's updates, up to the commit `<main>` is
+     at (exit 1 where that record cannot be read, or the checkout is not at a commit main was at in
+     those days, is behind main by more than the scan can have taken (`--fresh`; leave it out when
+     `collect_minutes` is 0), lacks the commit the week starts at, or has a history cut short):
+     merged PRs, CUDA-first features and new CUDA-only gates. What main got after the commit of step
+     2 is a later scan's; the output's `range` counts those updates. For each of `upstream_repos`,
+     keep a blobless clone at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>`
+     when missing, else `git fetch origin`; never with `--depth`, which cuts the history short),
+     check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json` the same way.
+     `upstream` is collected when the framework's scan and each of these ended well.
    - `hardware`: `python3 <inferpilot_dir>/scripts/audit_platform_gates.py <main>/python --out RUN_DIR/gates.json`
      — gates a new architecture (e.g. gfx1250) must be re-checked against.
    - `perf`: `python3 <inferpilot_dir>/scripts/audit_host_syncs.py <attention backends and model runner under <main>> --out RUN_DIR/syncs.json`

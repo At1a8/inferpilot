@@ -5523,8 +5523,9 @@ const scenarios = [
       `a scout that does not say what it collected has not answered: ${unsaid.result.status} at ${unsaid.result.stopped_at}`);
     const scout = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
     check(scout.includes('**All of it, or no report.**')
-      && scout.includes('scripts/retry.py --name <step> --log RUN_DIR/collect.log -- <the command>')
-      && scout.includes('runs the command again, three more times at most (an attempt still running after half an hour is stopped, and has failed)')
+      && scout.includes('scripts/retry.py --name <step> --log RUN_DIR/collect.log --deadline "$DEADLINE" -- <the command>')
+      && scout.includes('runs the command again, three more times at most (an attempt still running after half an hour is stopped with what it '
+        + 'started, and has failed)')
       && scout.includes('A step ends well with exit 0 and in no other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where '
         + 'GitHub gave a part of a search or of a run\'s jobs, or a failing job\'s log or a tracker\'s state could not be read, `scan_upstream.py` '
         + 'with exit 1 where what main got in those days cannot be established, and `model_support.py refresh` with exit 4 where it could not read all '
@@ -5532,6 +5533,18 @@ const scenarios = [
       && scout.includes('When a step still fails after its retries, collect no further: `failed` is the last line `retry.py` wrote')
       && scout.includes('The run ends there with that error.'),
     'roles/scout.md does not have a scan collect all it set out to, or end with the error');
+    // The steps share one deadline, which leaves the scout time to answer: a step that gave out after its retries,
+    // each attempt with half an hour of its own, could else outlast the scout, and the scan would end with neither
+    // the step nor the reason. The run gives it half of the scout's time, in whole minutes (0: no limit).
+    const gave = (await run({ mode: 'scan', framework_dir: '' })).calls.find((c) => c.key === 'scout:collect').ins.collect_minutes;
+    const quick = (await run({ mode: 'scan', framework_dir: '', agent_timeout_ms: 40 * 60000 })).calls.find((c) => c.key === 'scout:collect').ins.collect_minutes;
+    const free = (await run({ mode: 'scan', framework_dir: '', agent_timeout_ms: 0 })).calls.find((c) => c.key === 'scout:collect').ins.collect_minutes;
+    check(gave === 90 && quick === 20 && free === 0, `the collecting commands have half of the scout's time between them: ${[gave, quick, free]}`);
+    check(scout.includes('`collect_minutes` (the time the collecting commands have between them, half of yours; 0 when you have no limit, and then '
+      + 'they get no `--deadline`)')
+      && scout.includes('set the collection\'s deadline, `DEADLINE=$(date -u -d "+<collect_minutes> minutes" +%Y-%m-%dT%H:%M:%SZ)`')
+      && scout.includes('`DEADLINE` is one time for all of them, set once when the scan starts (step 1): no attempt is begun at it or runs past it'),
+    'roles/scout.md does not give the collecting commands one deadline that leaves it time to answer');
     check(scout.includes('"collected": ["<each step that ended well: ci, issues, upstream, dashboard, and hardware, perf where asked>"]')
       && scout.includes('"failed": "<the last line retry.py wrote for the step that gave out after its retries, or empty>"')
       && scout.includes('`candidates_path: ""`, `collected: []`, with the holder in `notes`')
@@ -5545,8 +5558,10 @@ const scenarios = [
     check(scout.includes('check_framework_skills.py --framework-dir <main> --out RUN_DIR/skills.json --report'),
       'roles/scout.md runs the skills audit as a check, whose finding would end the scan');
     // The upstream changes are those of the last 7 days: what main got in them, whenever it was made.
-    check(scout.includes('scan_upstream.py --repo-dir <main> --days 7 --out RUN_DIR/upstream.json')
-      && scout.includes('what main got in the last 7 days, whenever it was made, by GitHub\'s record of the branch\'s updates')
+    check(scout.includes('scan_upstream.py --repo-dir <main> --days 7 --fresh <collect_minutes> --out RUN_DIR/upstream.json')
+      && scout.includes('what main got in the last 7 days, whenever it was made, by GitHub\'s record of the branch\'s updates, up to the commit '
+        + '`<main>` is at')
+      && scout.includes('is behind main by more than the scan can have taken (`--fresh`; leave it out when `collect_minutes` is 0)')
       && !scout.includes('--since') && !scout.includes('--previous'),
     'roles/scout.md does not have the upstream scan take what main got in the last 7 days');
     check(role.includes('`scan` with `share_daily_report` false: share nothing. Either the scan could not collect all it set out to (`stopped_at` is '
@@ -5635,8 +5650,8 @@ const scenarios = [
       // go around the check by being shared by hand. The command checks it, and so does its dry run, which is all
       // that somebody who shares it by hand goes by.
       check(told.length === 1 && told[0].includes(`python3 ${INFERPILOT}/scripts/share_daily_report.py ${RUN}/daily_report.md does all of it once `
-        + 'GITHUB_TOKEN is set: it checks the report (no report goes out without its model support dashboard; exit 7 says how it gets one), then '
-        + 'opens the day\'s issue or puts the report in its place (README step 5). By hand, do only what ')
+        + 'GITHUB_TOKEN is set: it checks the report (no report goes out without its model support dashboard, exit 7 says how it gets one, or without '
+        + 'the time its scan started in its header, exit 9), then opens the day\'s issue or puts the report in its place (README step 5). By hand, do only what ')
         && !told[0].includes('daily_report.py check'),
       `the user is told that the report is checked before it is shared, by hand too: ${JSON.stringify(told)}`);
     }
@@ -5828,6 +5843,14 @@ const scenarios = [
     check(dispatcher.includes('dated with the scan\'s day') && dispatcher.includes('timed, in its header, with the scan\'s start as `YYYY-MM-DD HH:MM:SS`')
       && dispatcher.includes('two scans of a day are told apart by it, and the later one\'s report is the day\'s'),
       'roles/dispatcher.md does not date the report with the scan\'s day, or does not give it the time the scan started');
+    // A report that does not say when its scan started is not shared: it could take the place of a later scan's.
+    // The check says so (exit 9), and the roles that run it are told what to do about it.
+    check(dispatcher.includes('exit 9: the header does not say when the scan started: the first cell under `Scanned (UTC)` is that time, as step 6 '
+      + 'has it, of the day the heading gives')
+      && readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ')
+        .includes('exit 9: its header does not say when the scan started, without which it could take the place of a later scan\'s report: '
+          + 'the first cell under `Scanned (UTC)` is the time in `RUN_DIR`\'s name, as `YYYY-MM-DD HH:MM:SS`'),
+    'the roles are not told what the check asks of the header (exit 9)');
     const vllm = [{ name: 'vllm', url: 'https://github.com/vllm-project/vllm' }];
     const more = await run({ mode: 'scan', upstream_repos: vllm });
     check(more.calls.find((c) => c.key === 'scout:collect').ins.upstream_repos[0].name === 'vllm', 'upstream_repos reach the scout');

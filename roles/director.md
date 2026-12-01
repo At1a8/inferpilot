@@ -403,7 +403,10 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   report once more (exit 3, 4 or 5: fix what it lists, then run it again; exit 7: the report lacks its
   model support dashboard, or the block was edited and does not read back: write it again with `python3
   <inferpilot_dir>/scripts/model_support.py render --state RUN_DIR/model_support.json --into
-  RUN_DIR/daily_report.md`, never by hand, then run it again). Every scan shares its report, and a day
+  RUN_DIR/daily_report.md`, never by hand, then run it again; exit 9: its header does not say when
+  the scan started, without which it could take the place of a later scan's report: the first cell
+  under `Scanned (UTC)` is the time in `RUN_DIR`'s name, as `YYYY-MM-DD HH:MM:SS`; write it there,
+  then run it again). Every scan shares its report, and a day
   has one, its latest scan's: the script opens the issue `InferPilot daily report <the scan's UTC
   date>` with the whole file as its body (action `created`), or, where a scan of that day shared one
   before, puts this report in its place (`updated`: the issue's text is replaced, and GitHub keeps

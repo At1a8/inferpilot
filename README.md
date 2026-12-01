@@ -703,7 +703,7 @@ GitHub allows 60 requests an hour and 10 searches a minute per IP address).
 | `scripts/eval_accuracy.sh` | accuracy of a running server through evalscope (the bootstrap installs it), the G2 gate (each set at most 1 point below the baseline): gsm8k on all 1319 questions by default; gpqa_diamond and simple_qa (LLM judge) as well when the task says the change may lose accuracy; other sets by name; every run sampled afresh, never from evalscope's cache; a set where a question got no answer gets no score; keys only from the environment |
 | `scripts/stability.sh` | G3's load, with `stress` on: the run's `client_script` run back to back against one server until `HOURS` have passed (48 for G3; the pass in progress finishes), with one line per pass in `OUT_DIR/stability.jsonl`: the client's exit status and result, and the memory in use on every GPU and on the host. The first pass that fails ends it |
 | `scripts/harness.py` | InferPilot's templates (`templates/harness/`): `show` lists the parameters of the server, performance client and accuracy templates with their defaults; `render` writes the ones a run uses (the server or client a user without a script of their own took, the accuracy script unless the task brings one, Spec's fallback client) with the task's values, then those the feature's source tests with, then for the server the model's sglang cookbook recipe (`--cookbook`), then the defaults, and `harness.json`, where each value came from |
-| `scripts/scan_upstream.py` | merged upstream commits: new CUDA gates, CUDA-first features, new models; with `--days 7`, what main got in the last 7 days, whenever it was made, by GitHub's record of the branch's updates |
+| `scripts/scan_upstream.py` | merged upstream commits: new CUDA gates, CUDA-first features, new models; with `--days 7`, what main got in the last 7 days, whenever it was made, by GitHub's record of the branch's updates, up to the commit the checkout is at; exit 1 where that cannot be established (the record cannot be read, the checkout is not at a commit main was at in those days, is behind main by more than `--fresh` minutes, or its history is cut short) |
 | `scripts/audit_platform_gates.py` | platform gates to re-check on a new architecture (capability checks true on gfx1250, wave32 assumptions) |
 | `scripts/audit_host_syncs.py` | host-device sync and copy candidates on the hot path (leads for a profile) |
 | `scripts/baseline_cache.py` | baseline measurements kept for reuse in `<exp_root>/baseline_cache`, keyed by the framework commit, the model's files, the contents of the server, client and accuracy scripts, the workload, the accuracy sets with the contents of `scripts/eval_accuracy.sh`, the settings it reads and the evalscope version (and the questions of a local copy of `longbench_v2`, by content), the GPU, the running image and the rule it was measured under (every GPU idle); Setup takes a hit from the last 7 days instead of measuring accuracy and performance again, stores only a baseline that passed, and on a hit still probes the accuracy harness with a few questions |
@@ -719,7 +719,7 @@ in a request or task title, best match first (the intake and the director run it
 (`run_docker.sh` starts from it; the director compares a run's image with it). `scripts/run_lock.py`
 keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/daily_report.py check`
 tells whether a daily report can be made public (no secret, local path, hostname or internal site), names every
-pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; `latest` finds the
+pull request and issue by its title as well as its number, carries its model support dashboard, says in its header when its scan started, and fits in an issue; `latest` finds the
 newest report shared in InferPilot's repository, and `shared` saves the last few as files. No scan
 reads them: they are read when a report is shared.
 Only an issue opened by an account that can write to the repository counts as a report: anyone can
@@ -729,7 +729,9 @@ of that day's report where a scan of the day shared one before (the director run
 scan whose Dispatch passed). With `--dry-run` it writes nothing and
 says what it would do, which is all that somebody who shares a report by hand does.
 `scripts/retry.py` runs one step of a scan's collection until it ends well, three more times at most,
-with a line in the scan's log for every attempt; a step that still fails is the scan's error.
+with a line in the scan's log for every attempt; a step that still fails is the scan's error. An
+attempt that fails or runs too long is stopped with every process it started, and the steps share
+one deadline (`--deadline`), so that the scan can still say which step gave out.
 `scripts/model_support.py` makes the model support dashboard: `refresh` starts a scan's from the
 repository's table (`knowledge/model_support.json`), gives each pull request a cell cites the
 state GitHub has now, and lists the leads a reader has to decide (exit 4 where it could not read

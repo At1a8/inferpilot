@@ -1617,7 +1617,8 @@ function nextSteps(status, at) {
     // it for whoever asks: with --dry-run it writes nothing, and says what it would do with the issues as they are.
     const command = `python3 ${INFERPILOT}/scripts/share_daily_report.py ${file}`;
     const how = `${who}. ${command} does all of it once GITHUB_TOKEN is set: it checks the report (no report goes out without its `
-      + 'model support dashboard; exit 7 says how it gets one), then opens the day\'s issue or puts the report in its place (README step 5). '
+      + 'model support dashboard, exit 7 says how it gets one, or without the time its scan started in its header, exit 9), then '
+      + 'opens the day\'s issue or puts the report in its place (README step 5). '
       + `By hand, do only what ${command} --dry-run says it would do, which writes nothing: open the issue it titles, or put the report in `
       + 'the place of the text of the issue it names. Where it says exists or newer instead, or fails (exit 8: that day\'s report has a newer '
       + 'table of the dashboard; exit 1: a later day\'s report is shared, or the issues cannot be read), write nothing. Ask it again a few '
@@ -3830,7 +3831,11 @@ async function runScan() {
   // (DAILY_SOURCES and the dashboard); the caller's `sources` add to that, and what else they name is passed over.
   const named = (list) => (Array.isArray(list) ? list : []).map((s) => String(s).trim().toLowerCase());
   const sources = [...DAILY_SOURCES, ...EXTRA_SOURCES.filter((s) => named(A.sources).includes(s))];
-  const col = await call('scout', 'collect', inputs({ sources,
+  // The steps that collect are run again when they fail (scripts/retry.py), each attempt with a time of its own:
+  // together they could outlast the scout's time to answer, which would end the scan without the step that gave
+  // out or the reason. They share one deadline, half of the scout's time on (0: it has no limit, and they have
+  // none): the other half is the scout's, for what it decides itself and for its answer.
+  const col = await call('scout', 'collect', inputs({ sources, collect_minutes: minutes(timeoutFor('scout', 'collect') / 2),
     upstream_repos: Array.isArray(A.upstream_repos) ? A.upstream_repos : [] }), COLLECT);
   if (col && col.lock === 'busy') {
     note('Collect', 'busy', `another InferPilot task holds this machine${col.notes ? `: ${col.notes}` : ''}`);

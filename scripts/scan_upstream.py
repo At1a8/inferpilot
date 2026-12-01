@@ -12,7 +12,7 @@ demand and is slow). For each non-merge commit in the range it reports:
 
 Changes tagged for another platform ([XPU], [NPU], [CPU], ...) are skipped.
 
-  scan_upstream.py --repo-dir ~/sglang --days 7 --out upstream.json [--md upstream.md]
+  scan_upstream.py --repo-dir ~/sglang --days 7 [--fresh 90] --out upstream.json [--md upstream.md]
   scan_upstream.py --repo-dir ~/sglang --since 2026-10-25 --out upstream.json
   scan_upstream.py --repo-dir ~/sglang --range b057d5b3f1..origin/main --out upstream.json
 
@@ -21,11 +21,18 @@ them, which --since gives: a commit's date says when it was made, and one made e
 those days as it was (a merge without a rewrite, a branch moved forward to it) is one the branch got. No date in
 the history says when a commit reached a branch. GitHub keeps a record of the branch's updates (each push and
 merge, with the commit before it and the time), so the range starts at the commit the branch was at before its
-first update of those days, and has every commit that came after it, whenever it was made. The repository is the
-checkout's origin, the branch its default one (--branch). Where that record cannot be read (GitHub out of reach, an
-origin that is not on GitHub, more updates than are read), or the checkout lacks the commit the range starts at (a
-clone cut short, or not fetched), nothing is guessed from the commits' dates: the script ends with exit 1 and says
-why. It reads GitHub through _github, with GITHUB_TOKEN when set.
+first update of those days, and has every commit that came after it, whenever it was made, up to the commit the
+checkout is at. The repository is the checkout's origin, the branch its default one (--branch). What is listed is
+what the checkout has, so the checkout has to be the branch: at a commit the record has the branch at after one of
+those updates, which a checkout of another branch, or one from before those days, is not. The updates after that
+commit reached the branch since the checkout was made: they are not in it, and the output counts them. --fresh M
+says how old they may be: a scan, which fetched the branch when it started and collects for M minutes at most,
+gives that, and a checkout that lacks an update of more than M minutes ago is then not the branch as the scan has
+to read it. Where the record cannot be read (GitHub out of reach, an origin that is not on GitHub, more updates
+than are read), where the checkout is not at such a commit, is behind by more than --fresh, lacks the commit the
+range starts at, or has a history cut short (a shallow clone has not every commit of a range, and nothing says
+which it lacks), nothing is guessed: the script ends with exit 1 and says why. It reads GitHub through _github,
+with GITHUB_TOKEN when set.
 """
 from __future__ import annotations
 
@@ -183,10 +190,13 @@ def when(stamp: str) -> dt.datetime:
     return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
-def landed_since(repo: Path, days: int, branch: str = "", now: dt.datetime | None = None, listing=None) -> tuple[list[str], str]:
+def landed_since(repo: Path, days: int, branch: str = "", now: dt.datetime | None = None, listing=None,
+                 fresh: int | None = None) -> tuple[list[str], str]:
     """(the revisions for git log, what they are in words) of the commits the branch got in the last `days` days: those
-    after the commit it was at before its first update of those days, by GitHub's record of its updates. NoRecord
-    when that cannot be established: nothing is guessed from the dates of the commits."""
+    after the commit it was at before its first update of those days, by GitHub's record of its updates, up to the
+    commit the checkout is at, which the record has the branch at after one of them. `fresh`: the minutes the
+    checkout may be behind the branch, by the time of the first update it lacks; None for any. NoRecord when that
+    cannot be established: nothing is guessed from the dates of the commits, or from where the checkout happens to be."""
     full = github_repo(repo)
     if not full:
         raise NoRecord("the checkout's origin is not a repository on GitHub, and nothing else records when its branch got a "
@@ -195,35 +205,59 @@ def landed_since(repo: Path, days: int, branch: str = "", now: dt.datetime | Non
     if not periods:
         raise NoRecord("GitHub lists a branch's updates for a year at most: --days %d is more" % days)
     branch = branch or default_branch(repo)
-    then = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=days)
+    if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        raise NoRecord("the checkout's history is cut short (a shallow clone): it has not every commit of a range, and nothing says "
+                       "which it lacks. Fetch it whole (git fetch --unshallow)")
+    head = git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").stdout.strip()
+    if not head:
+        raise NoRecord("the checkout is at no commit")
+    now = now or dt.datetime.now(dt.timezone.utc)
+    then = now - dt.timedelta(days=days)
     said = then.strftime("%Y-%m-%dT%H:%M:%SZ")
-    first, reached = None, False  # the first update of those days (they come newest first); whether all of them were read
+    # The updates of those days come newest first. What is listed is what the checkout has, up to the commit it is
+    # at: that is what the branch got only where the branch was at that commit after one of them (`here`). The
+    # updates after that one (`later` of them, the first being `missed`) reached the branch since the checkout was
+    # made, and are not in it. `first`: the first update of those days. `reached`: whether all of them were read.
+    first, here, later, missed, reached = None, None, 0, None, False
     pages = (listing or gh.follow)(f"/repos/{full}/activity", {"ref": f"refs/heads/{branch}", "time_period": periods[0], "per_page": 100},
                                    UPDATE_PAGES)
     for page, more in pages:
-        if not isinstance(page, list) or not all(isinstance(u, dict) and u.get("timestamp") and u.get("before") for u in page):
+        if not isinstance(page, list) or not all(isinstance(u, dict) and u.get("timestamp") and u.get("before") and u.get("after")
+                                                 for u in page):
             raise NoRecord(f"GitHub gave no list of the updates of {branch} in {full}")
         for update in page:
             if when(update["timestamp"]) < then:
                 reached = True
                 break
+            if here is None and update["after"] != head:
+                later, missed = later + 1, update
+                continue
+            here = here or update
             first = update
         if reached or not more:
             reached = True
             break
     if not reached:
         raise NoRecord(f"{branch} of {full} has more updates in the last {days} days than the {UPDATE_PAGES * 100} that are read")
-    if first is None:
+    if not later and first is None:
         return ["HEAD..HEAD"], f"the last {days} days: {branch} of {full} got nothing since {said}"
+    if here is None:
+        raise NoRecord(f"the checkout is at {head[:12]}, where {branch} of {full} was after none of its {later} "
+                       f"update{'' if later == 1 else 's'} of the last {days} days: what it has is not what {branch} got in them. "
+                       f"Check out {branch} as origin has it now (fetched), or name the branch the checkout is at (--branch)")
+    lacks = f"{later} later update{'' if later == 1 else 's'} of the branch"
+    if later and fresh is not None and now - when(missed["timestamp"]) > dt.timedelta(minutes=fresh):
+        raise NoRecord(f"the checkout is at {head[:12]}, where {branch} of {full} was until {missed['timestamp']}: it lacks {lacks}, "
+                       f"the first from more than {fresh} minutes ago (--fresh). Fetch origin, and check out {branch} as it is now")
+    upto = f", up to {head[:12]}, where it has been since {here['timestamp']}" + (
+        f" ({lacks} {'is' if later == 1 else 'are'} not in this checkout, the first of {missed['timestamp']})" if later else "")
     base = first["before"]
     if not base.strip("0"):  # the branch itself is of those days: all it has
-        return ["HEAD"], f"the last {days} days: {branch} of {full} was created in them ({first['timestamp']}), with all it has"
+        return ["HEAD"], f"the last {days} days: {branch} of {full} was created in them ({first['timestamp']}), with all it has{upto}"
     if git(repo, "cat-file", "-e", base + "^{commit}").returncode:
-        cut = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
-        raise NoRecord(f"this checkout lacks commit {base[:12]}, which {branch} of {full} was at before {first['timestamp']}: "
-                       + ("its history is cut short (a shallow clone); fetch it whole" if cut else "fetch origin"))
+        raise NoRecord(f"this checkout lacks commit {base[:12]}, which {branch} of {full} was at before {first['timestamp']}: fetch origin")
     return [f"{base}..HEAD"], (f"the last {days} days: what {branch} of {full} got after {base[:12]}, where it was before its first "
-                               f"update since {said}")
+                               f"update since {said}{upto}")
 
 
 def git_log(repo: Path, rev: list[str], paths: list[str]) -> str:
@@ -250,6 +284,8 @@ def main() -> int:
     g.add_argument("--since", help="date (YYYY-MM-DD) or any git --since value: the commits made since")
     g.add_argument("--range", help="revision range, e.g. <last-scan-sha>..origin/main")
     ap.add_argument("--branch", default="", help="with --days: the branch whose updates are read (default: origin's HEAD, else main)")
+    ap.add_argument("--fresh", type=int, metavar="MINUTES", help="with --days: the checkout may lack only what the branch got in the "
+                    "last MINUTES minutes (a scan: the minutes its collection has; default: any, and the output counts the updates)")
     ap.add_argument("--paths", nargs="*", default=["python/"], help="pathspecs to scan (default python/)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--md")
@@ -257,9 +293,11 @@ def main() -> int:
 
     if a.days is not None and a.days < 1:
         ap.error("--days takes a number of days, 1 or more")
+    if a.fresh is not None and (a.days is None or a.fresh < 1):
+        ap.error("--fresh takes a number of minutes, 1 or more, and goes with --days")
     try:
         rev, said = ([a.range], a.range) if a.range else ([f"--since={a.since}"], f"since {a.since}") if a.since \
-            else landed_since(a.repo_dir, a.days, a.branch)
+            else landed_since(a.repo_dir, a.days, a.branch, fresh=a.fresh)
     except (NoRecord, urllib.error.URLError, OSError, ValueError, KeyError) as e:
         # Not collected: what the branch got in those days is not known, and a list by the commits' dates would pass for it.
         print(f"[scan_upstream] what the branch got in the last {a.days} days cannot be established: {e}", file=sys.stderr)
@@ -272,7 +310,7 @@ def main() -> int:
     Path(a.out).write_text(json.dumps(res, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(res))
-    print(f"[scan_upstream] {len(commits)} commits, {len(res['candidates'])} candidates -> {a.out}", file=sys.stderr)
+    print(f"[scan_upstream] {len(commits)} commits, {len(res['candidates'])} candidates -> {a.out} ({said})", file=sys.stderr)
     return 0
 
 
