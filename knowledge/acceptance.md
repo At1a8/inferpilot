@@ -63,6 +63,21 @@ Two rules hold across the dimensions:
   user's request or `goal` names: `longbench_v2` through `eval_accuracy.sh`, or the task's own
   through its `accuracy_script`; G3 keeps long prompts under load and judges no outputs), reasoning
   (GPQA, AIME), tool calls, multimodal input.
+- **A long-context set needs room for its prompts.** sglang rejects a request whose prompt and
+  `MAX_TOKENS` together exceed the server's context, and a set with a question left unanswered has
+  no score. Left to itself, `eval_accuracy.sh` lowers `MAX_TOKENS` only until 2048 tokens of the
+  context remain, the room of a short question: with its default of 32768 tokens an answer, a
+  server whose context is 32768 tokens takes no prompt above 2048. So the task sets both before
+  anything runs, the same for every arm: the context of the accuracy server (`CONTEXT_LENGTH` in
+  `harness` on the template server, what the task's `server_script` sets otherwise), no more than
+  the model and the feature support, and `MAX_TOKENS` (in `harness`; an `accuracy_script` of the
+  task's sets its own), what an answer needs with its reasoning. The first less the second is the
+  longest prompt the set may hold, counted in the model's tokens. Where the set holds longer ones,
+  the task names the part to measure: `longbench_v2` has 503 questions on contexts of 8 thousand
+  to 2 million words, which evalscope sends whole, so a model with a shorter context is measured on
+  a local copy of the questions that fit (`LONGBENCH_LOCAL_PATH`, a directory whose
+  `default_test.jsonl` holds them and gives the script their number), and the score is reported
+  with that number.
 - **Parity with a reference**, for a new model, a new kernel or a refactor: logprobs or the KL
   divergence against the reference implementation (Hugging Face, or the model's official one) on a fixed
   prompt set, and the official benchmark scores matched. sglang's own skills do this

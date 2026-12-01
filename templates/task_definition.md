@@ -205,7 +205,9 @@ A rendered script holds its values: no variable of the environment changes them,
 run's GPUs, port, tree or model is dropped and recorded.
 On the template server, an accuracy run keeps the model's own context when the feature's cannot hold the
 answers (`accuracy_server_env`); on any server, `eval_accuracy.sh` lowers `MAX_TOKENS` to what the
-server's context leaves beside a question.
+server's context leaves beside a question. That is the room of a short question, 2048 tokens: a task
+that names a long-context set gives `CONTEXT_LENGTH` and `MAX_TOKENS` for the longest prompt of the
+set (`../knowledge/acceptance.md` §1.1).
 
 ## 2. Telling the modes apart
 

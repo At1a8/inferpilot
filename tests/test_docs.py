@@ -1521,6 +1521,90 @@ class StressGateTest(unittest.TestCase):
                       "long-context path>", suite)
         self.assertTrue(threshold.startswith("no crash, hang, out-of-memory or failed request;"), threshold[:80])
 
+    def test_what_judges_outputs_on_long_prompts_is_an_accuracy_set_and_no_test_of_g3s(self):
+        """G3 judges no outputs, and no role adds a long-context test of its own to it. That rule is G3's: the
+        long-context retrieval the composability gates ask of a KV-cache or attention dtype judges outputs, so it
+        is an accuracy measurement, on the set the task names or by the task's own script, and where a task names
+        none the round says that no long prompt checked the dtype. The matrix and the role say the same."""
+        row = [line for line in (ROOT / "knowledge" / "composability.md").read_text(encoding="utf-8").splitlines()
+               if line.startswith("| FP8 / MXFP4 KV cache or attention |")]
+        self.assertEqual(len(row), 1, "the matrix has one row for the dtypes of the KV cache and of attention")
+        for said in ("a stated accuracy bound plus long-context retrieval (needle-in-a-haystack) per dtype.",
+                     "The retrieval test judges outputs, so it is an accuracy measurement and runs as one (G2): on the long-context set "
+                     "the user's request or `goal` names, or by the task's own test, its `accuracy_script` (`acceptance.md` §1.1)",
+                     "It is no part of G3, the workload stress test, which judges no outputs, and no role adds one the task did not "
+                     "name: `gates` then says that no long prompt checked the dtype"):
+            self.assertIn(said, row[0], "the matrix asks a retrieval test of the dtype that no gate may run")
+        verify = self.flat("roles/verify_engineer.md")
+        for said in (
+                # where the role is told to run the composability gates, it is told what this one is
+                "composability gates for every dimension the task touches (acceptance length for speculative decoding, accuracy "
+                "bounds per KV dtype, PD transfer checks). The long-context retrieval of a KV-cache or attention dtype is an "
+                "accuracy set, one of the other data sets below, and no test of G3's",
+                # the rule against a long-context test of the role's own is G3's, and says where such a test runs
+                "never add a long-context test of your own beside it: long context and stability were two gates, G3 and G4, and are "
+                "this one test. It judges no outputs. What does, on long prompts, is an accuracy measurement the task names, and "
+                "runs as one, with the other data sets (below): the long-context set of `goal`, and the retrieval test "
+                "`composability.md` §2 asks of a KV-cache or attention dtype",
+                "A long-context set is one of them, and what judges outputs on long prompts: `longbench_v2` through `accuracy.sh`, "
+                "or the task's own through its `accuracy_script`, on the server context and the `MAX_TOKENS` the task set for its "
+                "longest prompt (`acceptance.md` §1.1)",
+                "For a task that touches a KV-cache or attention dtype it is that dimension's long-context retrieval "
+                "(`composability.md` §2)",
+                "Never add one on your own reading of the change: where such a task names none, say in `gates`, after G2's result, "
+                "that no long prompt checked the dtype (`\"G2\": \"pass 0.895 vs 0.901 (1319 q); no long prompt checked the FP8 KV "
+                "cache\"`)"):
+            self.assertIn(said, verify, "the verify engineer is asked for a retrieval test it is told never to run")
+        # the role reads the matrix it is held to, and the two agree with what an accuracy set is run on
+        self.assertIn("`knowledge/composability.md` §2", verify)
+        acceptance = self.flat("knowledge/acceptance.md")
+        self.assertIn("long context (a long-context set that the user's request or `goal` names: `longbench_v2` through "
+                      "`eval_accuracy.sh`, or the task's own through its `accuracy_script`; G3 keeps long prompts under load and "
+                      "judges no outputs)", acceptance)
+
+    def test_a_long_context_set_is_given_room_for_its_prompts(self):
+        """eval_accuracy.sh keeps 2048 tokens of the server's context for a question, the room of a short one, and a
+        prompt that does not fit beside MAX_TOKENS is rejected, which leaves its set without a score. So a task
+        that names a long-context set gives the server's context and MAX_TOKENS for the longest prompt, and
+        measures the part of a set that fits (longbench_v2, from a local copy). The numbers are the script's."""
+        acceptance = self.flat("knowledge/acceptance.md")
+        for said in ("**A long-context set needs room for its prompts.** sglang rejects a request whose prompt and `MAX_TOKENS` "
+                     "together exceed the server's context, and a set with a question left unanswered has no score",
+                     "Left to itself, `eval_accuracy.sh` lowers `MAX_TOKENS` only until 2048 tokens of the context remain, the room "
+                     "of a short question: with its default of 32768 tokens an answer, a server whose context is 32768 tokens takes "
+                     "no prompt above 2048",
+                     "So the task sets both before anything runs, the same for every arm: the context of the accuracy server "
+                     "(`CONTEXT_LENGTH` in `harness` on the template server, what the task's `server_script` sets otherwise), no "
+                     "more than the model and the feature support, and `MAX_TOKENS` (in `harness`; an `accuracy_script` of the "
+                     "task's sets its own), what an answer needs with its reasoning",
+                     "The first less the second is the longest prompt the set may hold, counted in the model's tokens",
+                     "Where the set holds longer ones, the task names the part to measure: `longbench_v2` has 503 questions on "
+                     "contexts of 8 thousand to 2 million words, which evalscope sends whole, so a model with a shorter context is "
+                     "measured on a local copy of the questions that fit (`LONGBENCH_LOCAL_PATH`, a directory whose "
+                     "`default_test.jsonl` holds them and gives the script their number), and the score is reported with that "
+                     "number"):
+            self.assertIn(said, acceptance, "the acceptance rules name a long-context set and not the room it needs")
+        self.assertIn("That is the room of a short question, 2048 tokens: a task that names a long-context set gives `CONTEXT_LENGTH` "
+                      "and `MAX_TOKENS` for the longest prompt of the set (`../knowledge/acceptance.md` §1.1)",
+                      self.flat("templates/task_definition.md"))
+        # what the rule says of the script is what the script does
+        script = (ROOT / "scripts" / "eval_accuracy.sh").read_text(encoding="utf-8")
+        for line, about in (
+                ("MAX_TOKENS=${MAX_TOKENS:-32768}\n", "the default answer length"),
+                ("QUESTION_ROOM=2048\n", "the room the script keeps for a question"),
+                ('if [ -n "${CONTEXT}" ] && [ "${MAX_TOKENS}" -gt $((CONTEXT - QUESTION_ROOM)) ]; then\n',
+                 "when the script lowers the answer length"),
+                ("    MAX_TOKENS=$((CONTEXT - QUESTION_ROOM))\n", "what the script lowers the answer length to"),
+                ("        longbench_v2) DS_TOTAL=503\n", "the size of the set"),
+                ('                          DS_TOTAL=$(grep -c . "${LONGBENCH_LOCAL_PATH}/default_test.jsonl" 2>/dev/null || echo 0)\n',
+                 "the size of a local copy")):
+            self.assertIn(line, script, "eval_accuracy.sh has changed %s: knowledge/acceptance.md §1.1 describes it" % about)
+        # and both settings are ones the task's `harness` can give
+        for template, name in (("server.sh", "CONTEXT_LENGTH"), ("accuracy.sh", "MAX_TOKENS")):
+            lines = (ROOT / "templates" / "harness" / template).read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any(line.startswith('%s="${%s' % (name, name)) for line in lines),
+                            "templates/harness/%s has no parameter %s for a task to set" % (template, name))
+
     def test_a_design_approved_for_the_gates_before_g3_is_not_implemented_against(self):
         """A run that resumes an approved design (resume_from) verifies what was approved. Criteria written for
         G3 as the task's long-context test, or for a G4, are ones Verify no longer runs: the architect names
@@ -1636,9 +1720,11 @@ class StressGateTest(unittest.TestCase):
                  "stressPassed)) {\n      await refused();\n",
                  "a round of a task that asked for G3 is accepted without its result, a task that did not ask is held to one, or a "
                  "round at odds with itself is taken"),
-                # the word is read in any of its forms: two days of load are not run again over "passed" for "pass"
-                ("    const stressPassed = /^pass(?:ed|es)?\\b/i.test(stressGate);\n"
-                 "    const stressFailed = /^fail(?:ed|s|ure)?\\b/i.test(stressGate);\n",
+                # the word is read in any of its forms (passed, passes, passing; failed, fails, failing, failure,
+                # failures), at the start of the result and as a whole word: two days of load are not run again over
+                # "passed" for "pass"
+                ("    const stressPassed = /^pass(?:ed|es|ing)?\\b/i.test(stressGate);\n"
+                 "    const stressFailed = /^fail(?:ed|s|ing|ures?)?\\b/i.test(stressGate);\n",
                  "a G3 that ran for two days is refused over the form of its word, or a result that begins with neither word is taken"),
                 ("      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `\"${stressGate}\"` "
                  ": 'not reported'}`\n", "the stop does not say what the round reported of G3")):

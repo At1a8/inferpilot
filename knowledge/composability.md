@@ -29,7 +29,7 @@ On top of G0–G5 in `validation_doctrine.md`:
 | Dimension in play | Gate |
 |---|---|
 | speculative decoding | acceptance length per draft depth must not drop against the same model without the other features (sglang #28520 fixed one such regression for DeepSeek-V4 MTP); accuracy (G2) at most 1 point below the same model without them, by score and not token by token (`validation_doctrine.md`) |
-| FP8 / MXFP4 KV cache or attention | a stated accuracy bound plus long-context retrieval (needle-in-a-haystack) per dtype |
+| FP8 / MXFP4 KV cache or attention | a stated accuracy bound plus long-context retrieval (needle-in-a-haystack) per dtype. The retrieval test judges outputs, so it is an accuracy measurement and runs as one (G2): on the long-context set the user's request or `goal` names, or by the task's own test, its `accuracy_script` (`acceptance.md` §1.1). It is no part of G3, the workload stress test, which judges no outputs, and no role adds one the task did not name: `gates` then says that no long prompt checked the dtype |
 | PD disaggregation | the decode side reads exactly what the prefill side wrote (kv canary hash checks, first-token parity) |
 | graphs + any feature | the feature path runs under capture (engagement counters stay non-zero with graphs on) |
 | RL integration, if in scope | training and inference log-probs agree within the stated bound |

@@ -2440,11 +2440,12 @@ async function verifyLoop(extraGates, existing) {
     // baseline's, which the round lists without blocking. Not a G3 the round left out, did not run (an approved
     // spec without a row for it, say) or reports at odds with its failures: two days that never ran show nothing
     // of the server. The result begins with the word, pass or fail, and the word is read in any of its forms
-    // (passed, fails): a round is not refused over the form of a word, when its G3 took two days and more to run.
+    // (passed, passes, passing; failed, fails, failing, failure, failures): a round is not refused over the form
+    // of a word, when its G3 took two days and more to run.
     const stressGate = String((v.gates || {}).G3 || '').trim();
     const stressListed = failures.some((f) => String(f.gate || '').trim() === 'G3');
-    const stressPassed = /^pass(?:ed|es)?\b/i.test(stressGate);
-    const stressFailed = /^fail(?:ed|s|ure)?\b/i.test(stressGate);
+    const stressPassed = /^pass(?:ed|es|ing)?\b/i.test(stressGate);
+    const stressFailed = /^fail(?:ed|s|ing|ures?)?\b/i.test(stressGate);
     if (STRESS && (v.all_pass === true || (failures.length && !blocking.length)) && !(stressListed ? stressFailed : stressPassed)) {
       await refused();
       const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `"${stressGate}"` : 'not reported'}`

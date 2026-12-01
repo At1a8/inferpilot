@@ -708,7 +708,10 @@ const scenarios = [
       ['not run: the spec has no row for it', 'G3 is "not run: the spec has no row for it"'], ['skipped', 'G3 is "skipped"'],
       // a G3 that failed is a failure of the round, listed as one: a pass of the round over it is at odds with itself
       ['fail on 1a2b3c4: crash at hour 31', 'G3 is "fail on 1a2b3c4: crash at hour 31"'], ['probably passes', 'G3 is "probably passes"'],
-      ['ok', 'G3 is "ok"'], ['passing so far, 12 h in', 'G3 is "passing so far, 12 h in"'], ['no failure seen', 'G3 is "no failure seen"']]) {
+      ['ok', 'G3 is "ok"'], ['still running, passing so far at 12 h', 'G3 is "still running, passing so far at 12 h"'],
+      ['no failure seen', 'G3 is "no failure seen"'],
+      // a word that only begins with the letters is another word: the result begins with the word itself
+      ['passable, 49.3 h in', 'G3 is "passable, 49.3 h in"'], ['passthrough of the last round', 'G3 is "passthrough of the last round"']]) {
       const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }));
       check(refused(r) && atVerify(r).some((w) => w.startsWith(`stress is on, and the round was accepted without G3's result: ${said}. `)
         && w.endsWith('The workload stress test runs once in a run, and every round after it gives its result with the commit it ran on')),
@@ -718,21 +721,26 @@ const scenarios = [
     check(refused(none), `nor one without gates at all: ${none.result.status} at ${none.result.stopped_at}`);
     // What is taken: a pass with its commit, in the round that ran it or in a later one that reports it; and a
     // failure known_issues holds as the baseline's, which the round lists without blocking and reports as failed.
-    // The word is read in any of its forms: two days and more of load are not run again over "passed" for "pass".
+    // The word is read in any of its forms: two days and more of load are not run again over "passed" or "passing"
+    // for "pass".
     for (const g3 of [G3_PASS, 'pass on 1a2b3c4: 49.3 h of 100k in / 1k out at c64; not run on this commit, 5d6e7f8', 'PASS on 1a2b3c4', 'pass',
-      'passed on 1a2b3c4: 49.3 h, nothing drifts', 'Passes: 49.3 h of 100k in / 1k out at c64', 'pass: 49.3 h']) {
+      'passed on 1a2b3c4: 49.3 h, nothing drifts', 'Passes: 49.3 h of 100k in / 1k out at c64', 'pass: 49.3 h',
+      'passing on 1a2b3c4: 49.3 h of 100k in / 1k out at c64, nothing drifts', 'Passing']) {
       const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }));
       check(r.result.status === 'ready_for_review', `a round with G3 "${g3}" is accepted: ${r.result.status} at ${r.result.stopped_at}`);
     }
     const known = [{ gate: 'G3', failure_class: 'crash', blocking: false }];
     for (const g3 of ['fail on 1a2b3c4: crash at hour 31, the baseline\'s control at hour 27 (KI-007)', 'failed on 1a2b3c4: crash at hour 31 (KI-007)',
-      'Fails as the baseline does (KI-007)', 'failure on 1a2b3c4 (KI-007)', 'FAIL']) {
+      'Fails as the baseline does (KI-007)', 'failure on 1a2b3c4 (KI-007)', 'FAIL', 'failing on 1a2b3c4 as the baseline does (KI-007)',
+      'failures on 1a2b3c4: 3 requests at hour 20, as on the baseline (KI-007)', 'Failing']) {
       const shared = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }, known));
       check(shared.result.status === 'ready_for_review' && atVerify(shared).some((w) => w.includes('missed without blocking: G3')),
         `a G3 that failed as the baseline does ("${g3}") is reported as failed, and does not block: ${shared.result.status}, ${atVerify(shared).slice(-1)}`);
     }
-    // Listed as failed and reported as passed, or as nothing, is an answer at odds with itself.
-    for (const g3 of [G3_PASS, 'passed on 1a2b3c4', 'not run: not asked', null]) {
+    // Listed as failed and reported as passed, or as nothing, is an answer at odds with itself. So is a result
+    // that only begins with the letters of the word.
+    for (const g3 of [G3_PASS, 'passed on 1a2b3c4', 'passing on 1a2b3c4', 'not run: not asked', null, 'failover at hour 31 (KI-007)',
+      'failsafe engaged at hour 31']) {
       const r = await run(G3, round({ G0: 'pass', G2: 'pass', G3: g3 }, known));
       check(refused(r) && atVerify(r).some((w) => w.includes(', and the round lists it among its failures. ')),
         `a round that lists G3 among its failures and reports it as ${JSON.stringify(g3)} is not taken: ${r.result.status}`);

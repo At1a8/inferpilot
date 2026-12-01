@@ -296,7 +296,8 @@ clock can start before your session does.
      configuration that raised it is fixed too), `failing_test` (the failing CI test passes on every lane it failed on that this machine can
      run: with `unchecked`, name beside the gate's result what it does not cover); composability gates
      for every dimension the task touches (acceptance length for speculative decoding, accuracy bounds
-     per KV dtype, PD transfer checks).
+     per KV dtype, PD transfer checks). The long-context retrieval of a KV-cache or attention dtype
+     is an accuracy set, one of the other data sets below, and no test of G3's.
    - **G3, the workload stress test, only with `stress` on;** a task that did not ask for it has
      `"G3": "not run: not asked"` in `gates` (`validation_doctrine.md`). Never run it on your own
      reading of the change or of `goal`. With `stress` on, run it whatever the row for G3 in the
@@ -317,13 +318,15 @@ clock can start before your session does.
      - The long context is the load's own: the client's prompts are the task's, as its concurrency
        is. Never lengthen them, never run another client in its place, and never add a long-context
        test of your own beside it: long context and stability were two gates, G3 and G4, and are
-       this one test. `gates` gives the load with G3's result, the prompt and answer lengths the
-       client ran and its concurrency, as its logs show them. A client of the task's own need not
-       log them: where its logs do not show a length or the concurrency, say which they do not
-       show, and give what the task's `workload` names as what was asked for, never as what ran and
-       never a number of your own. Where the feature did not engage on that load (its counters, the
-       server log), `gates` says so: G3 then showed the server's stability, not the feature's
-       long-context path.
+       this one test. It judges no outputs. What does, on long prompts, is an accuracy measurement
+       the task names, and runs as one, with the other data sets (below): the long-context set of
+       `goal`, and the retrieval test `composability.md` §2 asks of a KV-cache or attention dtype.
+       `gates` gives the load with G3's result, the prompt and answer lengths the client ran and its
+       concurrency, as its logs show them. A client of the task's own need not log them: where its
+       logs do not show a length or the concurrency, say which they do not show, and give what the
+       task's `workload` names as what was asked for, never as what ran and never a number of your
+       own. Where the feature did not engage on that load (its counters, the server log), `gates`
+       says so: G3 then showed the server's stability, not the feature's long-context path.
      - G3 passes when the server neither crashes, hangs nor runs out of memory, no request fails, and
        nothing drifts: not the client's throughput, nor the memory in use on the run's GPUs or on the
        host. Each hour of the run has one value of throughput and one of memory: the median of the passes
@@ -352,6 +355,13 @@ clock can start before your session does.
    - **Other data sets last, one after another, and only when `goal` or the acceptance matrix asks:**
      gpqa_diamond and simple_qa (through evalscope) when `goal` says the change may lose accuracy, and the
      sets the goal adds; each once per arm, at most 1 point below the baseline.
+     - A long-context set is one of them, and what judges outputs on long prompts: `longbench_v2`
+       through `accuracy.sh`, or the task's own through its `accuracy_script`, on the server context
+       and the `MAX_TOKENS` the task set for its longest prompt (`acceptance.md` §1.1). For a task
+       that touches a KV-cache or attention dtype it is that dimension's long-context retrieval
+       (`composability.md` §2). Never add one on your own reading of the change: where such a task
+       names none, say in `gates`, after G2's result, that no long prompt checked the dtype
+       (`"G2": "pass 0.895 vs 0.901 (1319 q); no long prompt checked the FP8 KV cache"`).
    - A set that misses is reproduced at most twice and judged on the median of its runs.
    - **Report-only items** of the acceptance matrix run like the others; one that misses is listed in
      `failures` with `blocking: false`, never investigated, and `all_pass` counts the blocking ones only.
