@@ -1632,10 +1632,14 @@ class StressGateTest(unittest.TestCase):
                 ("    const stressGate = String((v.gates || {}).G3 || '').trim();\n"
                  "    const stressListed = failures.some((f) => String(f.gate || '').trim() === 'G3');\n",
                  "the round's word on G3 is not read, or not held against its failures"),
-                ("    if (STRESS && (v.all_pass === true || (failures.length && !blocking.length))\n"
-                 "      && !(stressListed ? /^fail\\b/i.test(stressGate) : /^pass\\b/i.test(stressGate))) {\n      await refused();\n",
+                ("    if (STRESS && (v.all_pass === true || (failures.length && !blocking.length)) && !(stressListed ? stressFailed : "
+                 "stressPassed)) {\n      await refused();\n",
                  "a round of a task that asked for G3 is accepted without its result, a task that did not ask is held to one, or a "
                  "round at odds with itself is taken"),
+                # the word is read in any of its forms: two days of load are not run again over "passed" for "pass"
+                ("    const stressPassed = /^pass(?:ed|es)?\\b/i.test(stressGate);\n"
+                 "    const stressFailed = /^fail(?:ed|s|ure)?\\b/i.test(stressGate);\n",
+                 "a G3 that ran for two days is refused over the form of its word, or a result that begins with neither word is taken"),
                 ("      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `\"${stressGate}\"` "
                  ": 'not reported'}`\n", "the stop does not say what the round reported of G3")):
             self.assertIn(line, src, broken)
@@ -1645,6 +1649,9 @@ class StressGateTest(unittest.TestCase):
         for path, said in (
                 ("roles/verify_engineer.md", "With `stress` on, run it whatever the row for G3 in the spec or in the test plan says: the field "
                                              "decides, and InferPilot accepts no round of such a task without G3's result in `gates`"),
+                ("roles/verify_engineer.md", "It begins with `pass` or `fail`, the word InferPilot reads of it: a round of a task with `stress` "
+                                             "on whose G3 begins with neither is not accepted, and the run that follows runs its two days "
+                                             "again"),
                 ("knowledge/validation_doctrine.md", "A task that asked is not accepted without it: a round that passes gives G3's result, a "
                                                      "pass or a failure the baseline shares, and the run takes no round that left the gate "
                                                      "out"),

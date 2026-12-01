@@ -449,7 +449,9 @@ such a one answers text questions after all. What you say replaces what Setup sa
 rounds and the report; say nothing where you did not look.
 
 G3 is in `gates` with the commit it ran on and the load it kept up:
-`"G3": "pass on 1a2b3c4: 49.3 h of 100k in / 1k out at c64, nothing drifts"`. One that ran in an earlier
+`"G3": "pass on 1a2b3c4: 49.3 h of 100k in / 1k out at c64, nothing drifts"`. It begins with `pass` or
+`fail`, the word InferPilot reads of it: a round of a task with `stress` on whose G3 begins with
+neither is not accepted, and the run that follows runs its two days again. One that ran in an earlier
 round says so: `"G3": "pass on 1a2b3c4: 49.3 h of 100k in / 1k out at c64; not run on this commit,
 5d6e7f8"`. One whose failure `known_issues` holds as the baseline's is in `failures` with
 `"blocking": false`, and in `gates` as `"G3": "fail on 1a2b3c4: crash at hour 31 of 100k in / 1k out
