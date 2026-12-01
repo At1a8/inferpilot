@@ -1487,16 +1487,19 @@ class StressGateTest(unittest.TestCase):
                  "    + `than 48 hours against one server${STRESS_FROM === 'inferred' ? '. stress=false, in the call or as an answer, "
                  "runs the task without it' : ''}`);\n"
                  "}\n", "a run with stress on does not say so, or does not say how a task runs without a gate a model read"),
-                ("        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),\n", "the report is not given whose word turned the gate on")):
+                ("  stress: STRESS,\n"
+                 "  stress_from: STRESS_FROM, // whose word turned the gate on, for the report to say with G3's verdict\n",
+                 "the report is not given whose word turned the gate on")):
             self.assertIn(line, src, broken)
         # before anything starts: after the route, which names Verify, and before the mode's runner
         said = src.index("if (STRESS_FROM) {\n  log(`[inferpilot] stress is on, ")
         self.assertLess(src.index("if (ROUTES[MODE]) logRoute(ROUTES[MODE]);\n"), said, "the line comes before the route it speaks of")
         self.assertLess(said, src.index("  return await RUNNERS[MODE]();\n"), "the line comes after the run has started")
-        # the report call is the one that is given the word: no other role is
-        self.assertEqual(src.count("stress_from"), 1, "another call than the report's is given the word, or none is")
-        self.assertLess(src.index("    const rep = await call('director', 'report',\n"), src.index("{ stress_from: STRESS_FROM }"))
-        self.assertLess(src.index("{ stress_from: STRESS_FROM }"), src.index("      MODE === 'scan' ? SCAN_REPORT : REPORT);\n"))
+        # the word goes with the context every role is given, beside the gate's own field, and from nowhere else:
+        # the report has it whatever its call is given besides
+        context = re.search(r"\nconst C = \{(.*?)\n\};", src, re.S).group(1)
+        self.assertIn("\n  stress_from: STRESS_FROM,", context, "the context has no word of whose the gate is")
+        self.assertEqual(src.count("stress_from"), 1, "the word is given to the roles twice, or another one is")
         for path, said in (
                 ("knowledge/validation_doctrine.md", "Whichever it is, the run says in its log before anything starts that the gate is on "
                                                      "and whose word turned it on, the field set in the call, an answer or the intake's "
@@ -1511,11 +1514,9 @@ class StressGateTest(unittest.TestCase):
                 ("templates/task_definition.md", "The result records the word (`provenance.stress`: `given`, `user` or `inferred`, which the "
                                                  "run sets itself, whatever the intake's account says), and the report says it with G3's "
                                                  "verdict"),
-                ("roles/director.md", "Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, with `stress` on "
-                                      "`stress_from` (whose word turned G3 on)"),
-                ("roles/director.md", "Say with it whose word turned the gate on (`stress_from`), whether the run got as far as G3 or not: "
-                                      "`given`, the field set in the call; `user`, an answer to a question of the run's; `inferred`, the "
-                                      "intake's reading of the request"),
+                ("roles/director.md", "Say with it whose word turned the gate on (`stress_from`, among your inputs whenever `stress` is "
+                                      "on), whether the run got as far as G3 or not: `given`, the field set in the call; `user`, an answer "
+                                      "to a question of the run's; `inferred`, the intake's reading of the request"),
                 ("roles/director.md", "The last is a model's reading and not the user's word: say so in those words, so that whoever reads "
                                       "the report knows whether the user or a model's reading asked for a load of more than two days"),
                 ("roles/intake.md", "Where `stress` came from it says itself, whatever you write for it: with the gate on, its log says "

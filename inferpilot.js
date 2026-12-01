@@ -454,8 +454,8 @@ async function intakeStage(raw) {
   // that on (next.rerun_with), and the stop the request's words name, which the Intake reads again, does not
   // come back over it. An answer does: an empty field is also how a value the run asked about makes room for one.
   if (typeof raw.stop_after === 'string' && !raw.stop_after.trim() && !('stop_after' in answers)) given.stop_after = '';
-  // A definition that is complete starts as it is, without the Intake. Its record has no account of the Intake's,
-  // and the run's own word on whose its stress is (sourced).
+  // A definition that is complete starts as it is, without the Intake. There is no provenance of the Intake's
+  // for its record then; the run still records where its stress came from (sourced).
   const whole = { ...answers, ...given };
   if (!request && missingFields(whole).length === 0) return { args: { ...raw, ...whole }, provenance: sourced({}, whole, given, answers) };
   enter('Intake');
@@ -556,9 +556,9 @@ let wordAgainstSetup = false;
 // for the word the check of the definition read as true (stressWord, missingFields).
 const STRESS = stressWord(A.stress) === true;
 // Whose word turned it on (stressFrom): given, user or inferred, in a run that has a Verify to run G3 in. The run
-// says it in its log before anything starts, and the report is given it with the gate's verdict; the result
-// records it for every definition (provenance.stress). A scan runs no Verify, and says nothing of a stress it
-// was given.
+// says it in its log before anything starts, and its context has it beside stress, for the report to say with
+// the gate's verdict; the result records it for every definition (provenance.stress). A scan runs no Verify, and
+// says nothing of a stress it was given.
 const STRESS_FROM = STRESS && (ROUTES[MODE] || []).includes('Verify') ? START.provenance.stress : '';
 // One task per machine (scripts/run_lock.py): a run that wrote nothing in its run directory for twice
 // its longest agent call, one given the most time it can get, has died, and its lock may be taken over.
@@ -599,6 +599,7 @@ const C = {
   sweep: SWEEP,
   tune: TUNE,
   stress: STRESS,
+  stress_from: STRESS_FROM, // whose word turned the gate on, for the report to say with G3's verdict
   confirm_leads: CONFIRM_LEADS,
   assumptions: START.assumptions || [],
   kernel_backend: KERNEL_BACKEND,
@@ -1365,8 +1366,6 @@ async function finish(status, at) {
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, attention: R.attention,
         spinoffs: R.spinoffs,
-        // With stress on, whose word turned the gate on: the report says it with G3's verdict.
-        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
         // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
           dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),

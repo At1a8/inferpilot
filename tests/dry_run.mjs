@@ -6379,8 +6379,9 @@ const scenarios = [
     // G3 keeps the machine for more than two days. A run that has it on says so in its log before anything starts,
     // by itself, with whose word turned it on: the field set in the call, an answer, or what the Intake read from
     // the words of a request. The last is a model's reading, and the line says how the task runs without the gate.
-    // The result records the same (provenance.stress, the run's own word and not the Intake's), and the report is
-    // given it (stress_from). Until now only the Intake's assumptions said it, where the Intake wrote one.
+    // The result records the same (provenance.stress, the run's own word and not the Intake's), and the roles are
+    // given it with their context (stress_from), for the report to say. Until now only the Intake's assumptions
+    // said it, where the Intake wrote one.
     const G3 = 'Verify runs G3, the workload stress test, the client kept up for more than 48 hours against one server';
     const LINES = {
       given: `[inferpilot] stress is on, set in the call: ${G3}`,
@@ -6391,12 +6392,12 @@ const scenarios = [
     const said = (r) => r.lines.filter((l) => /stress is on/.test(l));
     const at = (r, re) => r.lines.findIndex((l) => re.test(l));
     const report = (r) => (r.calls.find((c) => c.key === 'director:report') || { ins: {} }).ins;
-    // The line is there once, after the route and before the route's first phase; the result and the report have the
-    // word, and the report alone is given it: no other role has anything to do with whose word it was.
+    // The line is there once, after the route and before the route's first phase. The result has the word, and so
+    // has the context every role of the run is given, beside stress: the report's, which says it.
     const says = (r, from) => eqList(said(r), [LINES[from]]) && at(r, /^\[inferpilot\] Route: /) >= 0
       && at(r, /^\[inferpilot\] Route: /) < r.lines.indexOf(LINES[from]) && r.lines.indexOf(LINES[from]) < at(r, /^=== PHASE.*: Setup ===/)
       && r.result.task_def.stress === true && r.result.provenance.stress === from && report(r).stress_from === from
-      && r.calls.every((c) => c.key === 'director:report' || !('stress_from' in c.ins));
+      && r.calls.every((c) => c.key === 'intake:define' || (c.ins.stress === true && c.ins.stress_from === from));
     const silent = (r) => !said(r).length && !r.calls.some((c) => 'stress_from' in c.ins);
     const shown = (r) => `${JSON.stringify(said(r))}, provenance ${JSON.stringify(r.result.provenance)}, report ${JSON.stringify(report(r).stress_from)}`;
     const FEATURE = { mode: 'feature', task: 't' };
