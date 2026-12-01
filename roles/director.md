@@ -59,8 +59,8 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    was to judge (a `feature`'s with the spec's yes or no on whether it is a cost the user stated), and
    `known_issues.json`, `handoffs.json` and `run_state.json`, every hand-off whole (step 5 there).
    Check that every script
-   the task names by its path (`server_script`, `client_script`, `accuracy_script`,
-   `long_context_script`), one that lies in the run directory too (Spec's fallback
+   the task names by its path (`server_script`, `client_script`, `accuracy_script`),
+   one that lies in the run directory too (Spec's fallback
    client, where the user took it), is still, byte for
    byte, the copy the run's Setup put in `RUN_DIR/scripts/task/` (step 3; `cmp`): a path compares equal
    however the file at it was edited since, and an edited script would measure otherwise than the run
@@ -186,7 +186,7 @@ asked for, the newest daily one or the resumed run's) and `verdict` (`mismatch`,
    `docker exec -e INFERPILOT_RUN_TAG <container> ...`, so the runner can stop them when the run is
    stopped, and check the worktree is visible there at the same path. Every server is started from the
    run's server script: the task's `server_script` (`task_definition.md` §1.1; copy the task's scripts,
-   its `long_context_script` among them, and one that lies in the run
+   one that lies in the run
    directory like any other (Spec's fallback client, where the user took it), to
    `RUN_DIR/scripts/task/` for the
    record, which a run resumed from Verify holds them against, step 1), or InferPilot's template when
@@ -410,8 +410,8 @@ turns down must leave the run as it found it.
 2. `task_definition`: the task definition `RUN_DIR/run.json` recorded, as it is there (`null` when there
    is none). InferPilot holds it against `task_def` for what is measured (the mode, the model, the
    workload, the scripts, `harness`, `apply_prs`, `held_out`, `guards`,
-   `sweep`, `tune`, and the gates
-   the task asked for with the test G3 runs: `long_context`, `stability`, `long_context_script`): a run
+   `sweep`, `tune`, and the gate
+   the task asked for, G3, the workload stress test: `stress`): a run
    that would measure otherwise is a run of its own. A path, like any other string, is compared as
    written, since the run uses it as given: a space at its end is part of a file's name; what the file
    at it holds, Setup held against the run's copy before its smoke (step 1 there). What a

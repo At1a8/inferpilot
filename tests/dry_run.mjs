@@ -1379,22 +1379,31 @@ const scenarios = [
       check(stoppedFor(noBaseline, 'Setup measured a baseline and did not return') && !noBaseline.keys.includes('director:resume'),
         `a resumed Setup that returns the run's baseline without ${what}: ${JSON.stringify(noBaseline.result.phases.at(-1))}`);
     }
-    // G3 and G4 are the task's to ask for, and G3's test the task's own: a resume that leaves one out, or names
-    // another test, would be ready with less measured than the run was to measure.
-    const g3 = { long_context: true, long_context_script: '/s/g3.sh' };
-    const had = (fields) => (ins) => ({ task_definition: { ...ins.task_def, ...fields } });
-    const noG3 = await resumed(had(g3));
-    check(stoppedFor(noG3, '(long_context, long_context_script not as its run.json has them)'),
+    // G3, the workload stress test, is the task's to ask for (stress): a resume that leaves it out would be ready
+    // with less measured than the run was to measure, and one that brings it where the run had none would start a
+    // load of more than two days that the run never asked for.
+    const had = (fields) => (ins) => ({ task_definition: { ...Object.fromEntries(Object.entries(ins.task_def).filter(([k]) => k !== 'stress')), ...fields } });
+    const noG3 = await resumed(had({ stress: true }));
+    check(stoppedFor(noG3, '(stress not as its run.json has them)'),
       `G3, which the run had, left out: ${JSON.stringify(noG3.result.phases.at(-1))}`);
-    const otherG3 = await resumed(had(g3), { long_context: 'true', long_context_script: '/s/other.sh' });
-    check(stoppedFor(otherG3, '(long_context_script not as its run.json has them)'),
-      `G3 on another test than the run's: ${JSON.stringify(otherG3.result.phases.at(-1))}`);
-    const noG4 = await resumed(had({ stability: true }));
-    check(stoppedFor(noG4, '(stability not as its run.json has them)'), `G4, which the run had, left out: ${JSON.stringify(noG4.result.phases.at(-1))}`);
-    const sameGates = await resumed(had({ long_context: true, stability: 'true' }), { ...g3, long_context: 'true', stability: true });
-    const gated = sameGates.calls.find((c) => c.key === 'verify_engineer:verify');
-    check(sameGates.result.status === 'ready_for_review' && gated && gated.ins.long_context === true && gated.ins.stability === true
-      && gated.ins.long_context_script === '/s/g3.sh', `the same gates and the same test go on: ${sameGates.result.status}`);
+    for (const [what, was] of [['had off', { stress: false }], ['did not name', {}]]) {
+      const newG3 = await resumed(had(was), { stress: true });
+      check(stoppedFor(newG3, '(stress not as its run.json has them)'),
+        `G3, which the run ${what}, brought by the resume: ${JSON.stringify(newG3.result.phases.at(-1))}`);
+    }
+    // The word is read as the gate reads it (stressWord), in run.json too: written another way it is the same gate,
+    // and a round of the resumed run owes G3's result as a round of the run did.
+    const withG3 = (gates) => ({ 'verify_engineer:verify': (ins, n) => ({ ...DEFAULTS['verify_engineer:verify'](ins, n), gates }) });
+    const resumedOnG3 = (answers) => run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN, stress: 'TRUE' }, {
+      'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), ...had({ stress: ' True ' })(ins) }), ...answers });
+    const sameGate = await resumedOnG3(withG3({ G0: 'pass', G2: 'pass 0.893 vs 0.895 (1319 q)', G3: G3_PASS }));
+    const gated = sameGate.calls.find((c) => c.key === 'verify_engineer:verify');
+    check(sameGate.result.status === 'ready_for_review' && gated && gated.ins.stress === true,
+      `the same gate goes on, and Verify is given it: ${sameGate.result.status} at ${sameGate.result.stopped_at}`);
+    const unrun = await resumedOnG3(withG3({ G0: 'pass', G2: 'pass 0.893 vs 0.895 (1319 q)', G3: 'not run: not asked' }));
+    check(unrun.result.status === 'blocked' && unrun.result.stopped_at === 'Verify'
+      && unrun.result.phases.some((p) => p.phase === 'Verify' && p.summary.startsWith('stress is on, and the round was accepted without G3\'s result')),
+      `and a round of the resumed run is not accepted without G3's result: ${unrun.result.status} at ${unrun.result.stopped_at}`);
     const workload = { input_len: 8192, output_len: 1024, concurrency: 64 };
     const sameRun = await resumed((ins) => ({ task_definition: { ...ins.task_def, workload: { concurrency: 64, output_len: 1024, input_len: 8192 },
       tune: 'false', apply_prs: '#46329' } }), { workload, client_script: '/s/client.sh', apply_prs: ['#46329'] });
@@ -1407,8 +1416,8 @@ const scenarios = [
     const doc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'resume').replace(/\s+/g, ' ');
     check(doc.includes('the commit the run\'s last Verify round ran on') && doc.includes('may be a revert InferPilot made after Implement'),
       'the head a resume holds the branch to is where the last Verify round began, a kernel revert included');
-    check(doc.includes('and the gates the task asked for with the test G3 runs: `long_context`, `stability`, `long_context_script`'),
-      'the director, who checks the task before its smoke, is told that the gates are held against run.json too');
+    check(doc.includes('and the gate the task asked for, G3, the workload stress test: `stress`'),
+      'the director, who checks the task before its smoke, is told that the gate is held against run.json too');
     const verifyDoc = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'verify_engineer.md'), 'utf8'), 'verify').replace(/\s+/g, ' ');
     const firstRow = '0. Before anything starts, write the round\'s first Run log row in `RUN_DIR/experiment_ledger.md`: the round and the commit it '
       + 'runs on (`git -C <worktree> rev-parse HEAD`, the worktree clean).';
@@ -1420,23 +1429,24 @@ const scenarios = [
       && verifyDoc.includes('The row is there also where this call ends without a result')
       && !verifyDoc.slice(verifyDoc.indexOf('1. Launch the feature build and the baseline')).includes('written before anything starts'),
       'the round is told to write that row before the step that launches anything, not in the step that records its results');
-    // Verify again on the same commit would give G3 the directories of the round that had no result: what that
-    // round wrote there is no part of this one's count.
-    check(verifyDoc.includes('No run writes where an earlier one wrote: where a directory of that name is there already (a later round on the same '
-      + 'commit, or a round that a call without a result left unfinished, which a run resumed from Verify starts again), leave it as it is and '
-      + 'give this run `RUN_DIR/logs/g3_<arm>_c<n>_<run>-2`, and so on, as its `OUT_DIR`')
-      && verifyDoc.includes('what the earlier run wrote would be counted with this run\'s, or stand for what this run did not write'),
+    // Verify again on the same commit would give G3 the directory of the round that had no result: the script
+    // adds to the files it finds, and what that round wrote there would be judged with this one's passes.
+    check(verifyDoc.includes('Each attempt has a directory of its own: where an earlier attempt wrote to `RUN_DIR/logs/g3_<arm>` (a G3 run again on '
+      + 'the fix, or one that a call without a result left unfinished), leave it as it is and give this one `RUN_DIR/logs/g3_<arm>_<n>`, the '
+      + 'first `<n>` from 2 not taken')
+      && verifyDoc.includes('so two attempts in one directory would be judged as one run, across two servers; it starts in no directory an attempt '
+        + 'wrote to (exit 2)'),
       'a G3 run again on a commit writes in no directory an earlier run of it wrote to');
     const report = phaseSection(readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8'), 'report').replace(/\s+/g, ' ');
     check(report.includes('it writes `RUN_DIR/run_report_<n>.md` instead') && report.includes('`run_report.md` stays the report of the run it resumed'),
       'a resume that stopped at Setup leaves the report it resumed from as it was');
   }],
   ['feature: resume_from verify restores the known issues and kernel hand-offs the run had', async () => {
-    const ki = { id: 'KI-009', title: 'G4 collapse on the baseline too' };
+    const ki = { id: 'KI-009', title: 'G3 collapse on the baseline too' };
     const h = { id: 'K-WP1', wp: 'WP1', owner: 'kernel_workflow', status: 'integrated', integrated_wp: 'K-K-WP1', commit: 'c_K', retries: 0 };
     const r = await run({ mode: 'feature', task: 't', resume_from: 'verify', run_dir: RUN }, {
       'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), known_issues: [ki], handoffs: [h] }),
-      'verify_engineer:verify': (ins, n) => (n === 1 ? { all_pass: false, failures: [{ gate: 'G4', failure_class: 'collapse' }] } : { all_pass: true, failures: [] }),
+      'verify_engineer:verify': (ins, n) => (n === 1 ? { all_pass: false, failures: [{ gate: 'G3', failure_class: 'collapse' }] } : { all_pass: true, failures: [] }),
       'investigator:investigate': () => ({ verdict: 'kernel_regression', kernel_handoffs: ['K-WP1'], counterexample: 'bs=1', summary: 'the kernel' }),
     });
     const v = r.calls.find((c) => c.key === 'verify_engineer:verify');
@@ -1836,6 +1846,23 @@ const scenarios = [
     check(!second.keys.includes('intake:define') && ended(second) === 'ready_for_review at PR'
       && eqList(given(second, 'verify_engineer:verify').workload, read.workload) && given(second, 'verify_engineer:verify').task === read.task,
       `the run started from it reads no request, and is held to run.json as the task the run validated: ${ended(second)}, ${second.keys.slice(0, 3)}`);
+    // The gate the task asked for (stress) is part of the task the run validated: the rerun carries it, and the run
+    // started from it is held to it. Its Verify is given the gate, and owes G3's result as the run's own did.
+    const loaded = { mode: 'feature', task: 't', stress: ' True ', client_script: '/s/client.sh' };
+    const stressed = await run(loaded, unfinished);
+    const sr = stressed.result.next.rerun_with || {};
+    check(ended(stressed) === 'blocked at Verify' && sr.resume_from === 'verify' && sr.stress === true && stressed.result.task_def.stress === true,
+      `the rerun of a run with G3 on carries the gate, as the word the run recorded: ${ended(stressed)}, stress ${JSON.stringify(sr.stress)}`);
+    const itsRun = { 'director:resume': (ins) => ({ ...DEFAULTS['director:resume'](ins), task_definition: stressed.result.task_def }) };
+    const g3Round = { 'verify_engineer:verify': (ins, n) => ({ ...DEFAULTS['verify_engineer:verify'](ins, n),
+      gates: { G0: 'pass', G2: 'pass 0.893 vs 0.895 (1319 q)', G3: G3_PASS } }) };
+    const onG3 = await run(asRunner(loaded, sr), { ...itsRun, ...g3Round });
+    check(ended(onG3) === 'ready_for_review at PR' && given(onG3, 'verify_engineer:verify').stress === true,
+      `the run started from it goes on with the gate: ${ended(onG3)}, ${JSON.stringify(onG3.result.phases.at(-1))}`);
+    const dropped = await run({ ...asRunner(loaded, sr), stress: false }, { ...itsRun, ...g3Round });
+    check(ended(dropped) === 'blocked at Setup' && !dropped.keys.includes('verify_engineer:verify')
+      && dropped.result.phases.some((p) => p.phase === 'Setup' && p.summary.includes('(stress not as its run.json has them)')),
+      `and with the gate turned off since, it is no run of that task: ${ended(dropped)}, ${JSON.stringify(dropped.result.phases.at(-1))}`);
     // A resumed run goes on with the goal its run had, none where it had none. Where its own Verify has no result
     // either, a goal an earlier answer named does not come back with the answers: it is cleared there too. Answers
     // given as a JSON string are carried whole, so that the others are not lost with it.
@@ -2118,11 +2145,11 @@ const scenarios = [
       `and is told that it is one: ${stoppedReport && JSON.stringify([stoppedReport.ins.resume_run_dir, stoppedReport.ins.stopped_at])}`);
     // A script edited in place keeps its path, so the settings compare equal: Setup holds each against the copy
     // the run kept, before its smoke, and renders nothing again from a harness file that may have changed too.
-    check(doc.includes('Check that every script the task names by its path (`server_script`, `client_script`, `accuracy_script`, '
-      + '`long_context_script`), one that lies in the run directory too (Spec\'s fallback client, where the user took it), '
+    check(doc.includes('Check that every script the task names by its path (`server_script`, `client_script`, `accuracy_script`), '
+      + 'one that lies in the run directory too (Spec\'s fallback client, where the user took it), '
       + 'is still, byte for byte, the copy the run\'s Setup put in `RUN_DIR/scripts/task/`')
       && doc.includes('A script with no copy there fails the check as well')
-      && doc.includes('copy the task\'s scripts, its `long_context_script` among them, and one that lies in the run directory '
+      && doc.includes('copy the task\'s scripts, one that lies in the run directory '
         + 'like any other (Spec\'s fallback client, where the user took it), to `RUN_DIR/scripts/task/` for the record, '
         + 'which a run resumed from Verify holds them against')
       && doc.includes('what the file at it holds, Setup held against the run\'s copy before its smoke'),

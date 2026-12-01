@@ -1247,12 +1247,12 @@ const RESUMED = S({
   notes: str,
 }, ['head_ok', 'verified_work_packages', 'known_issues', 'handoffs', 'run_state', 'task_definition', 'perf_required', 'perf_claim',
   'perf_cost', 'design_auto_approved']);
-// What a resumed run must measure as the run it resumes did, the gates its task asked for (G3, G4) and the
-// test G3 runs among them; the machine, the task's wording and the operator settings may differ. GIVEN holds
+// What a resumed run must measure as the run it resumes did, the gate its task asked for (G3, the workload
+// stress test) among it; the machine, the task's wording and the operator settings may differ. GIVEN holds
 // them as Setup is given them and records them in run.json: Setup's rendered scripts replace a template's
 // in C later.
 const MEASURED = ['mode', 'model_path', 'workload', 'server_script', 'client_script', 'accuracy_script',
-  'harness', 'apply_prs', 'held_out', 'guards', 'sweep', 'tune', 'long_context', 'stability', 'long_context_script'];
+  'harness', 'apply_prs', 'held_out', 'guards', 'sweep', 'tune', 'stress'];
 const GIVEN = Object.fromEntries(MEASURED.map((k) => [k, k in C ? C[k] : A[k]]));
 // The task and the goal are no part of that: a run resumed from Verify goes on with the run's own, as run.json
 // has them, whatever it was given. The goal names data sets and guard workloads the run's Verify and Performance
@@ -1341,10 +1341,10 @@ function harnessLines(v) {
   const lines = Object.keys(h).sort().map((k) => [k, line(h[k])]);
   return lines.length ? lines : '';
 }
-// What a field of its own means is read as the workflow reads it: a flag is on or off (on), `apply_prs` is a
-// list also where one PR is given alone, and a script given as InferPilot's template is that one word however
-// it was written (isTemplate), and no path.
-const FLAGS = ['held_out', 'guards', 'sweep', 'tune', 'long_context', 'stability'];
+// What a field of its own means is read as the workflow reads it: a flag is on or off (on), and the gate's by
+// the one reading it has everywhere (stressWord); `apply_prs` is a list also where one PR is given alone, and a
+// script given as InferPilot's template is that one word however it was written (isTemplate), and no path.
+const FLAGS = ['held_out', 'guards', 'sweep', 'tune'];
 const TEMPLATED = ['server_script', 'client_script', 'accuracy_script'];
 const listOf = (v) => {
   const l = plain(v);
@@ -1352,8 +1352,9 @@ const listOf = (v) => {
 };
 const canon = (v, key = '') => JSON.stringify(key === 'harness' ? harnessLines(v)
   : FLAGS.includes(key) ? on(v)
-    : key === 'apply_prs' ? listOf(v)
-      : TEMPLATED.includes(key) && isTemplate(v) ? TEMPLATE : plain(v));
+    : key === 'stress' ? stressWord(v) === true
+      : key === 'apply_prs' ? listOf(v)
+        : TEMPLATED.includes(key) && isTemplate(v) ? TEMPLATE : plain(v));
 const REPORT = S({ report_path: str, summary: str }, ['report_path']);
 // A scan's report always says how its daily report went out: empty strings when it did not.
 const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_report_action: str },

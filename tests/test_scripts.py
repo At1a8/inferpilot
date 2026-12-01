@@ -3394,7 +3394,7 @@ class StabilityTest(unittest.TestCase):
         self.assertEqual([s["pass"] for s in self.samples()], [1])
 
     def test_a_directory_an_earlier_run_wrote_to_is_refused(self):
-        """Its lines are added to the files that are there and its passes counted from 1: a G4 started again
+        """Its lines are added to the files that are there and its passes counted from 1: a G3 started again
         where one was left unfinished would be read with it, as one run against two servers."""
         first = self.run_script(str(self.client), HOURS="0")
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -3410,7 +3410,7 @@ class StabilityTest(unittest.TestCase):
         self.assertEqual(cut.returncode, 2, cut.stderr)
         self.assertIn("holds an earlier run's stability.log", cut.stderr)
         self.assertEqual((self.out / "passes").read_text().strip(), "1", "the client ran in the earlier run's directory")
-        fresh = self.tmp / "logs" / "g4_feature_2"
+        fresh = self.tmp / "logs" / "g3_feature_2"
         r = self.run_script(str(self.client), HOURS="0", OUT_DIR=str(fresh))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([json.loads(line)["pass"] for line in (fresh / "stability.jsonl").read_text().splitlines()], [1])
