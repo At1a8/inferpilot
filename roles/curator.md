@@ -30,27 +30,31 @@ scan's model support dashboard.
    (`RUN_DIR/review.md`) goes into `reward_hacks.md` with the next id: the hack, its tell, the check
    that killed it, and the run that found it.
    **Model support dashboard:** after a scan, `python3 <inferpilot_dir>/scripts/model_support.py save
-   --state <model_support_path>` writes what the scan found into the repository's table, the file
+   --state <model_support_path>` writes the scan's dashboard into the repository's table, the file
    every scan starts from (`model_support.md` §4, step 6; the command prints which file, as `store`):
    merged, it is where the scans after it start. Run it when the scan's dashboard is there, and change
-   no cell yourself. It prints what it did. `saved` false: no cell differs, and it left the table
-   alone. `unconfirmed`: cells it left as the table has them, since their pull request merged and no
-   reader confirmed on main what that was taken to mean. `undecided`, `dropped`: the leads no reader
-   decided, and how many more the scan listed than a dashboard keeps: with either, the table keeps
-   the time it was read at. In the description, give the cells that changed as `python3
-   <inferpilot_dir>/scripts/model_support.py render --state <model_support_path>` prints them under
-   *Progress since* (the rows with *Was*, *Now* and *Evidence*): copy those rows as they are, since
-   their links and numbers are written so that GitHub takes none of them for a reference of this
-   repository or a mention upstream; and say what `unconfirmed`, `undecided` and `dropped` give.
-   Exit 1: it says why, most often that the table is not the one the scan started from; leave the
-   file as it is and say so in `notes`.
-   When step 6 ends without a pull request, whatever the reason, put the table back as the checkout
-   had it: `git -C <inferpilot_dir> checkout -- <store>`, the file the command printed as `store`. A
-   scan starts from the table as main has it, in this container as in any other; what this scan
-   found is in `RUN_DIR/knowledge.patch` where step 6 saved one, and the next scan finds it again.
-   Where step 6 ends with exit 4 and names that file, the table on main is no longer the one this
-   checkout has: put it back in the same way, run step 6 once more for your other changes, and say
-   in `notes` that the InferPilot checkout is behind main.
+   no cell yourself. Only a scan that read everything gives a table.
+   - `saved` false: it wrote nothing, and `why` says why (no cell differs, a lead is undecided, a
+     merge is not confirmed on main, GitHub or the checkout was not read whole). Give it in `notes`.
+   - `saved` true: in the description, give the cells that changed as `python3
+     <inferpilot_dir>/scripts/model_support.py render --state <model_support_path>` prints them under
+     *Progress since* (the rows with *Was*, *Now* and *Evidence*): copy those rows as they are, since
+     their links and numbers are written so that GitHub takes none of them for a reference of this
+     repository or a mention upstream. Name the cells of `time_kept_for` where it has any: for them
+     the table keeps the time it was read at, and the next scan lists their leads.
+   - Exit 1: it says why (the table is not the one the scan started from, or it has changes that are
+     not committed). Leave the file as it is, and say so in `notes`.
+   - Where `saved` was true and step 6 then ends without a pull request, put the table back as the
+     checkout's commit has it, which is what it was before the command wrote it: `git -C
+     <inferpilot_dir> checkout HEAD -- <store>`. What the scan found is in `RUN_DIR/knowledge.patch`
+     where step 6 saved one, and the next scan finds it again. Put back no table that the command
+     did not write.
+   - Where step 6 ends with exit 4 and names that file, main has another table than this checkout
+     (the checkout is behind main, or the table moved during the scan): put the table back in the
+     same way, and run step 6 once more for your other changes. Where that run has nothing to
+     propose (`action: none`), rename the patch the first one saved to
+     `RUN_DIR/knowledge.patch.earlier` and return no `patch_path`: that patch holds the table alone,
+     and no longer applies. Say in `notes` that the InferPilot checkout is to update.
 4. **Method:** at most a few lessons that generalize, each added to the method document it belongs to.
    **Framework skills:** when a scan's `RUN_DIR/skills.json` reports drift, update
    `knowledge/frameworks/<framework>/skills.md`: drop a skill the framework removed; map a new one to a

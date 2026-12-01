@@ -23,7 +23,10 @@ own. --dry-run writes no patch; a change that is refused, or that no patch can b
 knowledge.patch, which lacks its edits, to knowledge.patch.earlier. It outlives the task's container only
 where RUN_DIR does, on a host mount (an exp_root outside the container). A patch that makes a symbolic link
 or holds a binary file or text that is not UTF-8 is refused, and so is one that edits known_issues.md when
-neither it nor the checkout has the file it was made against (exit 4). Runs started from the same main give
+neither it nor the checkout has the file it was made against (exit 4), and one that changes the model support
+dashboard's table (knowledge/model_support.json) when main has another table than the one it was made against
+(exit 4): a scan's table says up to when everything was read, which holds for that table alone. Runs started
+from the same main give
 their new known issues the same next KI- number: a number main has taken since is replaced, in the entry
 and in every line the patch adds, by the next free one on main, and the pull request says which
 ("renumbered"); a file of the run named after the issue (spinoff/KI-007.md) keeps its name. New entries
@@ -54,6 +57,7 @@ INFERPILOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKER = "<!-- inferpilot:knowledge -->"
 AUTHOR = ["-c", "user.name=InferPilot curator", "-c", "user.email=inferpilot-curator@users.noreply.github.com"]
 KNOWN = "knowledge/known_issues.md"
+TABLE = "knowledge/model_support.json"  # the model support dashboard's table (scripts/model_support.py)
 KI_HEADING = re.compile(r"^## (KI-(\d+))\b", re.M)
 KI_REF = re.compile(r"\bKI-\d+\b")
 # What a known issue is written together with: a path, a file's name, a list of issues.
@@ -358,6 +362,13 @@ def commit_branch(inferpilot: str, branch: str, diff: str, title: str, run: str,
     pre, main_known = preimage(inferpilot, diff, KNOWN), git(inferpilot, "show", "origin/main:" + KNOWN, check=False)
     diff, mapping = renumber(diff, pre, main_known)
     files = patched(diff)
+    # The dashboard's table says up to when everything was read, for the rows and columns its scan started from: a
+    # change to it stands on the table it was made against, and on no other. Git would merge the two wherever they
+    # changed other lines, and the time would then cover rows that no scan has read.
+    if TABLE in files and git(inferpilot, "rev-parse", "-q", "--verify", "origin/main:" + TABLE, check=False).strip() != preimage_sha(diff, TABLE):
+        raise RuntimeError("git apply: %s: main has another table than the one this change was made against (the checkout "
+                           "it was made in is behind main, or main's table moved meanwhile); the next scan of an "
+                           "up-to-date checkout gives its table" % TABLE)
     # Without the file the patch was made against, an entry that main changed as well cannot be told from
     # one only the patch changed, and git would apply both edits without a word.
     if KNOWN in files and not pre and preimage_sha(diff, KNOWN) and main_known:

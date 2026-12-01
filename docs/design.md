@@ -63,8 +63,9 @@ Where that stands, from sglang's history and issues (October 2026):
 scan also makes the model support dashboard (`scripts/model_support.py`,
 `knowledge/model_support.md`): which sglang features each roadmap model supports, each feature on its
 own, on NVIDIA and on AMD, as main and its pull requests show. Its scan log carries the dashboard
-with what differs from the repository's table, and its curator proposes that for the table, which
-moves when a human merges the pull request. A scan looks at the community as it is: it starts from
+with what differs from the repository's table, and where the scan read everything its curator
+proposes it as the table, which moves when a human merges the pull request. A scan looks at the
+community as it is: it starts from
 nothing an earlier scan left but what was merged, and says in its log what it could not collect.
 
 ## 4. Modules → InferPilot

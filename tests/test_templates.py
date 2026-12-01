@@ -191,8 +191,10 @@ class ScanTemplatesTest(unittest.TestCase):
             self.assertTrue(all(s == "model_support.py save --state <model_support_path>" for s in saves), "roles/%s.md: %s" % (role, saves))
         # A table that was written and not proposed is put back: a scan starts from the table as main has it.
         curator = " ".join((ROOT / "roles" / "curator.md").read_text(encoding="utf-8").split())
-        self.assertIn("When step 6 ends without a pull request, whatever the reason, put the table back as the checkout had it: "
-                      "`git -C <inferpilot_dir> checkout -- <store>`", curator)
+        self.assertIn("Where `saved` was true and step 6 then ends without a pull request, put the table back as the checkout's "
+                      "commit has it, which is what it was before the command wrote it: `git -C <inferpilot_dir> checkout HEAD -- "
+                      "<store>`", curator)
+        self.assertIn("Put back no table that the command did not write.", curator)
         scout = " ".join((ROOT / "roles" / "scout.md").read_text(encoding="utf-8").split())
         dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
         self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/scan_log.md", dispatcher)
