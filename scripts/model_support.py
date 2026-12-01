@@ -21,7 +21,7 @@ whose startup checks changed; the pull requests a cell cites as merged that a co
 in another repository, when main pins another commit of it; and the leads a report given with --previous carries,
 which its scan did not decide. Without --repo-dir it reads GitHub only. Where GitHub or the checkout cannot be read
 for all of it, the cells keep the states they had, the dashboard says so, and refresh ends with exit 4 after writing
-what it has: a scan ends there with that error, and writes no scan log on a dashboard that was not read whole.
+what it has: the dashboard says what it could not read, and a scan's log carries it so.
 --no-github reads no pull request on purpose, and ends with exit 0.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
@@ -1666,7 +1666,7 @@ def main(argv=None) -> int:
             print(worklist(dash, state))
             # Read whole: GitHub for every pull request the dashboard cites and for those opened since, and the
             # checkout, where one was given, for the commits merged since. The time each was read moves on only then
-            # (refresh, find_leads). A dashboard that was not is written with what it has, and is not a scan's.
+            # (refresh, find_leads). A dashboard that was not is written with what it has, and says what it lacks.
             at = dash.as_of.get("at")
             if not a.no_github and (dash.as_of.get("pulls") != at or (a.repo_dir and dash.as_of.get("commits_at") != at)):
                 print("model_support: NOT COMPLETE: %s could not be read for all the dashboard needs; what it has is in %s. %s"

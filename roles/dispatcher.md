@@ -26,9 +26,14 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`.
    (GPU hours as §6 defines them: the wall hours the task holds its GPUs).
 4. Model support dashboard (`knowledge/model_support.md`): the scout left it at `model_support_path`
    (`RUN_DIR/model_support.json`), made in this scan from the repository's table, its pull requests'
-   states read and its leads decided. Change no cell of it. It is there whenever you are called: a
-   scan that could not make it ends before Dispatch. `scout_notes` is what the scout said of its
-   collection; what a reader of the scan log should know of it goes into the log's Notes.
+   states read and its leads decided. Change no cell of it. When the file is not there, make it
+   without the code: `python3 <inferpilot_dir>/scripts/model_support.py refresh --out
+   RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to
+   the next scan (with `--no-github`, when that fails as well, it is the repository's table as it
+   is); say so in the log's Notes. `scout_notes` is what the scout said of its collection: a step
+   that did not end well, what a source could not read, why it left no dashboard. What a reader of
+   the scan log should know of it goes into the log's Notes, and a section whose source was not
+   scanned, or could not be read, says so rather than look empty.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not

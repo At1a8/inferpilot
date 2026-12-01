@@ -7,9 +7,9 @@ Read: `knowledge/dispatch.md`, `knowledge/issue_triage.md` §1, `knowledge/ci_tr
 
 ## PHASE=collect (scan)
 
-Inputs: `sources` (`ci`, `issues` and `upstream`, which every scan collects, and `hardware`, `perf`
-where the caller added them), `framework_dir`, `upstream_repos` (more repositories to follow
-upstream, e.g. `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`).
+Inputs: `sources` (any of `ci`, `issues`, `upstream`, which a scan covers by default, and `hardware`,
+`perf` on request), `framework_dir`, `upstream_repos` (more repositories to follow upstream, e.g.
+`[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`).
 
 Every scan is a scan of its own, and looks at the community as it is now. It scans whatever was
 scanned before, an hour ago or on this very day, here or in another container: it asks nobody
@@ -19,24 +19,23 @@ among the issues of InferPilot's repository, it takes no window of time from its
 marks nothing as new or as seen before. The same scan gives the same log in any container, and
 every scan's log is shared as an issue of its own.
 
-**All of it, or no scan log.** What a scan sets out to collect, it collects. Run each command that
-collects once (the fetch of step 2, every script of step 3 with the clone or fetch of each of
-`upstream_repos`, and `refresh` in step 4). A step ends well with exit 0 and in no other way,
-whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub gave a part of a
-search or of a run's jobs, or a failing job's log or a tracker's state could not be read (a log
-needs `GITHUB_TOKEN`), and `model_support.py refresh` with exit 4 where it could not read all the
-dashboard needs. When a step fails, do not run it again and collect no further: `failed` names the
-step, its exit code and the last line it wrote on stderr, `collected` names the steps that did end
-well, and you do step 6 and return. The run ends there with that error. Nothing is written from a
-part of what the scan set out to read, and nothing is passed over in silence.
+**A step that fails does not stop the scan.** Run each command that collects once (the fetch of
+step 2, every script of step 3 with the clone or fetch of each of `upstream_repos`, and `refresh` in
+step 4). A step ends well with exit 0. `scan_issues.py` and `scan_ci.py` end with exit 4 where
+GitHub gave a part of a search or of a run's jobs, or a failing job's log or a tracker's state could
+not be read (a log needs `GITHUB_TOKEN`): they write what they read all the same, and `incomplete`
+in their JSON lists what is missing. `model_support.py refresh` ends with exit 4 where it could not
+read all the dashboard needs, and writes what it has. Do not run a step again: go on with what there
+is, and say in `notes` which step did not end well and what it said. The dispatcher writes that into
+the scan log's Notes, so that a reader knows what the log could not see.
 
 1. Choose `RUN_DIR=<exp_root>/scan_<time>`, `<time>` from one reading of the clock, `date -u
    +%Y%m%d-%H%M%SZ` (UTC): when the scan started, which its log is titled with. Take the machine
    first — one InferPilot task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire
    --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another
    task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`,
-   `collected: []`, with the holder in `notes`. Otherwise create `RUN_DIR`, and record the image the
-   scan runs on, which the log names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
+   with the holder in `notes`. Otherwise create `RUN_DIR`, and record the image the scan runs on,
+   which the log names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
    <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A
    scan reads code and GitHub, so an older image does not stop it.
 2. **Current main** (step `main`). Read the framework as it is upstream now, not as `framework_dir`
@@ -46,8 +45,7 @@ part of what the scan set out to read, and nothing is passed over in silence.
    <framework_dir> worktree add --detach RUN_DIR/main origin/main` (a second or two, about 0.2 GB).
    Below, `<main>` is `RUN_DIR/main`; a `ref` that names a file and line gives its path in the
    repository and the commit (`<path>:<line>@<sha>`).
-3. Per source, run its script and keep its JSON under `RUN_DIR`. `collected` names each source whose
-   step ended well, by its name here (`ci`, `issues`, ...).
+3. Per source in `sources`, run its script and keep its JSON under `RUN_DIR`:
    - `ci`: `python3 <inferpilot_dir>/scripts/scan_ci.py --out RUN_DIR/ci.json --md RUN_DIR/ci.md` — the AMD CI
      on main from its own runs and their logs (each failing job, since when, last passed, failed tests,
      first errors), and the Failure Trackers, which can be days behind main.
@@ -59,7 +57,7 @@ part of what the scan set out to read, and nothing is passed over in silence.
      PRs, CUDA-first features and new CUDA-only gates. For each of `upstream_repos`, keep a blobless
      clone at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>` when missing, else
      `git fetch origin`), check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json`
-     the same way. `upstream` is collected when the framework's scan and each of these ended well.
+     the same way.
    - `hardware`: `python3 <inferpilot_dir>/scripts/audit_platform_gates.py <main>/python --out RUN_DIR/gates.json`
      — gates a new architecture (e.g. gfx1250) must be re-checked against.
    - `perf`: `python3 <inferpilot_dir>/scripts/audit_host_syncs.py <attention backends and model runner under <main>> --out RUN_DIR/syncs.json`
@@ -77,8 +75,7 @@ part of what the scan set out to read, and nothing is passed over in silence.
    leads it leaves to you (`L1`, `L2`, ...): pull requests opened and commits merged since the table
    was read whose title names a model and a feature of a cell that is not supported yet, startup
    checks that changed, a pull request a cell cites as merged that main has reverted since, and
-   another commit of the monokernel's plugin than main pinned then. `dashboard` is collected when
-   `refresh` ended with exit 0.
+   another commit of the monokernel's plugin than main pinned then.
    - Decide each lead by `model_support.md` §3, in the order listed, which puts the AMD rows first:
      read the pull request (`https://api.github.com/repos/<repo>/pulls/<n>` and its `/files`, with
      `GITHUB_TOKEN`) or the commit (`git -C <main> show --stat <sha>`), then in `<main>` the startup
@@ -113,6 +110,8 @@ part of what the scan set out to read, and nothing is passed over in silence.
      there are more than a scan has time for (about 20).
    - Change no cell without evidence you can name, and none by editing the file. Run nothing on a GPU
      for it: a cell says what the code and its pull requests show.
+   - When `refresh` writes no file, say why in `notes`, which the dispatcher is given: it then makes
+     the dashboard without `<main>`.
 5. Merge into `RUN_DIR/candidates.json`: one entry per candidate with `source`, `ref` (PR, issue,
    cluster, file:line), `title`, `evidence`; an issue found by its body (`found_in: body`) has its
    `gpu_lines` in `evidence`, the only sign of AMD the dispatcher gets.
@@ -123,7 +122,5 @@ Return:
 ```json
 {"lock": "acquired | busy", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
- "collected": ["<each step that ended well: ci, issues, upstream, dashboard, and hardware, perf where asked>"],
- "failed": "<the step that failed, its exit code and the last line it wrote on stderr, or empty>",
- "notes": "<what the scan log's Notes should say of the collection, or empty>"}
+ "notes": "<what failed or was left out, or empty>"}
 ```

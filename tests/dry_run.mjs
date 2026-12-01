@@ -1328,7 +1328,7 @@ const scenarios = [
       check(r.result.run_dir === '' && r.result.phases[0].summary.includes('release --force'), `${mode}: the holder is reported`);
     }
     const scan = await run({ mode: 'scan' }, {
-      'scout:collect': () => ({ lock: 'busy', run_dir: '', candidates_path: '', collected: [], notes: 'held by /x/exp/issue_41299' }),
+      'scout:collect': () => ({ lock: 'busy', run_dir: '', candidates_path: '', notes: 'held by /x/exp/issue_41299' }),
     });
     check(scan.result.status === 'busy' && eqList(scan.keys, ['scout:collect']), `scan: ${scan.result.status}`);
     const setup = (await run({ mode: 'issue', task: 'i' })).calls.find((c) => c.key === 'director:setup');
@@ -5505,10 +5505,10 @@ const scenarios = [
     }
     // What the scout says of its collection reaches the dispatcher.
     const scoutOf = (more) => ({ 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`,
-      counts: { ci: 1 }, collected: ['ci', 'issues', 'upstream', 'dashboard'], ...more }) });
-    const noted = await run({ mode: 'scan', framework_dir: '' }, scoutOf({ notes: ' two leads were left undecided ' }));
+      counts: { ci: 1 }, ...more }) });
+    const noted = await run({ mode: 'scan', framework_dir: '' }, scoutOf({ notes: ' refresh failed: main could not be checked out ' }));
     const given = noted.calls.find((c) => c.key === 'dispatcher:dispatch').ins;
-    check(given.scout_notes === 'two leads were left undecided', `the dispatcher is told what the scout said: ${JSON.stringify(given.scout_notes)}`);
+    check(given.scout_notes === 'refresh failed: main could not be checked out', `the dispatcher is told what the scout said: ${JSON.stringify(given.scout_notes)}`);
     const silent = (await run({ mode: 'scan', framework_dir: '' }, scoutOf({}))).calls.find((c) => c.key === 'dispatcher:dispatch').ins;
     check(!silent.scout_notes, `a scout that said nothing: no notes: ${JSON.stringify(silent.scout_notes)}`);
     // A scan whose Dispatch failed still has the dashboard the scout made: the report is told.

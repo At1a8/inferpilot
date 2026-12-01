@@ -75,7 +75,7 @@ InferPilot 以 root 身份运行在 ROCm 容器里：Claude Code、InferPilot、
 - 你能使用的 Docker（用户在 `docker` 组里，或者有 sudo），以及 git、curl 和 python3。
 - 能访问 claude.ai、github.com 和 Docker Hub；每个 sglang 镜像约需 45 GB 磁盘。
 - 一个 AMD LLM 网关 key（`LLM_GATEWAY_KEY`）、Anthropic API key 或其他网关；都没有时，用 Claude 订阅。
-- 一个 GitHub token（`GITHUB_TOKEN`），强烈建议准备，scan 则必须有：scan 和 issue 运行要通过 GitHub API 读取数据；它能写 InferPilot 自己的仓库时，curator 的 PR 和 scan log 也用它提交到那里。
+- 一个 GitHub token（`GITHUB_TOKEN`），强烈建议准备：scan 和 issue 运行要通过 GitHub API 读取数据；它能写 InferPilot 自己的仓库时，curator 的 PR 和 scan log 也用它提交到那里。
 - 模型权重放在会挂载进容器的目录里（`/data`、`/mnt`、`/kmd2` 等；其他目录用 `EXTRA_MOUNTS` 加上）：InferPilot 从不下载权重。
 
 ### 1. 保存 key（宿主机）
@@ -88,7 +88,7 @@ InferPilot 以 root 身份运行在 ROCm 容器里：Claude Code、InferPilot、
 宿主机上不需要 Claude Code：第 3 步会把它装在容器里。运行这两行之前，先把 `<your AMD LLM gateway key>` 和 `<your GitHub token>` 换成你自己的值：每一行都只在 `~/.inferpilot_env` 里还没有这个 key 时才写入，所以以后要换 key，直接编辑这个文件。`~/.inferpilot_env` 把 key 保存在宿主机上，只有你能读取；run_docker.sh 会把它以只读方式挂进它启动的每个容器，所以要在启动容器之前创建它（没有它就启动的容器，可以在自己的 `/root/.inferpilot_env` 里放一份）。
 
 - **LLM key（必填）。** 写的是 AMD LLM 网关 key 时，第 3 步会让 Claude Code 走这个网关（`https://llm-api.amd.com/Unified`，key 放在 `Ocp-Apim-Subscription-Key` 请求头里），网关按 Claude 模型的常用名字提供服务。不在 AMD 内部时，改写成 `export ANTHROPIC_API_KEY=sk-ant-...`，或者其他网关（`ANTHROPIC_BASE_URL` 加上 `ANTHROPIC_AUTH_TOKEN` 或 `ANTHROPIC_CUSTOM_HEADERS`）。用 Claude 订阅时，在任何有 Claude Code 和浏览器的地方运行 `claude setup-token`，写入 `export CLAUDE_CODE_OAUTH_TOKEN=<token>`；或者不写 key，在每个新容器首次启动时登录（第 4 步）。
-- **GitHub token（强烈建议）。** InferPilot 在 GitHub 上的所有操作都只用这一个 token：`GITHUB_TOKEN`。scan 和 issue 运行要通过 GitHub API 读取 issue、PR 和 CI 跟踪记录：没有 token 时，GitHub 对每个 IP 地址每小时只允许 60 次请求、每分钟 10 次搜索，同一出口 IP 下的所有人共用这个额度，issue 运行会非常慢；有 token 时每小时 5000 次。scan 必须有它：CI job 的日志 GitHub 只给带 token 的请求，而 scan 读不全它要读的东西时会以这个错误结束，不写 scan log。它还会往 InferPilot 自己的仓库写东西，而且只写这一个仓库：curator 的知识更新，即从 `inferpilot/knowledge/<run>` 分支向 main 提一个 PR，由你审阅合并；以及 scan log，作为一个 issue。容器里的每个 agent 都能读到 `~/.inferpilot_env` 里的内容，所以不要给这个 token 更多权限：在 github.com 上进入 Settings → Developer settings → Personal access tokens → Fine-grained tokens，*Only select repositories* 选 `At1a8/inferpilot`，*Repository permissions* 里 *Contents*、*Pull requests* 和 *Issues* 都选 *Read and write*（每个 fine-grained token 都还能读取所有公开仓库，包括 sglang），也不要把你日常用来 push 的 token 放进去。InferPilot 只 push `inferpilot/` 开头的分支；在 GitHub 上给 main 开分支保护（要求通过 PR 合并），这个 token 就也改不了 main。不能往那里写的 token（比如只读的）照样能用来 scan：知识更新会留在容器的 checkout 里，报告会给出提交它们的命令；scan log 则是一个由你来分享的文件。
+- **GitHub token（强烈建议）。** InferPilot 在 GitHub 上的所有操作都只用这一个 token：`GITHUB_TOKEN`。scan 和 issue 运行要通过 GitHub API 读取 issue、PR 和 CI 跟踪记录：没有 token 时，GitHub 对每个 IP 地址每小时只允许 60 次请求、每分钟 10 次搜索，同一出口 IP 下的所有人共用这个额度，扫描会非常慢，而且只能读到一部分；有 token 时每小时 5000 次。CI job 的日志 GitHub 只给带 token 的请求：没有 token 时，scan log 里会写明没能读到它们。它还会往 InferPilot 自己的仓库写东西，而且只写这一个仓库：curator 的知识更新，即从 `inferpilot/knowledge/<run>` 分支向 main 提一个 PR，由你审阅合并；以及 scan log，作为一个 issue。容器里的每个 agent 都能读到 `~/.inferpilot_env` 里的内容，所以不要给这个 token 更多权限：在 github.com 上进入 Settings → Developer settings → Personal access tokens → Fine-grained tokens，*Only select repositories* 选 `At1a8/inferpilot`，*Repository permissions* 里 *Contents*、*Pull requests* 和 *Issues* 都选 *Read and write*（每个 fine-grained token 都还能读取所有公开仓库，包括 sglang），也不要把你日常用来 push 的 token 放进去。InferPilot 只 push `inferpilot/` 开头的分支；在 GitHub 上给 main 开分支保护（要求通过 PR 合并），这个 token 就也改不了 main。不能往那里写的 token（比如只读的）照样能用来 scan：知识更新会留在容器的 checkout 里，报告会给出提交它们的命令；scan log 则是一个由你来分享的文件。
 - **Git 身份（建议设置）。** 容器里没有你的 home，也就没有你的 git 配置：InferPilot 在那里的提交作者会是 `root@<本机主机名>`。加上 `export INFERPILOT_GIT_NAME="<你的名字>"` 和 `export INFERPILOT_GIT_EMAIL=<你的邮箱>`，第 3 步会把它们设给 root。
 
 ### 2. 启动容器（宿主机）
@@ -190,7 +190,7 @@ cd /workspace/inferpilot && IS_SANDBOX=1 claude --dangerously-skip-permissions
 use /workspace/inferpilot/inferpilot.js with mode=scan, inferpilot_dir=/workspace/inferpilot
 ```
 
-scan 不改任何代码。它写出一份 scan log，说的是框架现在的状态：main 上的 AMD CI（每个失败的 job、从何时开始失败、日志里说了什么）、按 P0、P1、P2 分好的开放 AMD 用户 issue，以及最近 7 天里 AMD 需要跟进的上游改动。它把其中的任务排好序写进 `exp/scan_<time>/task_queue.md`，每项附可以启动它的任务定义（同一档里工作量小的在前；占用 GPU 6 小时及以上的标为 long，不按队列顺序，单独给它一台机器和足够的时间），并把去掉本机信息的 scan log 写进 `exp/scan_<time>/scan_log.md`，并用 `GITHUB_TOKEN` 作为 issue 分享到 InferPilot 仓库（第 1 步；token 不能往那里写时，这个文件由你来分享）。每次 scan 都是独立的一次扫描：不管之前扫过什么（一小时前，或者在别的容器里），它都照常扫，不为此问你任何问题，也不从以前的 scan 留下的任何东西开始，不管是这个容器里的，还是已经分享的 scan log。它不带时间窗口，也不和以前的 scan log 比较：它说的是扫描那一刻社区的状态，所以对同一个状态每次 scan 的说法都一样，每次 scan 的 log 都是单独的一个 issue。它要采集的内容要么全部采到，要么不写 scan log：某一步失败（GitHub 连不上、搜索只返回了一部分）不会重跑，scan 以错误结束并给出原因。`sources` 可以在每次 scan 都采集的内容之外加上 `hardware` 或 `perf`，`upstream_repos` 可以加上要跟进的其他仓库，比如 vLLM。
+scan 不改任何代码。它写出一份 scan log，说的是框架现在的状态：main 上的 AMD CI（每个失败的 job、从何时开始失败、日志里说了什么）、按 P0、P1、P2 分好的开放 AMD 用户 issue，以及最近 7 天里 AMD 需要跟进的上游改动。它把其中的任务排好序写进 `exp/scan_<time>/task_queue.md`，每项附可以启动它的任务定义（同一档里工作量小的在前；占用 GPU 6 小时及以上的标为 long，不按队列顺序，单独给它一台机器和足够的时间），并把去掉本机信息的 scan log 写进 `exp/scan_<time>/scan_log.md`，并用 `GITHUB_TOKEN` 作为 issue 分享到 InferPilot 仓库（第 1 步；token 不能往那里写时，这个文件由你来分享）。每次 scan 都是独立的一次扫描：不管之前扫过什么（一小时前，或者在别的容器里），它都照常扫，不为此问你任何问题，也不从以前的 scan 留下的任何东西开始，不管是这个容器里的，还是已经分享的 scan log。它不带时间窗口，也不和以前的 scan log 比较：它说的是扫描那一刻社区的状态，所以对同一个状态每次 scan 的说法都一样，每次 scan 的 log 都是单独的一个 issue。某一步失败（GitHub 连不上、搜索只返回了一部分）不会重跑，也不会让 scan 停下：scan log 的 Notes 里会写明它没能看到什么。`sources` 指定要扫什么（默认是 `ci`、`issues` 和 `upstream`；`hardware`、`perf` 要另外点名），`upstream_repos` 可以加上要跟进的其他仓库，比如 vLLM。
 
 每份 scan log 里还带着 **model support dashboard**（[`knowledge/model_support.md`](knowledge/model_support.md)）：路线图上的每个模型在 NVIDIA 和 AMD 上各支持哪些 sglang 特性，每个特性单独看，依据是 sglang 的 main 和它的 PR（已合入且带有实际跑它的测试或配方的 PR、仅仅走得通的代码、仍开着的 PR、main 在启动时拒绝的组合），并附上每个平台的计数，以及和仓库里那张表不同的格子。它不为此运行任何东西。每次 scan 都从那张表（`knowledge/model_support.json`）重新做出它：把 dashboard 引用的每个 PR 更新为 GitHub 上现在的状态，scout 再去读可能改变某个格子的内容，也就是那张表读取之后新开或合入、且提到其中某个模型和特性的 PR，以及改动过的启动检查。scan 不会去写那张表，也不从以前的 scan 的 dashboard 接着做。
 
@@ -267,7 +267,7 @@ tail -f exp/scan.log    # Ctrl-C 只是退出查看，运行会继续
 | `knowledge_pr.md`、`knowledge.patch` | curator 向 InferPilot 仓库提的 PR 的描述，以及它的改动；`scripts/propose_knowledge.py --patch` 之后可以在任何 checkout 里把它提出来 |
 | `scan_log.md`、`task_queue.md`、`model_support.json` | scan log，已作为 issue 分享，或由你来分享（见下文）；带本机细节的排好序的任务，每项附可以启动它的任务定义，旁边是各个来源找到的内容（`<source>.json`）；这次 scan 结束时的 model support dashboard，连同它列出的线索和每条线索的结论 |
 
-scan 的 `scan_log.md` 就是为分享而写的，`scripts/scan_log.py check` 已经确认它不含本机信息、并且带着 model support dashboard。`GITHUB_TOKEN` 能在这个仓库开 issue 时（第 1 步），director 会把它作为标题为 `InferPilot scan log <the scan's start> UTC` 的 issue 分享到 InferPilot 仓库，结果里会给出它的链接。每次 scan 的 log 都是单独的一个 issue：再扫一次，不管是同一天还是以后，都会新开一个，已有的 issue 一概不看。没有这样的 token 时，设好 token 后运行 `python3 scripts/share_scan_log.py exp/scan_<time>/scan_log.md`（加上 `--dry-run` 时它只检查这份 log，并给出它会新开的 issue）；或者手工开一个 issue，标题用这份 log 的标题行，正文用整个文件。没能采全的 scan 不写 scan log，也就没有可分享的：它以错误结束。Dispatch 失败的 scan 什么都不分享：它留下的 log 可能不完整。
+scan 的 `scan_log.md` 就是为分享而写的，`scripts/scan_log.py check` 已经确认它不含本机信息、并且带着 model support dashboard。`GITHUB_TOKEN` 能在这个仓库开 issue 时（第 1 步），director 会把它作为标题为 `InferPilot scan log <the scan's start> UTC` 的 issue 分享到 InferPilot 仓库，结果里会给出它的链接。每次 scan 的 log 都是单独的一个 issue：再扫一次，不管是同一天还是以后，都会新开一个，已有的 issue 一概不看。没有这样的 token 时，设好 token 后运行 `python3 scripts/share_scan_log.py exp/scan_<time>/scan_log.md`（加上 `--dry-run` 时它只检查这份 log，并给出它会新开的 issue）；或者手工开一个 issue，标题用这份 log 的标题行，正文用整个文件。Dispatch 失败的 scan 什么都不分享：它留下的 log 可能不完整。
 
 push 之前，先读完每一行改动，再按 `validation_report.md` 中 *Before pushing* 一节亲自重跑 PR 的测试和测量：这一节会先占住机器并确认所有 GPU 空闲，按各自的 commit 重新建出两边的代码树，检查每条命令导入的是哪份代码，并按运行时的方式测量，因为到那时运行已经释放了机器，也删掉了它的基线 worktree。新 PR 的描述在 checklist 下面有一行 `Developed with the [InferPilot](https://github.com/At1a8/inferpilot) AI agent; reviewed and measured by AMD engineers.`，说的就是你做了这些；给已有 PR 写的验证评论没有这一行。你的结果和描述里的数字相差超出正常波动时，把描述里的换成你的。没重跑过的 PR 不要 push，这一行也要一字不改：在 GitHub 上搜索时就是靠它找出所有 InferPilot 的 PR。
 
@@ -301,7 +301,7 @@ docker cp <name>:/workspace/inferpilot/exp/<run> ~/
 | `INFERPILOT_CLAUDE`、`INFERPILOT_CURSOR`、`INFERPILOT_RUNNER`、`INFERPILOT_NODE_VERSION` | bootstrap | 不设置；设为 `1` 时分别等同于 `--claude`、`--cursor`、`--runner`（设为 `0` 表示关闭；前两个都没有时装 Claude Code）；默认装最新的 Node.js LTS（`22` 表示最新的 22.x，也可以写确切的 `v22.11.0`） |
 | `INFERPILOT_CLAUDE_BIN`、`INFERPILOT_CURSOR_BIN` | `runtime/run.mjs` | `PATH` 上的 `claude`、`agent`：`--backend claude` 和 `--backend cursor` 运行的 CLI |
 | `INFERPILOT_GIT_NAME`、`INFERPILOT_GIT_EMAIL` | `~/.inferpilot_env`、bootstrap | 不设置；容器里 root 提交时用的身份 |
-| `GITHUB_TOKEN` | `~/.inferpilot_env`、bootstrap、访问 GitHub 的脚本 | 不设置；唯一的 GitHub token，强烈建议设置，scan 必须有（第 1 步）：用它读取 GitHub API；它对 InferPilot 自己的仓库有 Contents、Pull requests、Issues 读写权限时，curator 用它提 PR，director 用它分享 scan log |
+| `GITHUB_TOKEN` | `~/.inferpilot_env`、bootstrap、访问 GitHub 的脚本 | 不设置；唯一的 GitHub token，强烈建议设置（第 1 步）：用它读取 GitHub API；它对 InferPilot 自己的仓库有 Contents、Pull requests、Issues 读写权限时，curator 用它提 PR，director 用它分享 scan log |
 | `LLM_GATEWAY_KEY` | `~/.inferpilot_env`、容器的 shell 配置 | 不设置；设置后 Claude Code 走 AMD LLM 网关，除非 `ANTHROPIC_BASE_URL` 指定了别的地址 |
 | `INFERPILOT_FRAMEWORK_DIR`、`INFERPILOT_FRAMEWORK_REPO` | bootstrap：`--framework-dir`、`--framework-repo` | 镜像里的 `/sgl-workspace/sglang`；sglang |
 | `INFERPILOT_SKIP_BOOTSTRAP` | bootstrap | 不设置；设置后安装这个包时没有任何副作用（CI、构建镜像） |
@@ -342,7 +342,7 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `kernel_backend_command` | `command` 后端：带 `{task_dir}`、`{out_dir}`、`{gpu_ids}`、`{budget}` 占位符的 shell 命令；用于 `geak` 时替换默认命令 |
 | `kernel_budget` | kernel 后端的优化轮数（默认 6），即命令里的 `{budget}` |
 | `apply_prs` | `perf`：要应用并做 A/B 的候选 PR。`issue`、`ci`：允许运行去验证的那个已有修复 PR（`#<n>`），或 `none`：验证 PR 会在本机运行它作者的代码，所以不论作者是谁，只有在这里点名的 PR 才会应用；没给时运行会先问 |
-| `sources` | `scan`：在每次 scan 都采集、而且不能省掉的 `ci`、`issues`、`upstream` 之外，加上 `hardware`、`perf`。scan 不带时间窗口 |
+| `sources` | `scan`：`ci`、`issues`、`upstream`（默认）以及 `hardware`、`perf` 中的任意几个。scan 不带时间窗口 |
 | `image`、`image_ok` | 任务必须运行的镜像（默认是容器对应 ROCm 和 GPU 下最新的每日镜像；不是的话 Setup 会停下来问）；为 `true` 时仍在容器现有的镜像上运行 |
 | `upstream_repos` | `scan`：要跟进的其他上游仓库，写成 `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
 | `bisect_fixed` | `issue`：为 `true` 时，若报告者的 commit 失败而 main 通过，就以复现脚本为测试在两者之间做 bisect，找出修复它的提交 |

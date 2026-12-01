@@ -413,11 +413,8 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
     heading as its title and the whole file as its body. Where the script says that GitHub did not
     answer, the issue may have been opened all the same: say so first, so that a human looks at the
     repository's issues before sharing it again, and do not run the command again for it.
-- `scan` with `share_scan_log` false: share nothing. Either the scan could not collect all it set
-  out to (`stopped_at` is `Collect`): a step failed, the phases say which and why, and no scan log
-  was written; open the report with that error, and that the scan is to be run again. Or its
-  Dispatch failed or timed out, and a scan log it left may be partial: say where it is, if there
-  is one, and that it was not shared.
+- `scan` with `share_scan_log` false (its Dispatch failed or timed out): share nothing, since a scan
+  log it left may be partial; say where it is, if there is one, and that it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
   the request, the words it was read from) so a human can check them, and the scripts: which were
   the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's

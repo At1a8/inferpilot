@@ -130,8 +130,8 @@ judgement:
    commit has it. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
    report whose scan did not says *not confirmed on main*. A pull request that closes beside one that
    still covers its cell leaves the cell (§3): the report says that it closed. Where GitHub cannot be
-   read for one of them, `refresh` writes what it has and ends with exit 4: the scan ends there with
-   that error, and writes no scan log on a dashboard that was not read whole.
+   read for one of them, `refresh` writes what it has and ends with exit 4: the dashboard says what
+   it could not read, and the scan log carries it so.
 3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the table was
    read, still open or merged since into any branch, and commits merged on main since, whose title
    names a model and a feature of a cell that is not supported yet (a commit's files count too, when

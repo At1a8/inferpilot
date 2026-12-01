@@ -139,9 +139,9 @@ packaging changes in `/sgl-workspace/sglang` of a new container from the daily i
 - Network access to claude.ai, github.com and Docker Hub, and about 45 GB of disk per sglang image.
 - An AMD LLM gateway key (`LLM_GATEWAY_KEY`), an Anthropic API key or another gateway; without any, a
   Claude subscription.
-- A GitHub token (`GITHUB_TOKEN`), strongly recommended, and needed for a scan: scans and issue runs
-  read GitHub's API, and where it may write to InferPilot's own repository, the curator's pull requests
-  and the scan logs go there with it.
+- A GitHub token (`GITHUB_TOKEN`), strongly recommended: scans and issue runs read GitHub's API, and
+  where it may write to InferPilot's own repository, the curator's pull requests and the scan logs go
+  there with it.
 - Model weights in a directory the container mounts (`/data`, `/mnt`, `/kmd2`, ...; any other through
   `EXTRA_MOUNTS`): InferPilot never downloads weights.
 
@@ -169,9 +169,9 @@ its own `/root/.inferpilot_env`).
 - **GitHub token (strongly recommended).** InferPilot uses this one token, `GITHUB_TOKEN`, for all it does
   on GitHub. Scans and issue runs read issues, pull requests and CI trackers through GitHub's API: without
   a token GitHub allows 60 requests an hour and 10 searches a minute per IP address, shared with everyone
-  behind the same address, so an issue run crawls; with one, 5000 requests an hour. A scan needs it:
-  GitHub gives the log of a CI job only to a token, and a scan that cannot read all it set out to
-  ends with that error and writes no scan log. It also
+  behind the same address, so a scan crawls and reads a part; with one, 5000 requests an hour. The
+  log of a CI job GitHub gives only to a token: without one a scan's log says that it could not
+  read them. It also
   writes to InferPilot's own repository, and nowhere else: the curator's knowledge changes, as a pull
   request from a `inferpilot/knowledge/<run>` branch to main, which you review and merge, and a scan's
   log, as an issue. Every agent in the container can read what `~/.inferpilot_env` holds, so give
@@ -363,11 +363,11 @@ there, the file is yours to share). Every scan is a scan of its own: it scans wh
 before, an hour ago or in another container, asks nothing on that account, and starts from nothing
 an earlier scan left, in this container or among the shared logs. It takes no window of time and
 compares with no earlier scan log: it says how the community is when it looks, so every scan gives
-the same account of the same state, and every scan's log is an issue of its own. What it sets out
-to collect it collects, or it writes no scan log: a step that fails (GitHub out of reach, a search
-answered in part) is not run again, and the scan ends with the error and its reason. `sources` adds
-`hardware` or `perf` to what every scan collects, and `upstream_repos` repositories to follow, such
-as vLLM.
+the same account of the same state, and every scan's log is an issue of its own. A step that fails
+(GitHub out of reach, a search answered in part) is not run again and does not stop the scan: the
+log's Notes say what it could not see. `sources` says what to scan (by default `ci`, `issues` and
+`upstream`; `hardware` and `perf` on request), and `upstream_repos` adds repositories to follow,
+such as vLLM.
 
 Every scan log also carries the **model support dashboard**
 ([`knowledge/model_support.md`](knowledge/model_support.md)): which sglang features each roadmap model
@@ -517,8 +517,7 @@ names it. Every scan's log is an issue of its own: a scan run again, on the same
 another, and looks at none that is there. Without a token, run
 `python3 scripts/share_scan_log.py exp/scan_<time>/scan_log.md` once the token is set (with
 `--dry-run` it checks the log and shows the issue it would open), or open an issue by hand, titled
-as the log's heading and with the file as its text. A scan that could not collect
-all it set out to writes no scan log, so there is none to share: it ends with the error. A scan
+as the log's heading and with the file as its text. A scan
 whose Dispatch failed shares nothing: the log it left may be partial.
 
 Before you push, read every changed line and re-run the PR's tests and measurements yourself, as the
@@ -573,7 +572,7 @@ step 3 too, cloning InferPilot to `/workspace/inferpilot` (pip shows the output 
 | `INFERPILOT_CLAUDE`, `INFERPILOT_CURSOR`, `INFERPILOT_RUNNER`, `INFERPILOT_NODE_VERSION` | bootstrap | unset; `1` as `--claude`, `--cursor` and `--runner` (`0` is off; with neither of the first two, Claude Code); the newest Node.js LTS (`22` for the newest 22.x, or an exact `v22.11.0`) |
 | `INFERPILOT_CLAUDE_BIN`, `INFERPILOT_CURSOR_BIN` | `runtime/run.mjs` | `claude`, `agent` on `PATH`: the CLIs that `--backend claude` and `--backend cursor` run |
 | `INFERPILOT_GIT_NAME`, `INFERPILOT_GIT_EMAIL` | `~/.inferpilot_env`, bootstrap | unset; the identity root commits with in the container |
-| `GITHUB_TOKEN` | `~/.inferpilot_env`, bootstrap, the GitHub scripts | unset; the one GitHub token, strongly recommended and needed for a scan (step 1): it reads GitHub's API, and with Contents, Pull requests and Issues read and write on InferPilot's own repository the curator opens its pull request with it and the director shares a scan's log |
+| `GITHUB_TOKEN` | `~/.inferpilot_env`, bootstrap, the GitHub scripts | unset; the one GitHub token, strongly recommended (step 1): it reads GitHub's API, and with Contents, Pull requests and Issues read and write on InferPilot's own repository the curator opens its pull request with it and the director shares a scan's log |
 | `LLM_GATEWAY_KEY` | `~/.inferpilot_env`, the container's shell settings | unset; set, Claude Code runs on the AMD LLM gateway unless `ANTHROPIC_BASE_URL` names another |
 | `INFERPILOT_FRAMEWORK_DIR`, `INFERPILOT_FRAMEWORK_REPO` | bootstrap: `--framework-dir`, `--framework-repo` | the image's `/sgl-workspace/sglang`; sglang |
 | `INFERPILOT_SKIP_BOOTSTRAP` | bootstrap | unset; set it to install the package with no side effects (CI, images) |
@@ -624,7 +623,7 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `kernel_backend_command` | `command` back end: shell command with `{task_dir}`, `{out_dir}`, `{gpu_ids}`, `{budget}`; for `geak` it replaces the default command |
 | `kernel_budget` | optimization rounds for the kernel back end (default 6), its `{budget}` |
 | `apply_prs` | `perf`: candidate PRs to apply and A/B. `issue`, `ci`: the open fix PR the run may verify (`#<n>`), or `none`: a pull request runs its author's code on this machine, so the run applies one only when it is named here, whoever wrote it; without it the run asks |
-| `sources` | `scan`: `hardware`, `perf`, on top of `ci`, `issues` and `upstream`, which every scan collects and none can leave out. A scan takes no window of time |
+| `sources` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`. A scan takes no window of time |
 | `image`, `image_ok` | the image a task must run on (default: the newest daily one of the container's ROCm and GPU; another one stops Setup to ask); `true` runs on the container's image anyway |
 | `upstream_repos` | `scan`: more repositories to follow upstream, as `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
 | `bisect_fixed` | `issue`: `true` bisects between the reporter's commit and main, with the reproduction as the test, when the first fails and the second passes, and names the commit that fixed it |

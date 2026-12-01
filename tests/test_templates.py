@@ -171,7 +171,7 @@ class ScanTemplatesTest(unittest.TestCase):
         self.assertIn("`since`", line)
         self.assertNotIn("changed since the previous report (", line)
         flags = argparse_flags(ROOT / "scripts" / "model_support.py")
-        for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("render",)), ("director", ("render",))):
+        for role, run in (("scout", ("refresh", "set", "skip")), ("dispatcher", ("refresh", "render")), ("director", ("render",))):
             text = " ".join((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8").split())
             given = re.findall(r"`([^`]*scripts/model_support\.py [^`]*)`", text)
             for command in run:
