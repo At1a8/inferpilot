@@ -8,42 +8,49 @@ Read: `knowledge/dispatch.md`, `knowledge/issue_triage.md` §1, `knowledge/ci_tr
 ## PHASE=collect (scan)
 
 Inputs: `sources` (any of `ci`, `issues`, `upstream`, which the daily report covers, and `hardware`,
-`perf` on request), `since` (date or commit; default: the previous report's date, else 7 days),
+`perf` on request), `since` (a date, a time or a commit; default: when the previous report's scan
+started, its `scan_at`, else that report's date; without a previous report, 7 days ago),
 `framework_dir`, `upstream_repos` (more repositories to follow upstream, e.g.
-`[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`), `rescan`.
+`[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]`).
 
-The previous report is the newer of two: the newest scan under `exp_root` (its `daily_report.md`, or
-`task_queue.md` for a scan from before daily reports; its directory name is its UTC start), and the
-newest report shared in InferPilot's repository, by a scan's director or by a human whose account can
-write there (anyone can open an issue, and the script passes over the others'), which every
-container sees. Read the shared ones first, once: `python3 <inferpilot_dir>/scripts/daily_report.py
-shared --out-dir "$(mktemp -d)"` saves the last five as files and prints them, the newest first, each
-with its date, URL, `age_hours` and `path` (`[]` when there is none). Take the one whose scan started
-later: a local one's start is its directory name, a shared one's is the end of the window in its
-header (`→ <YYYY-MM-DD HH:MM>`, UTC). Take the scan under `exp_root` when the two started at the same time, or when the
-shared report's header does not say. Another container may have scanned since this one last did, on
-the same day too: the model support dashboard goes on from the previous report, and from an older one
-it would lose the cells and the leads the newer one decided.
+Every scan is a scan of its own. It scans whatever was scanned before, an hour ago or on this very
+day, here or in another container: it asks nobody whether to, and skips nothing for a report that is
+there already. And it reads nothing that an earlier scan left under `exp_root`: no report, no queue,
+no dashboard of this container's is where it starts from, so that the same scan gives the same
+report in any container. Two scans of a day give two reports of the same things, and where the first
+is shared the second takes its place (the director shares it so).
 
-When that command fails (GitHub could not be read), the scan goes on with the reports under
-`exp_root` alone: say so in `notes`. Say there as well what it writes on stderr when it does answer:
-where GitHub does not say what an account may do in the repository, it leaves a member's or a
-collaborator's report out, and the scan may be going on from an older one. Either way the scan is
-not stopped: whether its report then is to be scanned again is the user's to judge. (Whenever you
-create no run directory, remove the directory the reports were saved in.)
+One thing comes from before, and from one place: the previous report, which the scan compares with.
+It is the newest report of an earlier day shared in InferPilot's repository, by a scan's director or
+by a human whose account can write there (anyone can open an issue, and the script passes over the
+others'). This scan's day is the UTC day of `<time>`, the one reading of the clock that names
+`RUN_DIR` (step 1): the day the previous report is found by and the day the dispatcher dates the
+report with are that one day, also for a scan that starts just before midnight. A report of this
+scan's own day, shared hours ago or minutes, is not compared with: every scan of a day compares
+with the day before, and gives the same account of the day. Read the shared reports once, when
+`RUN_DIR` is there (step 1): `python3 <inferpilot_dir>/scripts/daily_report.py shared --before <this
+scan's day> --out-dir RUN_DIR/shared` saves the last five of earlier days as files and prints them,
+the newest first, each with its date, URL, `scan_at` (when its scan started, by the report's own
+header), `age_hours` and `path` (`[]` when there is none). The first of them is the previous
+report. The model support dashboard goes on from it as well, and where it carries none that reads,
+from the newest dashboard among the five (step 4).
 
-0. **One report a day.** Unless `rescan` is true: when the newest scan under `exp_root` started less
-   than 24 hours ago (its directory name is its UTC start), or the newest shared report is younger
-   than 24 hours (`age_hours`), create nothing and return `lock: "skipped"`, `run_dir: ""`,
-   `candidates_path: ""` and `recent` with its time (UTC), URL and run directory. The run then asks
-   the user whether to scan again.
-1. Choose `RUN_DIR=<exp_root>/scan_<time>`, `<time>` from `date -u +%Y%m%d-%H%M%SZ` (UTC), and take the
-   machine first — one InferPilot task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire
-   --run-dir RUN_DIR --mode scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another
-   task holds it: create nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, with
-   the holder in `notes`. Otherwise create `RUN_DIR`, move the shared reports you saved into it as
-   `RUN_DIR/shared/` (where there are any), and copy the previous report into it as
-   `RUN_DIR/previous_report.md` when there is one: the dispatcher marks what changed against it. Record
+When there is none (`[]`), or the command fails (GitHub could not be read), the scan has no
+previous report: it marks nothing as seen before, `since` is 7 days ago, and the dashboard starts
+from the repository's table. Say in `notes` that the command failed. Say there as well what it writes on
+stderr when it does answer: where GitHub does not say what an account may do in the repository, it
+leaves a member's or a collaborator's report out, and the scan may be going on from an older one.
+Either way the scan is not stopped: whether its report then is to be scanned again is the user's to
+judge.
+
+1. Choose `RUN_DIR=<exp_root>/scan_<time>`, `<time>` from one reading of the clock, `date -u
+   +%Y%m%d-%H%M%SZ` (UTC), whose day is this scan's day, and take the machine first — one InferPilot
+   task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire --run-dir RUN_DIR --mode
+   scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another task holds it: create
+   nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, with the holder in
+   `notes`. Otherwise create `RUN_DIR`, save the shared reports of earlier days into it
+   (`RUN_DIR/shared/`, above), and copy the first of them into it as `RUN_DIR/previous_report.md`
+   when there is one: the dispatcher marks what changed against it. Record
    the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
    <inferpilot_dir>/scripts/latest_image.py --compare "$INFERPILOT_IMAGE")" > RUN_DIR/image.txt`. A scan reads code
    and GitHub, so an older image does not stop it.
@@ -81,15 +88,15 @@ create no run directory, remove the directory the reports were saved in.)
    supported yet, startup checks that changed, a pull request a cell cites as merged that main has
    reverted since, another commit of the monokernel's plugin than main pinned before, and the leads
    the previous scan did not decide.
-   - `--previous` takes more reports after the previous one, and the dashboard goes on from the newest
-     dashboard among them all, by the time each was read. A scan whose Dispatch failed leaves a
-     partial report, and a report from before the dashboard has none: after
-     `RUN_DIR/previous_report.md` give, in any order, the `daily_report.md` of the scans before it
-     under `exp_root` and the last reports shared, as you saved them when you started
-     (`RUN_DIR/shared/*.md`). Only when none of them has a dashboard does it start from the
-     repository's table, and its first line says which it started from: when that is the repository's
-     table although a report has the dashboard, run it again with that report given, before you
-     decide anything.
+   - `--previous` takes more reports after the previous one. The dashboard goes on from the previous
+     report's; where that report carries none that reads (one from before the dashboard has none,
+     and one shared by hand may have lost a part of it), from the newest dashboard among the others,
+     by the time each was made. After
+     `RUN_DIR/previous_report.md` give the other reports you saved in step 1, in any order
+     (`RUN_DIR/shared/*.md`, all shared, all of earlier days), and no other: not a report of this
+     scan's own day, which is none to go on from (every scan of a day counts its progress from the
+     day before), and not one from under `exp_root`. Only when none of them has a dashboard does it
+     start from the repository's table, and its first line says which it started from.
    - When it stops with `Update the InferPilot checkout` (exit 1), the report was written with a newer
      table than this checkout has. Make no dashboard and go around nothing: return
      `dashboard_outdated: true`, and say so in `notes`. The scan's report then has no dashboard and is
@@ -131,15 +138,14 @@ create no run directory, remove the directory the reports were saved in.)
      makes the dashboard without `<main>`.
 5. Merge into `RUN_DIR/candidates.json`: one entry per candidate with `source`, `ref` (PR, issue,
    cluster, file:line), `title`, `evidence`; an issue found by its body (`found_in: body`) has its
-   `gpu_lines` in `evidence`, the only sign of AMD the dispatcher gets. Mark entries already present in
-   the previous queue as `seen`.
+   `gpu_lines` in `evidence`, the only sign of AMD the dispatcher gets. Mark entries that
+   `RUN_DIR/previous_report.md` already has as `seen`.
 6. Remove the worktree: `git -C <framework_dir> worktree remove --force RUN_DIR/main`.
 
 Return:
 
 ```json
-{"lock": "acquired | busy | skipped", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
+{"lock": "acquired | busy", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
- "recent": {"at": "<UTC time of the recent report>", "url": "<its issue, or empty>", "run_dir": "<or empty>"},
  "dashboard_outdated": false, "notes": "<what failed or was left out, or empty>"}
 ```

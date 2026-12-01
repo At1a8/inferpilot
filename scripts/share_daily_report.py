@@ -8,18 +8,32 @@ The report is read once, and what was read is what scripts/daily_report.py check
 come back as they are: 7 for a report without its model support dashboard) and what is posted. It must carry the
 report's marker and its date in the heading: the issue is titled "InferPilot daily report <date>" with the whole
 file as its body, which is how the next scan, in any container, finds it (daily_report.py latest), and goes on
-from its model support dashboard. When the latest shared report is already that day's,
-nothing is posted and its URL is printed with the action "exists"; one of a later day leaves this older report
-unposted (exit 1), since the next scan continues from the latest. An issue is a report only when the account
-that opened it can write to the repository: one of any other account, titled and marked like a report, is not
-taken for that day's. So the script opens no issue with an account that cannot write there (exit 2): the next
-scan would not go on from it, nor would this script find it again. It reads and posts with GITHUB_TOKEN, the
-token every GitHub script of InferPilot uses, which opens issues here with Issues: read and write on this
-repository (README step 1). Without the token, or with one that cannot open issues (exit 2), or on any other
-failure (exit 1), nothing is posted and the report stays a file for a human to share. A post GitHub did not
-answer (a timeout, a dropped connection, a 5xx, a truncated answer) may have opened the issue all the same: the
-script looks for that day's report again and prints it as created when it is there; when it cannot tell
-(exit 6), a human looks in the repository's issues before sharing the report by hand. Standard library only.
+from its model support dashboard. A day has one report, the one of its latest scan, and every scan shares its own:
+where that day's issue is not there, the script opens it (action "created"); where it is, the report takes its
+place, the issue's text being replaced (action "updated"; GitHub keeps what it said before in the issue's edit
+history). Three cases leave the issue as it is. It says what this report says already ("exists"). It holds the
+report of a scan that started later than this one's, by the two reports' own headers ("newer": two containers
+scanned that day, and the one that started first finished last). Or its model support dashboard has a row, a
+column or a repository that this checkout's table does not define (exit 8): a newer checkout wrote it, this
+report would put a smaller dashboard in its place, and the checkout is to be updated. A shared report of a later
+day leaves this older one unposted (exit 1).
+
+GitHub has no write that is refused when an issue changed since it was read. So the issue is read again just
+before it is written to, and again after: where another scan's report came in between, the same rules decide
+once more, a few times at most. Two scans that write in the same instant can still leave the earlier one's
+report there; the next scan of the day puts its own in its place.
+
+An issue is a report only when the account that opened it can write to the repository: one of any other account,
+titled and marked like a report, is neither taken for that day's nor replaced. So the script opens no issue with
+an account that cannot write there (exit 2): the next scan would not go on from it, nor would this script find it
+again. It reads and posts with GITHUB_TOKEN, the token every GitHub script of InferPilot uses, which opens and
+edits issues here with Issues: read and write on this repository (README step 1). Without the token, or with one
+that cannot write issues (exit 2), or on any other failure (exit 1), nothing is posted and the report stays a file
+for a human to share. A post or an update GitHub did not answer (a timeout, a dropped connection, a 5xx, a
+truncated answer) may have reached the issue all the same: the script reads that day's issue again and prints it
+as created or updated when it says what this report says; when it cannot tell (exit 6: the issues cannot be
+read, or the issue says something else, and what was sent may be on its way), a human looks at the repository's
+issues after a few minutes, and runs the command again where the report is not there. Standard library only.
 """
 from __future__ import annotations
 
@@ -28,23 +42,31 @@ import http.client
 import json
 import os
 import re
+import shlex
 import sys
 import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import daily_report  # noqa: E402
+import model_support  # noqa: E402
 
 HEADING = re.compile(r"^# InferPilot daily report (\d{4}-\d{2}-\d{2})\b", re.M)
+TRIES = 3  # times a report is written to that day's issue while another scan's keeps coming after it
+GITHUB_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError)
 
 
-def post(repo: str, title: str, body: str, token: str) -> dict:
-    req = urllib.request.Request("https://api.github.com/repos/%s/issues" % repo, method="POST",
-                                 data=json.dumps({"title": title, "body": body}).encode(),
+def send(path: str, method: str, payload: dict, token: str) -> dict:
+    req = urllib.request.Request("https://api.github.com" + path, method=method, data=json.dumps(payload).encode(),
                                  headers={"Accept": "application/vnd.github+json", "User-Agent": "inferpilot",
                                           "Authorization": "Bearer " + token})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
+
+
+def post(repo: str, title: str, body: str, token: str) -> dict:
+    """A new issue with the report as its body."""
+    return send("/repos/%s/issues" % repo, "POST", {"title": title, "body": body}, token)
 
 
 def can_write(repo: str) -> bool:
@@ -54,18 +76,107 @@ def can_write(repo: str) -> bool:
     return (daily_report.get("/repos/%s" % repo).get("permissions") or {}).get("push") is True
 
 
-def reconcile(repo: str, date: str, title: str, failure: str, later: str) -> int:
-    """After a post GitHub did not answer: 0, with the issue printed, when that day's report is there now; 1 when
-    it is not; 6 when the repository's issues cannot be read to tell."""
+def update(repo: str, number: int, body: str, token: str) -> dict:
+    """The report in the place of the text of an issue: its title, state and comments stay."""
+    return send("/repos/%s/issues/%d" % (repo, number), "PATCH", {"body": body}, token)
+
+
+def same(shared: str, body: str) -> bool:
+    """Whether an issue says what a report says: GitHub gives a body back with its line ends as it keeps them."""
+    return shared.replace("\r\n", "\n").strip() == body.replace("\r\n", "\n").strip()
+
+
+def newer_table(theirs: str) -> str:
+    """What the model support dashboard of a shared report has that this checkout's table does not define, '' when
+    nothing: a newer checkout wrote that report, and one of this checkout in its place would be a smaller
+    dashboard (model_support.Outdated says the same of the report a scan goes on from). A report without a
+    dashboard, or with one that does not read, has nothing that a whole one would take away."""
     try:
-        shared = daily_report.latest(repo)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
-        print("share_daily_report: %s, and the issues of %s cannot be read to tell whether it was opened (%s); look there "
-              "for \"%s\" before sharing it by hand" % (failure, repo, e, title), file=sys.stderr)
+        return ", ".join(model_support.read_report(theirs, model_support.load_store(), strict=False)["unknown"])
+    except model_support.Unreadable:
+        return ""
+
+
+def kept(theirs: str, body: str, date: str) -> dict:
+    """Why that day's shared report (`theirs`, the issue's text) keeps its place before this one, {} when it does
+    not. `exists`: it says the same already. `newer`: its scan started later than this one's, as the two headers
+    say (of two containers that scan on a day, the one that started first may finish last; where either header
+    does not say, this report is the one in hand, and takes the place). `outdated`: a newer table of the model
+    support dashboard wrote it, with what this checkout's table does not define."""
+    if same(theirs, body):
+        return {"action": "exists"}
+    mine_at, theirs_at = daily_report.scan_time(body, date), daily_report.scan_time(theirs, date)
+    if mine_at and theirs_at and theirs_at > mine_at:
+        return {"action": "newer", "scan_at": theirs_at, "this_scan_at": mine_at}
+    more = newer_table(theirs)
+    return {"action": "outdated", "undefined": more} if more else {}
+
+
+def leave(why: dict, url: str, number, title: str) -> int:
+    """Say what became of the day's issue, which this report did not write to (or wrote to, and has its text now):
+    0, or 8 for one a newer table wrote, which this checkout's report is not to take the place of."""
+    if why["action"] == "outdated":
+        print("share_daily_report: not shared; that day's report (%s) carries a model support dashboard with what this "
+              "checkout's table does not define (%s): a newer table wrote it, and this report would put a smaller dashboard "
+              "in its place. Update the InferPilot checkout, then scan again." % (url, why["undefined"]), file=sys.stderr)
+        return 8
+    print(json.dumps({"action": why["action"], "url": url, "number": number, "title": title,
+                      **{k: v for k, v in why.items() if k != "action"}}))
+    return 0
+
+
+def put(repo: str, number: int, body: str, date: str, title: str, token: str) -> int:
+    """The report in the place of that day's issue, as surely as GitHub lets a writer be: it has no write that is
+    refused when the issue changed since it was read. The issue is read just before each write, and again after
+    it. Where it then says what the report says, it is updated. Where another scan's report came in between, the
+    same rules decide once more: a later scan's keeps the place, an earlier one's is written over, TRIES times at
+    most. Exit 6 when it is written over every time: which report stays there cannot be told."""
+    wrote = 0
+    while True:
+        issue = daily_report.get("/repos/%s/issues/%d" % (repo, number))
+        url, why = issue.get("html_url", ""), kept(issue.get("body") or "", body, date)
+        if why:
+            return leave({"action": "updated"} if why["action"] == "exists" and wrote else why, url, number, title)
+        if wrote == TRIES:
+            print("share_daily_report: written to %s %d times, and each time another report came after it: which one stays "
+                  "there cannot be told. Look at the issue in a few minutes, and run the command again where it does not say "
+                  "what this report says" % (url or "that day's issue", wrote), file=sys.stderr)
+            return 6
+        update(repo, number, body, token)
+        wrote += 1
+
+
+def reconcile(repo: str, date: str, title: str, body: str, failure: str, later: str, again: str, replaced: int | None = None) -> int:
+    """After a post or an update GitHub did not answer: 0, with the issue printed, when the report is there now; 6
+    when that cannot be told. A post: that day's issue is the latest one shared and says what the report says; 1
+    when the day has no issue. An update (`replaced`: the issue's number): that issue, read by its number, says
+    what the report says; the latest report may be another by then, of the day after, from another container.
+    An issue that says something else is no answer (6, not 1): what was sent may be on its way, or another scan's
+    report has come in its place, which is not to be written over by hand."""
+    try:
+        if replaced is None:
+            shared = daily_report.latest(repo)
+            found, theirs = shared.get("date") == date, shared.get("body") or ""
+        else:
+            issue = daily_report.get("/repos/%s/issues/%d" % (repo, replaced))
+            shared, found, theirs = {"url": issue.get("html_url", ""), "number": issue.get("number")}, True, issue.get("body") or ""
+    except GITHUB_ERRORS as e:
+        print("share_daily_report: %s, and the issues of %s cannot be read to tell whether it was %s (%s); look there "
+              "for \"%s\" before sharing it by hand" % (failure, repo, "opened" if replaced is None else "updated", e, title),
+              file=sys.stderr)
         return 6
-    if shared.get("date") == date:
-        print(json.dumps({"action": "created", "url": shared.get("url", ""), "number": shared.get("number"), "title": title}))
+    if found and same(theirs, body):
+        print(json.dumps({"action": "created" if replaced is None else "updated", "url": shared.get("url", ""),
+                          "number": shared.get("number"), "title": title}))
         return 0
+    if found:
+        # Not this report: the text it had, while what was sent is on its way, or the report of another scan, which
+        # has come there since. Nothing is to be written over it by hand; the command looks before it writes.
+        print("share_daily_report: %s, and %s does not say what this report says: what was sent may be on its way, or "
+              "another scan's report has come in its place. Look at the issue again in a few minutes; where it does not "
+              "say what this report says then, run the command again, which leaves the report of a later scan where it "
+              "is: %s" % (failure, shared.get("url", "") or "that day's issue", again), file=sys.stderr)
+        return 6
     print("share_daily_report: %s; %s" % (failure, later), file=sys.stderr)
     return 1
 
@@ -74,9 +185,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Share a scan's daily report as an issue in InferPilot's repository.")
     ap.add_argument("file", help="the scan's daily report, RUN_DIR/daily_report.md")
     ap.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
-    ap.add_argument("--dry-run", action="store_true", help="check it and show the issue it would open")
+    ap.add_argument("--dry-run", action="store_true", help="check it and show the issue it would open, or the one it would replace")
     a = ap.parse_args(argv)
-    later = "share it by hand (README step 5), or later with: python3 %s %s" % (sys.argv[0], a.file)
+    # The command that shares it later, with what this one was given: run without --repo it would share to the
+    # checkout's origin, and put the report in the place of that repository's.
+    again = "python3 %s %s%s" % (sys.argv[0], shlex.quote(a.file), " --repo %s" % shlex.quote(a.repo) if a.repo else "")
+    later = "share it by hand (README step 5), or later with: %s" % again
     try:
         body = open(a.file, encoding="utf-8").read()
     except OSError as e:
@@ -102,33 +216,45 @@ def main(argv=None) -> int:
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         print("share_daily_report: cannot read the reports shared in %s (%s); %s" % (repo, e, later), file=sys.stderr)
         return 1
+    replace = None  # the issue this report takes the place of: that day's, where a scan of the day shared one before
     if shared.get("date") == date:
-        print(json.dumps({"action": "exists", "url": shared.get("url", ""), "number": shared.get("number"), "title": title}))
-        return 0
-    if shared.get("date", "") > date:
+        if not isinstance(shared.get("number"), int):  # nothing to write to
+            print(json.dumps({"action": "exists", "url": shared.get("url", ""), "number": shared.get("number"), "title": title}))
+            return 0
+        # A day has one report, its latest scan's: what keeps this one out of its place (kept).
+        why = kept(shared.get("body") or "", body, date)
+        if why:
+            return leave(why, shared.get("url", ""), shared["number"], title)
+        replace = shared["number"]
+        later = ("put it in the place of the text of %s by hand, unless the issue then says the same or holds the report of a "
+                 "later scan (README step 5), or later with: %s" % (shared.get("url", ""), again))
+    elif shared.get("date", "") > date:
         print("share_daily_report: not shared; the report of %s is shared already (%s), newer than this one of %s"
               % (shared["date"], shared.get("url", ""), date), file=sys.stderr)
         return 1
     if a.dry_run:
-        print(json.dumps({"dry_run": True, "repo": repo, "title": title, "chars": len(body)}, indent=1))
+        print(json.dumps({"dry_run": True, "repo": repo, "title": title, "chars": len(body),
+                          **({"replaces": shared.get("url", "")} if replace else {})}, indent=1))
         return 0
     token = os.environ.get("GITHUB_TOKEN", "")
     if not token:
         print("share_daily_report: GITHUB_TOKEN is not set; %s" % later, file=sys.stderr)
         return 2
-    # A new issue is a report only when its account can write to the repository. Asked before anything is opened:
-    # an issue no scan takes for a report would be opened again by the next scan of the day, and by this script
-    # after a post GitHub did not answer.
+    # A new issue is a report only when its account can write to the repository (an issue that is replaced is one
+    # already). Asked before anything is opened: an issue no scan takes for a report would be opened again by the
+    # next scan of the day, and by this script after a post GitHub did not answer.
     try:
-        if not can_write(repo):
+        if not replace and not can_write(repo):
             print("share_daily_report: not shared; the account of GITHUB_TOKEN cannot write to %s, and only an issue of an "
                   "account that can is a report to the next scan (README step 1). Have someone who can %s"
                   % (repo, later), file=sys.stderr)
             return 2
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError) as e:
+    except GITHUB_ERRORS as e:
         print("share_daily_report: cannot read %s with GITHUB_TOKEN (%s); %s" % (repo, e, later), file=sys.stderr)
         return 2 if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403) else 1
     try:
+        if replace:
+            return put(repo, replace, body, date, title, token)
         issue = post(repo, title, body, token)
         print(json.dumps({"action": "created", "url": issue.get("html_url", ""), "number": issue.get("number"), "title": title}))
         return 0
@@ -136,13 +262,13 @@ def main(argv=None) -> int:
         if e.code < 500:
             denied = e.code in (401, 403)
             print("share_daily_report: HTTP %d from GitHub%s; %s" % (
-                e.code, " (GITHUB_TOKEN cannot open issues in the repository; README step 1)" if denied else "", later),
-                file=sys.stderr)
+                e.code, " (GITHUB_TOKEN cannot %s issues in the repository; README step 1)" % ("edit" if replace else "open")
+                if denied else "", later), file=sys.stderr)
             return 2 if denied else 1
         failure = "HTTP %d from GitHub" % e.code
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
+    except GITHUB_ERRORS as e:
         failure = str(e) or type(e).__name__
-    return reconcile(repo, date, title, failure, later)
+    return reconcile(repo, date, title, body, failure, later, again, replace)
 
 
 if __name__ == "__main__":

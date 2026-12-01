@@ -2513,11 +2513,12 @@ class FixAccuracyTest(unittest.TestCase):
                       "the rerun after a model mismatch keeps the stop the task started with")
         self.assertIn("  const asked = 'stop_after' in rerun || questions.some((q) => q.field === 'stop_after');", src,
                       "a question about the stop itself is overruled by the control file")
-        # every result that offers a rerun goes through it: the two written where they arise as well
+        # every result that offers a rerun goes through it: the one written where it arises as well (a scan asks
+        # nothing before it scans, and offers no rerun)
         for said, why in (("  if (out.rerun_with) stopHandedOn(out.rerun_with);", "a result of nextSteps does not hand the stop on"),
-                          ("rerun_with: stopHandedOn({ answers: { image_ok: true } }) } });", "the image question does not hand the stop on"),
-                          ("rerun_with: stopHandedOn({ answers: { rescan: true } }) } });", "a scan's question does not hand the stop on")):
+                          ("rerun_with: stopHandedOn({ answers: { image_ok: true } }) } });", "the image question does not hand the stop on")):
             self.assertIn(said, src, why)
+        self.assertEqual(src.count("rerun_with: stopHandedOn("), 1, "a rerun written where it arises that this test does not know")
         self.assertIn("  if (typeof raw.stop_after === 'string' && !raw.stop_after.trim() && !('stop_after' in answers)) given.stop_after = '';", src,
                       "a stop the request's words name comes back over one the caller cleared, or the cleared field beats an answer")
         self.assertIn("An empty `stop_after` in `given` is set as well: the stop of an earlier run was lifted, and the run stops nowhere, "

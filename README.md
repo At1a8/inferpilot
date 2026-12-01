@@ -350,16 +350,20 @@ in the input box above it:
 use /workspace/inferpilot/inferpilot.js with mode=scan, inferpilot_dir=/workspace/inferpilot
 ```
 
-The scan changes no code. It writes the day's report on the framework since the last report (else the
-last 7 days): the AMD CI on main (every failing job, since when it fails and what its log says), the
+The scan changes no code. It writes the day's report on the framework since the last report of an
+earlier day (else the last 7 days): the AMD CI on main (every failing job, since when it fails and what its log says), the
 open AMD user issues under P0, P1 and P2, and the upstream changes AMD needs to follow. It ranks the
 tasks in them into `exp/scan_<time>/task_queue.md`, each with the task definition that starts it (within a
 rank the smaller effort first; a task that holds its GPUs 6 hours or more is marked long, to start apart
 from the queue, on a machine and with time of its own), and writes the report, without anything about this machine, to
 `exp/scan_<time>/daily_report.md`, which it
 shares as an issue in InferPilot's repository with `GITHUB_TOKEN` (step 1; when the token cannot write
-there, the file is yours to share). One report a day is enough: when one is less than 24 hours old, the scan asks before it starts again
-(answer `rescan`), and `upstream_repos` adds repositories to follow, such as vLLM.
+there, the file is yours to share). Every scan is a scan of its own: it scans whatever was scanned
+before, an hour ago or in another container, asks nothing on that account, and reads nothing an
+earlier scan left in this container. What it compares with is the newest report of an earlier day
+shared in InferPilot's repository, so every scan of a day gives the same account of the day, and its
+report takes the place of one shared that day. `upstream_repos` adds repositories to follow, such as
+vLLM.
 
 Every daily report also carries the **model support dashboard**
 ([`knowledge/model_support.md`](knowledge/model_support.md)): which sglang features each roadmap model
@@ -503,13 +507,21 @@ the container with its status. A run directory holds:
 
 A scan's `daily_report.md` is written to be shared, and `scripts/daily_report.py check` has made sure
 it names nothing about this machine and carries its model support dashboard. With a `GITHUB_TOKEN` that can write there (step 1) the director
-shares it as an issue in InferPilot's repository titled `InferPilot daily report <date>`, unless that day's
-is there already, and the result names it. Without one, and when that day's is not there yet, run
-`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or open a new
-issue there on GitHub, give it that title and paste the whole file. Run the check on it first when the
-director did not share it: the script does, and by hand no report goes out before it passes. A scan
+shares it as an issue in InferPilot's repository titled `InferPilot daily report <date>`, and the result
+names it. A day has one report, its latest scan's: where a scan of that day shared one before, this
+one takes its place (the issue's text is replaced, and GitHub keeps the earlier one in the issue's
+edit history). Without a token, run
+`python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or do
+by hand what it does, which begins with a look at the issues there: open a new issue with that title
+and paste the whole file where that day has none; paste it in the place of that day's text where it
+has one, unless that issue says the same or holds the report of a scan that started later; and leave
+it a file where a report of a later day is shared. Run the check on it first when the director did
+not share it: the script does, and by hand no report goes out before it passes. A scan of fewer
+sources than the report covers (`sources` without `ci`, `issues` or `upstream`) shares nothing: its
+report is a part of the day's, not the day's. A scan
 whose Dispatch failed shares nothing: the report it left may be partial. Its first line, a hidden marker, lets the next scan, in any container, find it
-there and mark what changed since.
+there and mark what changed since. Only an issue opened by an account that can write to the repository
+counts as a report: anyone can open an issue there.
 
 Before you push, read every changed line and re-run the PR's tests and measurements yourself, as the
 *Before pushing* section of `validation_report.md` gives them: it takes the machine and checks that
@@ -614,9 +626,9 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `kernel_backend_command` | `command` back end: shell command with `{task_dir}`, `{out_dir}`, `{gpu_ids}`, `{budget}`; for `geak` it replaces the default command |
 | `kernel_budget` | optimization rounds for the kernel back end (default 6), its `{budget}` |
 | `apply_prs` | `perf`: candidate PRs to apply and A/B. `issue`, `ci`: the open fix PR the run may verify (`#<n>`), or `none`: a pull request runs its author's code on this machine, so the run applies one only when it is named here, whoever wrote it; without it the run asks |
-| `sources`, `since` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`; the start of the window (default: the previous report) |
+| `sources`, `since` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`; the start of the window (default: the previous report, the newest one shared of an earlier day) |
 | `image`, `image_ok` | the image a task must run on (default: the newest daily one of the container's ROCm and GPU; another one stops Setup to ask); `true` runs on the container's image anyway |
-| `rescan`, `upstream_repos` | `scan`: `true` scans again although a report from the last 24 hours exists; more repositories to follow upstream, as `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
+| `upstream_repos` | `scan`: more repositories to follow upstream, as `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
 | `bisect_fixed` | `issue`: `true` bisects between the reporter's commit and main, with the reproduction as the test, when the first fails and the second passes, and names the commit that fixed it |
 | `reported_on` | `issue`: the model and launch configuration the report puts the task's problem on (`DeepSeek-V4.1, --tp-size 8`). A run that finds its problem on another configuration than the one it was set up for stops before Reproduce, and its result gives this to the run after it (`next.rerun_with`; `next.start` for the report's other problems): with no `gpu_ids` given, Setup takes as many GPUs as that configuration needs, and writes the launch for it |
 | `confirm_leads` | default `false`: leads, the problems roles met that are not the task's, are listed in the report with how to reproduce them, and Spinoff runs nothing on the GPUs; `true` checks each on the base commit before the report and drafts an issue for those that show there |
@@ -703,12 +715,14 @@ in a request or task title, best match first (the intake and the director run it
 keeps one InferPilot task per machine (`acquire`, `release`, `status`). `scripts/daily_report.py check`
 tells whether a daily report can be made public (no secret, local path, hostname or internal site), names every
 pull request and issue by its title as well as its number, carries its model support dashboard, and fits in an issue; `latest` finds the
-newest report shared in InferPilot's repository, which the next scan, in any container, continues from,
-and `shared` saves the last few as files, for the dashboard to go on from where the newest has none.
+newest report shared in InferPilot's repository, and with `--before <day>` the newest of an earlier
+day, which is what a scan of that day, in any container, compares with and goes on from;
+`shared` saves the last few as files, for the dashboard to go on from where the newest has none.
 Only an issue opened by an account that can write to the repository counts as a report: anyone can
 open an issue there. None of them posts. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
-InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, unless that day's
-report is there already (the director runs it at the end of a scan whose Dispatch passed).
+InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, or puts it in the place
+of that day's report where a scan of the day shared one before (the director runs it at the end of a
+scan whose Dispatch passed).
 `scripts/model_support.py` keeps the model support dashboard: `refresh` starts a scan's from the
 previous report's (else from `knowledge/model_support.json`), gives each pull request a cell cites the
 state GitHub has now, and lists the leads a reader has to decide; `set` records a cell with what

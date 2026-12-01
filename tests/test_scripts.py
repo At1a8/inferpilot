@@ -633,6 +633,25 @@ class DailyReportTest(unittest.TestCase):
                 redirect_stderr(io.StringIO()) as err:
             self.assertEqual((daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", "/nowhere/at/all"]), out.getvalue()), (1, ""))
             self.assertIn("down", err.getvalue())
+        # A scan goes on from the reports of earlier days than its own: one run again on a day that has its report
+        # passes that report over, for what it compares with and for the dashboard it starts from.
+        with mock.patch.object(daily_report, "get", get):
+            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", before="2026-11-23")], [8, 120])
+            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 1, before="2026-11-22")], [120])
+            self.assertEqual(daily_report.shared("At1a8/inferpilot", before="2026-11-20"), [])
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-23")["number"], 8)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", d, "--before", "2026-11-23"]), 0)
+            self.assertEqual(sorted(f.name for f in Path(d).iterdir()), ["2026-11-20_120.md", "2026-11-22_8.md"])
+            self.assertEqual(daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", d, "--before", "yesterday"]), 1)
+            self.assertIn("--before takes a day as YYYY-MM-DD", err.getvalue())
+        # Each says when its scan started, by its own header, and its age counts from that.
+        started = {**self.issue(9, "2026-11-22"), "created_at": "2026-11-22T23:00:00Z",
+                   "body": daily_report.MARKER + "\n# InferPilot daily report 2026-11-22\n\n| 2026-11-21 → 2026-11-22 09:17:06 | sglang |\n"}
+        with mock.patch.object(daily_report, "get", return_value=[started]):
+            got = daily_report.shared("At1a8/inferpilot")[0]
+        self.assertEqual((got["scan_at"], got["created_at"]), ("2026-11-22T09:17:06Z", "2026-11-22T23:00:00Z"))
 
     def test_the_issues_are_read_as_far_as_a_report_among_the_last_can_be(self):
         """The issues come newest first, a hundred at a time, and a repository has any number of them. An issue
@@ -807,6 +826,68 @@ class DailyReportTest(unittest.TestCase):
         with mock.patch.object(daily_report, "get", side_effect=[[stale] + undated, [newest, late]]) as get:
             self.assertEqual((daily_report.latest("At1a8/inferpilot")["number"], get.call_count), (7, 2))
 
+    def test_latest_before_a_day_is_the_newest_report_of_an_earlier_day(self):
+        """What a scan compares with. One run again on a day that has its report passes that report over: it
+        compares with the day before, as the day's first scan did, and its report takes that one's place."""
+        today, yesterday, older = self.issue(9, "2026-11-23"), self.issue(8, "2026-11-22"), self.issue(6, "2026-11-20")
+        with mock.patch.object(daily_report, "get", return_value=[today, yesterday, older]):
+            self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9)
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-23")["number"], 8)
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-24")["number"], 9, "a day without a report yet")
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-20"), {}, "none of an earlier day")
+        # A page whose only report is that day's is no answer: the page after it is read.
+        prs = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": ""} for k in range(99)]
+        with mock.patch.object(daily_report, "get", side_effect=[[today] + prs, [yesterday]]) as get:
+            got = daily_report.latest("At1a8/inferpilot", before="2026-11-23")
+        self.assertEqual((get.call_count, got["number"], got["date"]), (2, 8, "2026-11-22"))
+        # Nor is the first page that holds a report of an earlier day the last word. The issues come in the order
+        # they were opened in: a report of the 20th shared late sits before the one of the 22nd, a page further on.
+        late = self.issue(120, "2026-11-20", created="T09:00:00Z")
+        for before in ("2026-11-23", ""):
+            with mock.patch.object(daily_report, "get", side_effect=[[late] + prs, [yesterday, older]]) as get:
+                got = daily_report.latest("At1a8/inferpilot", before=before)
+            self.assertEqual((get.call_count, got["number"], got["date"]), (2, 8, "2026-11-22"), "before=%r" % before)
+        with mock.patch.object(daily_report, "get", side_effect=[[late] + prs, [yesterday]]) as get:
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", pages=1)["number"], 120, "as many pages as it is given, and no more")
+            self.assertEqual(get.call_count, 1)
+        # An issue that carries the marker under a title without a date is no report of an earlier day.
+        with mock.patch.object(daily_report, "get", return_value=[{**self.issue(7, "2026-11-21"), "title": "notes on the report"}]):
+            self.assertEqual(daily_report.latest("At1a8/inferpilot", before="2026-11-23"), {})
+        with mock.patch.object(daily_report, "get", return_value=[today, yesterday]), redirect_stdout(io.StringIO()) as out, \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(daily_report.main(["latest", "--repo", "At1a8/inferpilot", "--before", "2026-11-23"]), 0)
+            for no_day in ("yesterday", "2026-1-5", "2026-11-31", "20261123"):
+                self.assertEqual(daily_report.main(["latest", "--repo", "At1a8/inferpilot", "--before", no_day]), 1, no_day)
+        self.assertEqual(json.loads(out.getvalue())["number"], 8, "and nothing is printed for a day it cannot read")
+        self.assertIn("--before takes a day as YYYY-MM-DD, not 'yesterday'", err.getvalue())
+
+    def test_a_shared_report_is_as_old_as_its_scan_not_as_the_issue_it_is_in(self):
+        """A later scan of a day puts its report in the place of that day's: the issue keeps the time it was opened
+        at. A report opened at 08:00 and replaced at 23:00 is ten hours old at 09:00 the next day, not twenty-five.
+        The report's header says when its scan started, which is also what two scans of a day are told apart by."""
+        now = daily_report.dt.datetime(2026, 11, 23, 9, 0, tzinfo=daily_report.dt.timezone.utc)
+        header = "| Window (UTC) | Image |\n|---|---|\n| 2026-11-15 → %s | `image` |\n"
+        body = daily_report.MARKER + "\n# InferPilot daily report 2026-11-22 — sglang main `abc`\n\n" + header % "2026-11-22 23:00"
+        self.assertEqual(daily_report.scan_time(body, "2026-11-22", now), "2026-11-22T23:00:00Z", "to the minute, as older reports say it")
+        # To the second, as RUN_DIR's name has it: two scans of a day that started in the same minute are told apart.
+        self.assertEqual(daily_report.scan_time(header % "2026-11-22 23:00:50", "2026-11-22", now), "2026-11-22T23:00:50Z")
+        self.assertEqual(daily_report.scan_time(header % "2026-11-22 23:00:50:07", "2026-11-22", now), "", "no time of a day")
+        for text, why in ((header % "2026-11-22 23:00", "of another day than the report's"),
+                          (header % "2026-11-23 10:00", "not come yet"), (header % "2026-11-22", "no time"),
+                          (header % "2026-11-22 25:00", "no time of a day"), ("no header", "no window")):
+            self.assertEqual(daily_report.scan_time(text, "2026-11-23", now), "", why)
+        replaced = {**self.issue(8, "2026-11-22", created="T08:00:00Z"), "body": body}
+        with mock.patch.object(daily_report, "get", return_value=[replaced]), mock.patch.object(daily_report, "age_hours") as age:
+            got = daily_report.latest("At1a8/inferpilot")
+        self.assertEqual((got["scan_at"], got["created_at"]), ("2026-11-22T23:00:00Z", "2026-11-22T08:00:00Z"))
+        age.assert_called_once_with("2026-11-22T23:00:00Z")
+        self.assertEqual(daily_report.age_hours(got["scan_at"], now), 10.0)
+        # A report whose header does not say is as old as its issue, as before.
+        with mock.patch.object(daily_report, "get", return_value=[self.issue(8, "2026-11-22", created="T08:00:00Z")]), \
+                mock.patch.object(daily_report, "age_hours") as age:
+            self.assertEqual(daily_report.latest("At1a8/inferpilot")["scan_at"], "")
+        age.assert_called_once_with("2026-11-22T08:00:00Z")
+
     def test_it_never_writes(self):
         src = (Path(__file__).resolve().parent.parent / "scripts" / "daily_report.py").read_text()
         self.assertNotRegex(src, r"method=|\"POST\"|\"PATCH\"|\"PUT\"|\"DELETE\"")
@@ -824,14 +905,23 @@ class ShareDailyReportTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.report = Path(tmp.name) / "daily_report.md"
 
-    def share(self, body=None, token="t", shared=None, post=None, flags=(), after=None, writer=True):
-        """after: what the repository's issues show when they are read again after a post GitHub did not answer.
-        writer: whether the token's account can write to the repository, or what asking GitHub raises."""
+    def share(self, body=None, token="t", shared=None, post=None, flags=(), after=None, repo="At1a8/inferpilot", writer=True,
+              others=(), lost=False):
+        """shared: the latest shared report as the script first finds it; where it is that day's, its issue has that
+        text, which the script reads again by its number and writes to (the updates it made: self.updated).
+        post: what GitHub answers a post, or an update, with when it is an exception; such an update arrives all the
+        same unless `lost`. after: what the latest report is when it is looked up again after a post GitHub did not
+        answer, or what reading the issue again raises. others: what other scans write to the day's issue meanwhile:
+        the first once this script has found the issue (None for nothing), each next one right after an update of
+        this script's. repo: given with --repo, or the checkout's origin when None. writer: whether the token's
+        account can write to the repository, or what asking GitHub raises."""
         self.report.write_text(self.REPORT if body is None else body)
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
         if token:
             env["GITHUB_TOKEN"] = token
-        posted = []
+        posted, self.updated, others = [], [], list(others)
+        found = shared if isinstance(shared, dict) else {}  # (an exception: the look for the day's report fails)
+        issue = {"number": found.get("number"), "html_url": found.get("url", ""), "body": found.get("body", "")}
 
         def fake_post(repo, title, text, tok):
             posted.append((repo, title, text, tok))
@@ -839,13 +929,35 @@ class ShareDailyReportTest(unittest.TestCase):
                 raise post
             return {"number": 7, "html_url": "https://github.com/At1a8/inferpilot/issues/7"}
 
+        def fake_update(repo, number, text, tok):
+            self.updated.append((repo, number, text, tok))
+            if not (isinstance(post, Exception) and lost):
+                issue["body"] = text
+                if others:
+                    issue["body"] = others.pop(0)
+            if isinstance(post, Exception):
+                raise post
+            return {"number": number, "html_url": "https://github.com/At1a8/inferpilot/issues/%d" % number}
+
+        def fake_get(path):
+            self.reads.append(path)
+            if isinstance(after, Exception) and self.updated:
+                raise after
+            if len(self.reads) == 1 and others and not self.updated:
+                first = others.pop(0)
+                issue["body"] = issue["body"] if first is None else first
+            return dict(issue)
+
+        self.reads = []
         self.lookups = mock.MagicMock(side_effect=[shared or {}] + ([] if after is None else [after]))
         self.asked = mock.MagicMock(side_effect=[writer] if isinstance(writer, Exception) else None, return_value=writer)
         with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out, \
                 redirect_stderr(io.StringIO()) as err, mock.patch.object(daily_report, "latest", self.lookups), \
+                mock.patch.object(daily_report, "get", fake_get), mock.patch.object(daily_report, "default_repo", lambda: "o/origin"), \
+                mock.patch.object(share_daily_report, "post", side_effect=fake_post), \
                 mock.patch.object(share_daily_report, "can_write", self.asked), \
-                mock.patch.object(share_daily_report, "post", side_effect=fake_post):
-            rc = share_daily_report.main([str(self.report), "--repo", "At1a8/inferpilot", *flags])
+                mock.patch.object(share_daily_report, "update", side_effect=fake_update):
+            rc = share_daily_report.main([str(self.report), *(["--repo", repo] if repo else []), *flags])
         return rc, out.getvalue(), err.getvalue(), posted
 
     def test_an_account_that_cannot_write_to_the_repository_opens_no_issue(self):
@@ -863,6 +975,10 @@ class ShareDailyReportTest(unittest.TestCase):
         for kwargs in ({"token": ""}, {"flags": ["--dry-run"]}, {"shared": day}):
             self.share(writer=False, **kwargs)
             self.asked.assert_not_called()
+        # An issue that is replaced is a report already, whoever replaces it: GitHub says who may edit it.
+        rc, out, err, posted = self.share(shared={**day, "body": self.REPORT + "\nolder"}, writer=False)
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1))
+        self.asked.assert_not_called()
         # GitHub cannot be asked: nothing is opened either, and a token it refuses is a token that cannot share.
         down = share_daily_report.urllib.error.URLError("timed out")
         denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 401, "Bad credentials", {}, None)
@@ -888,12 +1004,22 @@ class ShareDailyReportTest(unittest.TestCase):
 
     def test_a_post_github_did_not_answer_is_looked_up_before_anything_else(self):
         timeout = share_daily_report.urllib.error.URLError("timed out")
-        day = {"date": "2026-11-23", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9"}
+        day = {"date": "2026-11-23", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9", "body": self.REPORT + "\r\n"}
         rc, out, err, posted = self.share(post=timeout, after=day)
         self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"]), (0, "created", day["url"]), "opened all the same")
         rc, out, err, posted = self.share(post=timeout, after={})
         self.assertEqual((rc, out), (1, ""))
         self.assertIn("share it by hand", err)
+        # That day's issue is there, with another report: another container opened it meanwhile. Whether this
+        # one was opened as well is not known, and the other's report is not to be written over by hand: the
+        # command looks before it writes.
+        rc, out, err, posted = self.share(post=timeout, after={**day, "body": "another scan's report"})
+        self.assertEqual((rc, out), (6, ""), "not created: the day's issue says something else")
+        self.assertIn("%s does not say what this report says: what was sent may be on its way, or another scan's report has come in "
+                      "its place" % day["url"], err)
+        self.assertRegex(err, r"run the command again, which leaves the report of a later scan where it is: python3 .*daily_report\.md "
+                              r"--repo At1a8/inferpilot\n$")
+        self.assertNotIn("by hand", err)
         rc, out, err, posted = self.share(post=timeout, after=share_daily_report.urllib.error.URLError("down"))
         self.assertEqual((rc, out), (6, ""), "cannot tell")
         self.assertIn("before sharing it by hand", err)
@@ -913,13 +1039,184 @@ class ShareDailyReportTest(unittest.TestCase):
         self.assertEqual(posted, [("At1a8/inferpilot", "InferPilot daily report 2026-11-23", self.REPORT, "t")],
                          "titled as daily_report.py latest reads it back, the whole file as the body")
 
-    def test_that_days_report_shared_already_is_not_posted_again_with_or_without_a_token(self):
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
+    def test_every_scan_shares_its_report_in_the_place_of_that_days(self):
+        """A day has one report, and every scan shares its own: whatever was shared that day before, by a scan an
+        hour ago or by another container, this scan's report takes its place. Nobody is asked, and no flag says
+        that the scan was run again."""
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
+        rc, out, err, posted = self.share(shared=day)
+        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"], posted), (0, "updated", day["url"], []), err)
+        self.assertEqual(self.updated, [("At1a8/inferpilot", 5, self.REPORT, "t")],
+                         "the same issue, the whole file in the place of its text")
+        # It says the same already, as GitHub gives a body back: nothing to write, with or without a token.
+        same = {**day, "body": self.REPORT.replace("\n", "\r\n") + "\r\n"}
         for token in ("t", ""):
-            rc, out, err, posted = self.share(token=token, shared=day)
-            self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"], posted), (0, "exists", day["url"], []), err)
+            rc, out, err, posted = self.share(shared=same, token=token)
+            self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"], posted, self.updated), (0, "exists", day["url"], [], []), err)
+        # A day without its report yet gets it as on any other day; a later day's report is not replaced by an older one.
         rc, out, err, posted = self.share(shared={**day, "date": "2026-11-22"})
-        self.assertEqual((rc, len(posted)), (0, 1), "the day before's report does not stop today's")
+        self.assertEqual((rc, json.loads(out)["action"], len(posted), self.updated), (0, "created", 1, []), "the day before's does not stop today's")
+        rc, out, err, posted = self.share(shared={**day, "date": "2026-11-24"})
+        self.assertEqual((rc, out, posted, self.updated), (1, "", [], []))
+        self.assertIn("newer than this one of 2026-11-23", err)
+        # What it would do, and without a token what a human does instead.
+        rc, out, err, posted = self.share(shared=day, flags=["--dry-run"])
+        self.assertEqual((rc, json.loads(out)["replaces"], posted, self.updated), (0, day["url"], [], []))
+        rc, out, err, posted = self.share(shared=day, token="")
+        self.assertEqual((rc, out, self.updated), (2, "", []))
+        self.assertIn("put it in the place of the text of %s by hand" % day["url"], err)
+        self.assertRegex(err, r"or later with: python3 .*daily_report\.md --repo At1a8/inferpilot\n$",
+                         "the command that does it once the token is set, in the repository this one was given")
+        # Without --repo the command names none either: it is the checkout's origin both times.
+        rc, out, err, posted = self.share(shared=day, token="", repo=None)
+        self.assertRegex(err, r"or later with: python3 .*daily_report\.md\n$")
+        rc, out, err, posted = self.share(token="", repo="other/fork")
+        self.assertRegex(err, r"or later with: python3 .*daily_report\.md --repo other/fork\n$", "also for a report that replaces none")
+        # The report is checked before anything: one that may not be shared replaces nothing.
+        self.assertEqual(self.share(body=self.REPORT + "weights in /data/models/x\n", shared=day)[0], 3)
+        self.assertEqual(self.updated, [])
+        # There is no word for a scan that was run again: every scan shares in the same way.
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            share_daily_report.main([str(self.report), "--update"])
+
+    def started(self, at, text=""):
+        """The report, with the header that says when its scan started (the end of its window)."""
+        head = "| Window (UTC) | Image | Sources | Previous report |\n|---|---|---|---|\n| 2026-11-22 → %s | `img` | ci, issues, upstream | none |\n\n" % at
+        return self.REPORT.replace("`2be81e0ddc`\n\n", "`2be81e0ddc`\n\n" + head, 1) + text
+
+    def test_the_days_report_is_its_latest_scans(self):
+        """Two containers scan on a day, and the one that started first finishes last: its report is the older
+        account of the day, and does not take the place of the other's. Which scan is the later one the two
+        reports say themselves, in their headers; where either does not say, the report in hand takes the place."""
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
+        mine = self.started("2026-11-23 09:17:06")
+        self.assertEqual(daily_report.scan_time(mine, "2026-11-23"), "2026-11-23T09:17:06Z")
+        for token in ("t", ""):  # nothing to write: no token is asked for
+            rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 09:30:00", "of the later scan\n")}, token=token)
+            got = json.loads(out)
+            self.assertEqual((rc, got["action"], got["url"], got["scan_at"], got["this_scan_at"], posted, self.updated),
+                             (0, "newer", day["url"], "2026-11-23T09:30:00Z", "2026-11-23T09:17:06Z", [], []), err)
+        for what, theirs in (("of an earlier scan", self.started("2026-11-23 08:05:00", "of the morning\n")),
+                             ("of the same scan, written again", self.started("2026-11-23 09:17:06", "before the dashboard was put right\n")),
+                             ("to the minute, of an earlier one", self.started("2026-11-23 09:17", "older\n")),
+                             ("that does not say", self.REPORT + "by hand\n"),
+                             ("that says another day's time", self.started("2026-11-24 01:00:00", "odd\n")),
+                             ("that says a time that has not come", self.started("2026-11-23 09:30:00", "odd\n").replace("2026-11-23 09:30:00", "2099-11-23 09:30:00"))):
+            rc, out, err, posted = self.share(body=mine, shared={**day, "body": theirs})
+            self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1), what)
+        # This report does not say when its scan started: it is the one in hand, and takes the place.
+        rc, out, err, posted = self.share(shared={**day, "body": self.started("2026-11-23 09:30:00", "of a later scan\n")})
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1))
+        # For a dry run as well: it says what would be left as it is.
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 09:30:00", "later\n")}, flags=["--dry-run"])
+        self.assertEqual((rc, json.loads(out)["action"]), (0, "newer"))
+
+    def test_an_update_github_did_not_answer_is_looked_up_before_anything_else(self):
+        timeout = share_daily_report.urllib.error.URLError("timed out")
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
+        rc, out, err, posted = self.share(shared=day, post=timeout)
+        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"]), (0, "updated", day["url"]), "replaced all the same")
+        # It is the issue that was written to which is read again, by its number: by then the latest report may be
+        # the next day's, from another container, and would say nothing of this one.
+        self.assertEqual((set(self.reads), self.lookups.call_count), ({"/repos/At1a8/inferpilot/issues/5"}, 1))
+        # The issue does not say what the report says: that is no answer either. The update may be on its way, or
+        # another scan's report has come there, and one put there by hand could overwrite a newer report: cannot
+        # tell, not failed, and the command, which looks before it writes, is what is run again.
+        for others in ((), (None, "another scan's report")):
+            rc, out, err, posted = self.share(shared=day, post=timeout, lost=not others, others=others)
+            self.assertEqual((rc, out), (6, ""), others)
+            self.assertIn("%s does not say what this report says: what was sent may be on its way, or another scan's report has come "
+                          "in its place. Look at the issue again in a few minutes" % day["url"], err)
+            self.assertRegex(err, r"run the command again, which leaves the report of a later scan where it is: python3 .*daily_report\.md "
+                                  r"--repo At1a8/inferpilot\n$")
+            self.assertNotIn("by hand", err)
+        rc, out, err, posted = self.share(shared=day, post=timeout, after=share_daily_report.urllib.error.URLError("down"))
+        self.assertEqual((rc, out), (6, ""), "cannot tell")
+        self.assertIn("whether it was updated", err)
+        denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "Forbidden", {}, None)
+        rc, out, err, posted = self.share(shared=day, post=denied)
+        self.assertEqual((rc, out, self.lookups.call_count), (2, "", 1), "a 4xx is GitHub's answer: no second look")
+        self.assertIn("GITHUB_TOKEN cannot edit issues", err)
+
+    def test_the_issue_is_read_before_it_is_written_to_and_after(self):
+        """GitHub has no write that is refused when the issue changed since it was read. Between the look for the
+        day's report and the write, another scan may have put its report there; and right after the write, one that
+        looked before it may put its own over it. The issue is read just before each write and again after it, and
+        the same rules decide once more: a later scan's report keeps the place, an earlier one's is written over."""
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
+        mine, morning = self.started("2026-11-23 09:17:06"), self.started("2026-11-23 08:05:00", "of the morning\n")
+        earlier, later = self.started("2026-11-23 09:00:00", "of a scan before this one\n"), self.started("2026-11-23 10:00:00", "of a later scan\n")
+        issue = "/repos/At1a8/inferpilot/issues/5"
+        # Nothing came in between: read, written, read again.
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning})
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated), self.reads), (0, "updated", 1, [issue, issue]), err)
+        # A later scan's report came there after the look for the day's: it keeps the place, and nothing is written.
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[later])
+        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["scan_at"], self.updated), (0, "newer", "2026-11-23T10:00:00Z", []), err)
+        # An earlier scan's came there: it is written over, like the morning's.
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[earlier])
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", 1), err)
+        # This report itself is there by then (a director that shared it, did not return, and shares it again).
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[mine])
+        self.assertEqual((rc, json.loads(out)["action"], self.updated), (0, "exists", []), err)
+        # Right after the write an earlier scan, which had looked before it, puts its own report over it: written again.
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None, earlier])
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated), len(self.reads)), (0, "updated", 2, 3), err)
+        # A later scan does the same: its report keeps the place, and this one is said to have been overtaken.
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None, later])
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "newer", 1), err)
+        # Written over every time: which report stays there cannot be told, and the script does not go on for ever.
+        tries = share_daily_report.TRIES
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None] + [earlier] * tries)
+        self.assertEqual((rc, out, len(self.updated), len(self.reads)), (6, "", tries, tries + 1))
+        self.assertIn("written to %s %d times, and each time another report came after it" % (day["url"], tries), err)
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None] + [earlier] * (tries - 1))
+        self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", tries), "the last write stood")
+
+    def test_a_report_a_newer_table_wrote_is_not_replaced(self):
+        """Every scan of a day starts from the day before, so it does not see what another scan of the day shared.
+        One from a checkout whose table of the model support dashboard is older would put a smaller dashboard in the
+        place of that one: the rows, columns or pull requests the newer table has more would be gone, with what was
+        decided for them. The script reads the dashboard of the report it is about to replace."""
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
+        ahead = self.REPORT.replace("| **GLM-5.3-Flash** |", "| **GLM-6** |") + "of a newer checkout\n"
+        self.assertNotEqual(ahead.count("| **GLM-6** |"), 0)
+        self.assertEqual(share_daily_report.newer_table(ahead), "row GLM-6")
+        for flags, token in (((), "t"), (("--dry-run",), "t"), ((), "")):  # before anything is written, or asked for
+            rc, out, err, posted = self.share(shared={**day, "body": ahead}, flags=flags, token=token)
+            self.assertEqual((rc, out, posted, self.updated), (8, "", [], []), (flags, token))
+            self.assertIn("that day's report (%s) carries a model support dashboard with what this checkout's table does not define "
+                          "(row GLM-6): a newer table wrote it" % day["url"], err)
+            self.assertIn("Update the InferPilot checkout, then scan again.", err)
+        # Also when it came there after the look for the day's report.
+        rc, out, err, posted = self.share(shared={**day, "body": "the morning's report"}, others=[ahead])
+        self.assertEqual((rc, out, self.updated), (8, "", []))
+        # A later scan's report keeps its place for that alone, whatever table wrote it; one without a dashboard,
+        # or with one that does not read, has nothing a whole one would take away.
+        mine = self.started("2026-11-23 09:17:06")
+        rc, out, err, posted = self.share(body=mine, shared={**day, "body": self.started("2026-11-23 10:00:00").replace("| **GLM-5.3-Flash** |", "| **GLM-6** |")})
+        self.assertEqual((rc, json.loads(out)["action"]), (0, "newer"))
+        for theirs in ("the morning's report", model_support.BLOCK.sub("", self.REPORT) + "by hand\n",
+                       self.REPORT.replace(model_support.CLOSE, "") + "cut short\n"):
+            self.assertEqual(share_daily_report.newer_table(theirs), "")
+            rc, out, err, posted = self.share(shared={**day, "body": theirs})
+            self.assertEqual((rc, json.loads(out)["action"]), (0, "updated"), theirs[:30])
+
+    def test_an_issue_is_edited_with_its_text_alone(self):
+        seen = []
+
+        def urlopen(req, timeout=0):
+            seen.append((req.get_method(), req.full_url, json.loads(req.data), req.get_header("Authorization")))
+            return io.BytesIO(b'{"number": 5, "html_url": "u"}')
+
+        with mock.patch.object(share_daily_report.urllib.request, "urlopen", urlopen):
+            share_daily_report.update("At1a8/inferpilot", 5, "the report", "t")
+            share_daily_report.post("At1a8/inferpilot", "InferPilot daily report 2026-11-23", "the report", "t")
+        self.assertEqual(seen, [
+            ("PATCH", "https://api.github.com/repos/At1a8/inferpilot/issues/5", {"body": "the report"}, "Bearer t"),
+            ("POST", "https://api.github.com/repos/At1a8/inferpilot/issues",
+             {"title": "InferPilot daily report 2026-11-23", "body": "the report"}, "Bearer t")],
+            "an update leaves the issue's title, state and labels as they are")
 
     def test_a_report_older_than_the_latest_shared_is_not_posted(self):
         newer = {"date": "2026-11-24", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9"}
@@ -1207,6 +1504,7 @@ class ModelSupportTest(unittest.TestCase):
         for reports in (of_another, [of_another, older]):
             with self.assertRaisesRegex(model_support.Outdated, r"does not define \(repository kernels\): a newer table wrote it"):
                 model_support.start(self.tiny(), reports)
+        partial = "# a report from before the dashboard\n"
         # A table that has none of this one's rows or columns any more: a newer table's all the same, whole for all
         # this checkout can tell, and no damaged report to pass over for an older one or for the repository's table.
         renamed = block
@@ -1217,9 +1515,11 @@ class ModelSupportTest(unittest.TestCase):
         got = model_support.read_report(renamed, self.tiny(), strict=False)
         self.assertEqual((len(got["seen"]), got["unknown"]),
                          (0, ["column PD2", "column SP2", "row Kimi-K9", "row GLM-9", "column Monokernel 2"]))
-        for reports in (renamed, [renamed, older], [older, renamed]):
+        for reports in (renamed, [renamed, older], [partial, renamed, older], [partial, older, renamed]):
             with self.assertRaisesRegex(model_support.Outdated, r"does not define \(column PD2, .*\): a newer table wrote it"):
                 model_support.start(self.tiny(), reports)
+        # A report after a previous one that has a dashboard is not looked at: the scan goes on from the previous one.
+        self.assertEqual(model_support.start(self.tiny(), [older, renamed])[1]["base_from"], "the previous report")
         with self.assertRaisesRegex(model_support.Unreadable, "has a column the dashboard does not: PD2"):
             model_support.read_report(renamed, self.tiny())
         # One the table had and retired, by its name: the report is read without it, and says so.
@@ -2303,11 +2603,14 @@ class ModelSupportTest(unittest.TestCase):
                 ([before, partial, good], "an earlier report", "open #20", ["The previous report carries no dashboard: this"]),
                 (["", good], "an earlier report", "open #20", ["The previous report carries no dashboard: this"]),
                 ([good, partial], "the previous report", "open #20", []),
-                # of two that read, the newer one, wherever it stands; of the same one twice, the one given first
+                # among those after a previous report that has none: the newer one, wherever it stands
                 ([partial, older, good], "an earlier report", "open #20", ["carries no dashboard that reads ("]),
                 ([partial, good, older], "an earlier report", "open #20", ["carries no dashboard that reads ("]),
+                # the previous report's, where it has one: it is the report of the newest earlier day, whenever
+                # another report's dashboard was made (a scan that started before midnight may read GitHub after
+                # one that started after it, and its report is the older day's all the same)
                 ([good, older], "the previous report", "open #20", []),
-                ([older, good], "an earlier report", "open #20", ["The previous report has an older dashboard than another report: this"]),
+                ([older, good], "the previous report", "closed #20", []),
                 ([good, good], "the previous report", "open #20", []),
                 # one from a time that has not come is no dashboard to go on from: no pull request would be listed until then
                 ([to_come, older], "an earlier report", "closed #20", ["a time that has not come"]),
@@ -2398,11 +2701,17 @@ class ModelSupportTest(unittest.TestCase):
             self.assertEqual(model_support.read_report(report, self.tiny())["as_of"], {
                 "pulls": "2026-11-25T00:00:00Z", "commits": {"o/fw": "a" * 40, "o/mono": "b" * 40}, "at": at}, "neither read GitHub")
         partial = "# a scan whose Dispatch failed\n"
-        for reports in ([partial, first, second], [partial, second, first], [second, first], [first, second]):
+        for reports in ([partial, first, second], [partial, second, first], [second, first]):
             with mock.patch.object(model_support, "now", lambda: "2026-11-28T07:00:00Z"):
                 dash, state = model_support.start(self.tiny(), reports)
             self.assertEqual((self.text(dash, "glm_amd_pd"), dash.as_of["at"], dash.as_of["pulls"]),
                              ("#50", "2026-11-27T07:00:00Z", "2026-11-25T00:00:00Z"), [r[:30] for r in reports])
+        # That is among the reports after a previous one that has no dashboard. A previous report that has one is
+        # gone on from, whatever was made later: it is the report of the newest earlier day.
+        with mock.patch.object(model_support, "now", lambda: "2026-11-28T07:00:00Z"):
+            dash, state = model_support.start(self.tiny(), [first, second])
+        self.assertEqual((self.text(dash, "glm_amd_pd"), dash.as_of["at"], state["base_from"], state["notes"]),
+                         ("open #50", "2026-11-26T07:00:00Z", "the previous report", []))
         # The table was read again after those pull requests were, and before the second scan made its dashboard:
         # that dashboard is the newer one still, with what it decided, though its pull requests are as of before.
         reseeded = self.tiny()

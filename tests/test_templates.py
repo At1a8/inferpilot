@@ -190,9 +190,13 @@ class ScanTemplatesTest(unittest.TestCase):
                          "the curator has a part in the dashboard: it would propose the table as a pull request")
         scout = " ".join((ROOT / "roles" / "scout.md").read_text(encoding="utf-8").split())
         self.assertIn("refresh --previous RUN_DIR/previous_report.md --repo-dir <main> --out RUN_DIR/model_support.json", scout)
-        # The dashboard goes on from the previous report: that is the newer of this container's last scan and the
-        # last report shared, or a scan would lose what another container decided since.
-        self.assertIn("The previous report is the newer of two", scout)
+        # The dashboard goes on from the previous report: the newest one of an earlier day that is shared, the same
+        # for every container, and for every scan of a day, which then counts its progress from the day before.
+        # Nothing an earlier scan left in the container is read for it.
+        self.assertIn("the previous report, which the scan compares with. It is the newest report of an earlier day shared in "
+                      "InferPilot's repository", scout)
+        self.assertIn("The model support dashboard goes on from it as well", scout)
+        self.assertIn("and not one from under `exp_root`", scout)
         dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
         self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/daily_report.md", dispatcher)
         self.assertIn("`since`", dispatcher, "the dispatcher is not told where the Summary's line takes what the cells changed since")

@@ -4,7 +4,8 @@ the report goes to InferPilot's repository as an issue through scripts/share_dai
 
     python3 scripts/daily_report.py check RUN_DIR/daily_report.md   # public-safe, titled and short enough?
     python3 scripts/daily_report.py latest                          # the newest shared report: date, URL, age, body
-    python3 scripts/daily_report.py shared --out-dir RUN_DIR/shared # the newest shared reports, each saved as a file
+    python3 scripts/daily_report.py latest --before 2026-11-30      # the newest one of an earlier day
+    python3 scripts/daily_report.py shared --before 2026-11-30 --out-dir RUN_DIR/shared   # the last ones, each saved as a file
 
 check: exit 3 when a line holds a secret (a token or key by its form) or names a local path (under one of the usual
 roots or one this machine mounts storage on, or the root itself), this machine or a sibling, or the company's network
@@ -17,10 +18,15 @@ carries the report's marker and was opened by an account that can write to the r
 there), `{}` when there is none; it reads a public repository, with GITHUB_TOKEN when set. In a repository a person
 owns that is the owner and every collaborator; in an organization's, what a member or a collaborator may do GitHub
 says to a token that can itself write, and where it does not say, such an account's issue is no report (said once,
-on stderr).
+on stderr). Its `scan_at` is when the report's scan started, as the report's own header says it, and `age_hours`
+counts from that: an issue keeps the time it was opened at when a later scan of the day puts its report in that
+one's place.
 shared: the shared reports of the latest dates, --limit of them (5), each saved under --out-dir as <date>_<issue>.md;
 it prints them, the latest first, with the file of each. A scan's model support dashboard goes on from the newest
 one that carries a dashboard which reads, and the newest report is not always that one.
+--before, for either: of the latest dates before that day (UTC, as a report's date is). They are the reports a scan
+compares with and goes on from, those of earlier days than its own: every scan of a day compares with the day
+before, whatever was scanned that day already, and its report takes the place of that day's.
 Standard library only.
 """
 from __future__ import annotations
@@ -47,9 +53,10 @@ MARKER = "<!-- inferpilot:daily-report -->"
 ISSUE_LIMIT = 65536  # characters GitHub accepts in an issue body
 # Whose issue is a report. Anyone can open an issue in a public repository, with the report's marker and a title of
 # any date, and change it afterwards. A scan goes on from the report it finds: its queue, and its model support
-# dashboard, which is kept in the reports and nowhere else. Only an issue of an account that can write to the
-# repository is a report. GitHub's author_association says who may be such an account: the owner, a member of the
-# owner's organization, a collaborator. What the last two may do there it says when asked (writes).
+# dashboard, which is kept in the reports and nowhere else; and a later scan of the day puts its own report in that
+# issue's place. Only an issue of an account that can write to the repository is a report. GitHub's
+# author_association says who may be such an account: the owner, a member of the owner's organization, a
+# collaborator. What the last two may do there it says when asked (writes).
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")
 # The system's own top-level directories, whatever is mounted on them (a host's /var, a container's /etc/hosts).
 SYSTEM_ROOTS = {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32", "media", "proc", "run", "sbin", "snap",
@@ -212,6 +219,35 @@ def report_date(issue: dict) -> str:
     return m.group(1) if m else ""
 
 
+# The window a report's header gives ends with the time its scan started: | 2026-11-23 → 2026-11-30 09:17:06 | ... |
+# To the second, as RUN_DIR's name has it: two scans of a day are told apart by it. Older reports give the minute.
+WINDOW_END = re.compile(r"→\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)(?![:\d])")
+
+
+def scan_time(body: str, date: str = "", now: dt.datetime | None = None) -> str:
+    """When the scan of a report started (2026-11-30T09:17:06Z), as the window in its header ends with it, to the
+    second, or to the minute in a report from before it said the second; '' when the header does not say, or says
+    a time that cannot be it: of another day than the report's `date`, or one that has not come yet."""
+    m = WINDOW_END.search("\n".join(body.splitlines()[:40]))
+    if not m or (date and m.group(1) != date):
+        return ""
+    try:
+        at = dt.datetime.strptime("%s %s" % (m.group(1), m.group(2) if m.group(2).count(":") == 2 else m.group(2) + ":00"),
+                                  "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return ""
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ") if at <= (now or dt.datetime.now(dt.timezone.utc)) else ""
+
+
+def is_day(text: str) -> bool:
+    """Whether a text is a day of the calendar as a report's title writes it, YYYY-MM-DD: days in that form sort
+    as they follow each other, which is how two reports' dates are compared."""
+    try:
+        return dt.datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d") == text
+    except ValueError:
+        return False
+
+
 def writes(repo: str, issue: dict, asked: dict) -> bool:
     """Whether the account that opened an issue can write to the repository: only its issue is a report. The owner
     can, and so can every collaborator of a repository that a person owns: such a repository has no other kind.
@@ -248,7 +284,7 @@ def writes(repo: str, issue: dict, asked: dict) -> bool:
     return asked[account] is True
 
 
-def shared(repo: str, limit: int = 0, pages: int = 100) -> list:
+def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "") -> list:
     """The shared reports, the latest date first (by its title; one shared late is older all the same), `limit` of
     them at most, all of them when 0: the issues that carry the marker and whose author can write to the
     repository (writes), among the repository's issues, a page of 100 at a time from the newest on and `pages` of
@@ -256,25 +292,33 @@ def shared(repo: str, limit: int = 0, pages: int = 100) -> list:
     a report shared late sits before newer ones, so the first page that holds a report is not the last word. The
     reading stops where no issue further on can be among them: at the end of the issues, or, once `limit` of them
     are found, where the issues were opened before the day of the oldest of those, since an issue opened before a
-    day is no report of that day or of a later one."""
+    day is no report of that day or of a later one. `before` (YYYY-MM-DD): those of the latest dates before that
+    day, a report of that day or of a later one being passed over. `scan_at`: when the report's scan started, by
+    its own header, and `age_hours` counts from it, else from when the issue was opened: an issue whose text a
+    later scan of the day replaced keeps the time it was opened at."""
     found, asked = [], {}
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
-        found += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "") and writes(repo, i, asked)]
+        found += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")
+                  and (not before or "" < report_date(i) < before) and writes(repo, i, asked)]
         if len(batch) < 100:
             break
         newest, opened = sorted((report_date(i) for i in found), reverse=True)[:limit], [(b.get("created_at") or "")[:10] for b in batch]
         if limit and len(newest) == limit and all(opened) and min(opened) < newest[-1]:
             break
     found.sort(key=lambda i: (report_date(i), i.get("created_at") or ""), reverse=True)
-    return [{"date": report_date(i), "number": i["number"], "url": i.get("html_url", ""), "state": i.get("state", ""),
-             "created_at": i.get("created_at") or "", "age_hours": age_hours(i["created_at"]) if i.get("created_at") else None,
-             "body": i.get("body", "")} for i in (found[:limit] if limit else found)]
+    out = []
+    for i in (found[:limit] if limit else found):
+        stamp, scan = i.get("created_at") or "", scan_time(i.get("body") or "", report_date(i))
+        out.append({"date": report_date(i), "number": i["number"], "url": i.get("html_url", ""), "state": i.get("state", ""),
+                    "created_at": stamp, "scan_at": scan, "age_hours": age_hours(scan or stamp) if scan or stamp else None,
+                    "body": i.get("body", "")})
+    return out
 
 
-def latest(repo: str, pages: int = 100) -> dict:
-    """The shared report of the latest date, {} when there is none (shared)."""
-    found = shared(repo, 1, pages)
+def latest(repo: str, pages: int = 100, before: str = "") -> dict:
+    """The shared report of the latest date, or of the latest date before a day; {} when there is none (shared)."""
+    found = shared(repo, 1, pages, before)
     return found[0] if found else {}
 
 
@@ -298,11 +342,14 @@ def main(argv=None) -> int:
     c.add_argument("file")
     lt = sub.add_parser("latest", help="the newest shared report in InferPilot's repository")
     lt.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
+    lt.add_argument("--before", default="", metavar="YYYY-MM-DD",
+                    help="the newest report of an earlier day than this one (UTC): what a scan of that day compares with")
     sh = sub.add_parser("shared", help="the newest shared reports, each saved as a file: what a scan's model support "
                                        "dashboard may go on from")
     sh.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
     sh.add_argument("--out-dir", required=True, help="where each is saved, as <date>_<issue>.md (RUN_DIR/shared)")
     sh.add_argument("--limit", type=int, default=5, help="how many, of the latest dates (default: 5)")
+    sh.add_argument("--before", default="", metavar="YYYY-MM-DD", help="those of earlier days than this one (UTC)")
     a = ap.parse_args(argv)
     if a.cmd == "check":
         r = check(open(a.file, encoding="utf-8").read(), this_host())
@@ -312,8 +359,12 @@ def main(argv=None) -> int:
     if not repo:
         print("daily_report: no GitHub repository (set --repo owner/name)", file=sys.stderr)
         return 1
+    if a.before and not is_day(a.before):
+        print("daily_report: --before takes a day as YYYY-MM-DD, not %r" % a.before, file=sys.stderr)
+        return 1
     try:
-        print(json.dumps(latest(repo) if a.cmd == "latest" else save(shared(repo, max(1, a.limit)), a.out_dir), indent=1))
+        print(json.dumps(latest(repo, before=a.before) if a.cmd == "latest"
+                         else save(shared(repo, max(1, a.limit), before=a.before), a.out_dir), indent=1))
         return 0
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
         print("daily_report: %s" % e, file=sys.stderr)

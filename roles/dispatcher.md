@@ -30,20 +30,18 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    <inferpilot_dir>/scripts/model_support.py refresh --previous RUN_DIR/previous_report.md --out
    RUN_DIR/model_support.json` reads the pull requests' states from GitHub and leaves its leads to the
    next scan (with `--no-github`, when that fails as well, it is the dashboard as it was); say so in
-   the report's Notes. Either way give it, after `RUN_DIR/previous_report.md`, the reports before that
-   one as the scout's step 4 has them, in any order: the last ones shared, which the scout saved when
-   it started (`RUN_DIR/shared/*.md`), and the `daily_report.md` of the scans before under `exp_root`.
-   It goes on from the newest dashboard among them: its first line says which report it started from,
-   and one that starts from the repository's table though a report has the dashboard loses what was
-   decided since. `scout_notes` is what the scout said of its collection, why it left no dashboard
-   among it. What it says of the shared reports (they could not be read, or one was left out because
-   GitHub did not say whether its account can write) goes into the report's Notes: the dashboard may
-   have gone on from an older report than the last one shared. When your `dashboard_outdated` is true
-   (the scout's own `refresh` stopped with `Update the InferPilot checkout`), or yours stops so (exit
-   1), make no dashboard, in no other way either: the report says in its Notes that this checkout's
-   table is older than the one the last report was written with. Skip step 7, return
-   `dashboard_outdated: true`, and leave the exit 7 of step 8 as it is: that report is not to be
-   shared, by the director or by hand.
+   the report's Notes. Either way give it, after `RUN_DIR/previous_report.md`, the other reports the
+   scout saved (`RUN_DIR/shared/*.md`: the last ones shared, all of earlier days than the scan's), and
+   no other: none from under `exp_root`, since a scan reads nothing an earlier scan left there. It
+   goes on from the newest dashboard among them, and its first line says which report it started from.
+   `scout_notes` is what the scout said of its collection, why it left no dashboard among it. What it
+   says of the shared reports (they could not be read, or one was left out because GitHub did not say
+   whether its account can write) goes into the report's Notes: the dashboard may have gone on from an
+   older report than the last one shared. When your `dashboard_outdated` is true (the scout's own
+   `refresh` stopped with `Update the InferPilot checkout`), or yours stops so (exit 1), make no
+   dashboard, in no other way either: the report says in its Notes that this checkout's table is older
+   than the one the last report was written with. Skip step 7, return `dashboard_outdated: true`, and
+   leave the exit 7 of step 8 as it is: that report is not to be shared, by the director or by hand.
 5. Write `RUN_DIR/task_queue.md` (`templates/task_queue.md`) and `RUN_DIR/queue.json`; for each of the
    top entries, include the task definition that starts it (`templates/task_definition.md`) with every
    field its mode requires that the scan can establish; leave out what it cannot (a model that is not
@@ -51,14 +49,19 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    asks for it. Never set `stress`: G3's load of more than two days starts on the user's word, and
    what a scan sets of it is not offered with the task.
 6. Write `RUN_DIR/daily_report.md` from `templates/daily_report.md`: the day's report on the framework,
-   which the director shares as an issue in InferPilot's repository. Keep its order: the summary, (1) the
+   dated with the scan's day (the UTC day in `RUN_DIR`'s name, whatever the day it is written on), its
+   window ending with the scan's start as `YYYY-MM-DD HH:MM:SS` (the time in `RUN_DIR`'s name, to the
+   second: two scans of a day are told apart by it, and the later one's report is the day's), which
+   the director shares as an issue in InferPilot's repository. Keep its order: the summary, (1) the
    AMD CI on main, every failing job with since when it fails, when it last passed, its failed tests or
    first error and its class; (2) every open AMD user issue under P0, P1 or P2; (3) the upstream
    changes AMD needs to follow, per repository; (4) the top 10 tasks, their definitions folded in
    `<details>`; (5) the model support dashboard, which you do not write: leave the template's block
    for it as it is. The header names the image from `RUN_DIR/image.txt`, and the newest daily one when it
-   is older. Against `RUN_DIR/previous_report.md`, mark what is *new* and list what was resolved or
-   closed since. It is written to be made public: nothing about this machine or its owner, no key or
+   is older, and the previous report by its issue: the scout saved it as the newest of
+   `RUN_DIR/shared/<date>_<issue number>.md` and copied it to `RUN_DIR/previous_report.md`. Against
+   that file, mark what is *new* and list what was resolved or closed since; with no such file,
+   there is no previous report, and nothing is marked. It is written to be made public: nothing about this machine or its owner, no key or
    token, no hostnames, no local paths (`/data`, `/mnt`, `/home`, `/workspace`, `/sgl-workspace`, ...),
    weights only as `model_path=<weights>`, no internal sites or names; that and the local detail stay in
    `task_queue.md`. Aim for about 40,000 characters without the dashboard, which takes about 15,000 and

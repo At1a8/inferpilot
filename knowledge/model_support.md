@@ -112,30 +112,34 @@ to this file is its definition (the rows, the columns and the words that name th
 started: no scan writes it, and no pull request is opened for it. `scripts/model_support.py` does what
 needs no judgement:
 
-1. **Start** (`refresh`). From the dashboard of the previous report, the newer of this container's last
-   scan and the last report shared. Where that report carries none that reads (a scan whose Dispatch
-   failed leaves a partial report), from the newest dashboard among the reports the scout gives after
-   it, by the time its scan made it (a scan that could not read GitHub leaves the time of its pull
-   requests where it was, and decides cells all the same): those of the scans before it in this
-   container, and the last ones shared (`daily_report.py shared`); from the repository's table for the
-   first scan, and for one that finds no report with a dashboard as new as that table. A shared report
-   is an issue of an account that can write to InferPilot's repository: the owner, every collaborator
-   of a repository a person owns, and in an organization's those GitHub says may write. Anyone can
-   open an issue there, and the dashboard is kept nowhere else. The scout reads the shared reports
-   once, when the scan starts. Where they cannot be read, the scan goes on with the reports of its own
-   container; where GitHub does not say what an account may do (it answers a token that can itself
-   write there), a member's or a collaborator's issue is not counted. Neither stops a scan: whether
-   its report is to be scanned again is the user's to judge, and a scan run again updates it. One
-   that says it was made at a time that has not come is passed over. The rows and columns the table has
-   got since the report start from the table's cells, and for them the reading below starts at the
-   time the table was read; where that cannot be read whole, the report carries them, and the next
-   scan reads again. What the scan reports as changed is changed against that. A report
-   is gone on from only when it is whole: one that has a row twice, or fewer cells than its marker says
-   it was written with, has lost rows, and is passed over like a partial one, as is one whose marker
-   does not say how many. And only when this checkout's table is no older than the report's: a report
-   with a row, a column or a pull request of a repository that the table neither defines nor has
-   retired was written with a newer table, and `refresh` stops and says to update the checkout, since
-   the scan would share a smaller dashboard in its place.
+1. **Start** (`refresh`). From the dashboard of the previous report: the newest report of an earlier
+   day than the scan's own that is shared in InferPilot's repository. Every scan is a scan of its own:
+   it reads nothing an earlier scan left in its container, and a report shared the same day, hours
+   ago, is not where it starts, so that every scan of a day counts its progress from the day before,
+   and the later one's report takes the place of the earlier one's. Where the previous report carries
+   no dashboard that reads (one from before the dashboard, or one shared by hand that lost a part of
+   it), from the newest dashboard among the last reports shared of earlier days, which the scout saves
+   and gives after it (`daily_report.py shared --before <day>`), by the time its scan made it (a scan
+   that could not read GitHub leaves the time of its pull requests where it was, and decides cells all
+   the same); from the repository's table for the first scan, and for one that finds no report with a
+   dashboard as new as that table. A shared report is an issue of an account that can write to
+   InferPilot's repository: the owner, every collaborator of a repository a person owns, and in an
+   organization's those GitHub says may write. Anyone can open an issue there, and the dashboard is
+   kept nowhere else. The scout reads the shared reports once, when the scan starts. Where they cannot
+   be read, the scan has no previous report and starts from the repository's table; where GitHub does
+   not say what an account may do (it answers a token that can itself write there), a member's or a
+   collaborator's issue is not counted. Neither stops a scan: whether its report is to be scanned
+   again is the user's to judge, and the next scan's report takes its place. One that says it was made
+   at a time that has not come is passed over. The rows and columns the table has got since the report
+   start from the table's cells, and for them the reading below starts at the time the table was read;
+   where that cannot be read whole, the report carries them, and the next scan reads again. What the
+   scan reports as changed is changed against that. A report is gone on from only when it is whole:
+   one that has a row twice, or fewer cells than its marker says it was written with, has lost rows,
+   and is passed over like a partial one, as is one whose marker does not say how many. And only when
+   this checkout's table is no older than the report's: a report with a row, a column or a pull
+   request of a repository that the table neither defines nor has retired was written with a newer
+   table, and `refresh` stops and says to update the checkout, since the scan would share a smaller
+   dashboard in its place.
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the

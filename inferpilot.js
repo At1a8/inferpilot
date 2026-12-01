@@ -1,7 +1,7 @@
 export const meta = {
   name: 'inferpilot',
   description: 'InferPilot: the framework agent for open-source LLM inference frameworks on AMD GPUs (sglang first). It turns one task (an upstream feature to bring to AMD, an AMD user issue, a red AMD CI job, a system-level performance gap) into a verified, reviewable pull request: correct first (independent unit gates, G0 and G2 against a same-pattern baseline, G3, the workload stress test, when the task asks, an investigation loop with controls), then fast (equal-budget G5), within the community rules of knowledge/guardrails.md. mode=scan writes the day\'s report on the framework (the AMD CI on main, user issues by priority, upstream changes AMD needs to follow, and the model support dashboard: which sglang features each roadmap model supports on NVIDIA and on AMD, and what changed in it since the previous report) and ranks the tasks in it, changing no code. InferPilot never pushes and never posts upstream: it prepares the branch, the PR body and the reply drafts for a human; what it posts goes to its own repository, only with the user\'s GITHUB_TOKEN: the knowledge a run proved, as a pull request for a human to merge, and a scan\'s daily report, as an issue (when the token cannot write there, a local file for a human to share).',
-  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since, args.upstream_repos and args.rescan (scan: a report from the last 24 hours makes the run ask before scanning again), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.stress (G3, the workload stress test, a correctness gate that runs only when the task asks, off by default: one long-context stress test, args.client_script on long prompts run back to back for more than 48 hours against one server, once in a run, which needs a server_script and a client_script; a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those words), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
+  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since and args.upstream_repos (scan: every scan scans, whatever was scanned before and whenever, compares with the newest report of an earlier day shared in InferPilot\'s repository, and its report takes the place of one shared the same UTC day), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.stress (G3, the workload stress test, a correctness gate that runs only when the task asks, off by default: one long-context stress test, args.client_script on long prompts run back to back for more than 48 hours against one server, once in a run, which needs a server_script and a client_script; a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those words), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
   phases: [
     { title: 'Intake', detail: 'intake: turn a request, or a definition with gaps, into a complete task definition; questions when something is missing' },
     { title: 'Setup', detail: 'director: run dir, the task\'s branch in the framework checkout, the server and client scripts, baseline (not in scan)' },
@@ -22,7 +22,7 @@ export const meta = {
     { title: 'Performance', detail: 'perf_engineer: G5 equal-budget A/B and guard workloads' },
     { title: 'Review', detail: 'reviewer: independent review of the diff and its evidence; requested changes come back as work packages' },
     { title: 'PR', detail: 'pr_engineer: hygiene, lint, upstream sync, pr_body.md, exact push command; never pushes' },
-    { title: 'Collect', detail: 'scout: the AMD CI on main, user issues, upstream changes (platform gates, host syncs on request) -> candidates; the model support dashboard brought up to date; asks first when a report from the last 24 hours exists [scan]' },
+    { title: 'Collect', detail: 'scout: the AMD CI on main, user issues, upstream changes (platform gates, host syncs on request) -> candidates; the model support dashboard brought up to date; every scan scans, and compares with the newest shared report of an earlier day [scan]' },
     { title: 'Dispatch', detail: 'dispatcher: type, level, priority, dependencies, effort, ranking -> the daily report, with the model support dashboard and the cells of it that changed [scan]' },
     { title: 'Spinoff', detail: 'issue_triager: for each problem the run found that is not its own (a failure the baseline shares, or a lead a role reported), the upstream issue that tracks it or an issue draft for a human to file, and the definition that starts it; leads are listed, and checked on the base commit only with confirm_leads [when there are any]' },
     { title: 'Reply', detail: 'issue_triager: the reply draft rewritten from how the run ended; the Triage draft is kept beside it; reviewer: the draft checked against the run, what it finds rewritten once [issue]' },
@@ -134,7 +134,7 @@ const TASK_KEYS = ['mode', 'task', 'goal', 'framework', 'framework_dir', 'model_
   'sources', 'since',
   'stop_after', 'resume_from', 'run_dir',
   'auto_approve_design', 'held_out', 'guards', 'sweep', 'tune', 'stress',
-  'kernel_backend', 'kernel_backend_dir', 'kernel_backend_command', 'kernel_budget', 'rescan', 'upstream_repos',
+  'kernel_backend', 'kernel_backend_dir', 'kernel_backend_command', 'kernel_budget', 'upstream_repos',
   'image', 'image_ok', 'bisect_fixed', 'confirm_leads', 'reported_on'];
 // '' is accepted for the enums so an undecided field costs no schema retry; pick() drops it.
 const TASK_DEF = S({
@@ -1221,8 +1221,10 @@ const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_repor
   ['report_path', 'daily_report_url', 'daily_report_action']);
 const LEARN = S({ updates: arr(S({ file: str, change: str }, ['file'])), skill_status: str, pr_url: str, patch_path: str,
   notes: str }, ['updates']);
-const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy', 'skipped'] }, run_dir: str, candidates_path: str,
-  counts: obj, recent: obj, notes: str, dashboard_outdated: bool }, ['lock', 'run_dir', 'candidates_path']);
+// What a day's report covers (roles/scout.md, templates/daily_report.md): the default sources of a scan.
+const DAILY_SOURCES = ['ci', 'issues', 'upstream'];
+const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy'] }, run_dir: str, candidates_path: str,
+  counts: obj, notes: str, dashboard_outdated: bool }, ['lock', 'run_dir', 'candidates_path']);
 // dispatch.md §6: a task of this many GPU hours or more is long, to start apart from the queue. The estimate
 // decides it even where the dispatcher's own mark disagrees with its numbers.
 const LONG_GPU_H = 6;
@@ -1369,8 +1371,9 @@ async function finish(status, at) {
         ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
         spinoffs: R.spinoffs,
         // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
-        ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
-          dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),
+        ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated && !(R.sources_left_out || []).length,
+          dashboard_outdated: R.dashboard_outdated === true, sources_left_out: R.sources_left_out || [],
+          long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
     if (rep) {
       R.report_path = rep.report_path;
@@ -1378,7 +1381,12 @@ async function finish(status, at) {
     }
     if (MODE === 'scan') {
       R.daily_report_url = (rep && rep.daily_report_url) || '';
-      R.daily_report_action = (R.daily_report_url && rep.daily_report_action) || '';
+      // Without its URL a report is not shared, whatever action the director names. Two stand without one.
+      // `unknown`: GitHub did not answer the script (its exit 6), and what it sent may be there, or still arrive.
+      // `outdated`: that day's shared report was written with a newer table of the model support dashboard than
+      // this checkout has (its exit 8), and this report is not to take its place.
+      const said = String((rep && rep.daily_report_action) || '').trim().toLowerCase();
+      R.daily_report_action = R.daily_report_url ? (rep.daily_report_action || '') : ['unknown', 'outdated'].includes(said) ? said : '';
     }
     const learn = await call('curator', 'learn',
       inputs({ status, report_path: R.report_path, phases: R.phases }), LEARN);
@@ -1465,10 +1473,21 @@ function nextSteps(status, at) {
     out.say = `A pull request is ready on ${(R.pr && R.pr.branch) || C.branch}: read every changed line, re-run its tests `
       + `and measurements yourself as the report's Before pushing section gives them, then push it.${report}`;
   } else if (status === 'queued') {
-    const shared = !R.daily_report_url ? ''
-      : R.daily_report_action === 'exists'
-        ? ` That day's daily report was shared before this scan: ${R.daily_report_url}; this scan's stays at ${C.run_dir}/daily_report.md.`
-        : ` The daily report is shared: ${R.daily_report_url}.`;
+    // Every scan shares its report, and a day has one: this scan's took the place of one shared earlier that day
+    // (`updated`), or is the day's first (`created`), or the issue says what it says already (`exists`: a director
+    // that shared it and did not return shares it again and finds it there). `newer`: the issue holds the report
+    // of a scan that started after this one, and keeps it; this scan's stays a file.
+    const shared = !R.daily_report_url
+      ? (R.daily_report_action === 'unknown' ? ' Whether the daily report reached InferPilot\'s issues is not known: GitHub did not answer.'
+        : R.daily_report_action === 'outdated' ? ' The daily report was not shared: that day\'s shared report has a newer table of the model '
+          + 'support dashboard than this checkout of InferPilot.'
+          : (R.sources_left_out || []).length && !R.dashboard_outdated ? ` The daily report was not shared: the scan left out ${
+            R.sources_left_out.join(', ')}, which a day's report covers; it is at ${C.run_dir}/daily_report.md.` : '')
+      : R.daily_report_action === 'newer'
+        ? ` That day's shared daily report is of a scan that started after this one: ${R.daily_report_url}; this scan's stays at ${C.run_dir}/daily_report.md.`
+        : R.daily_report_action === 'updated'
+          ? ` The daily report is shared: ${R.daily_report_url}, in the place of the one shared earlier that day.`
+          : ` The daily report is shared: ${R.daily_report_url}.`;
     const long = R.queue.filter((t) => t.long === true);
     const unknown = R.queue.filter((t) => t.long !== true && gpuHours(t) === null);
     const named = (ts) => ts.map((t) => (t.rank != null ? `#${t.rank}` : t.task)).join(', ');
@@ -1575,10 +1594,23 @@ function nextSteps(status, at) {
   if (status === 'queued' && R.dashboard_outdated) {
     // Not a report to share by hand either: it would put a daily report without the dashboard, or with an older
     // table of it, in the place of the one the next scan goes on from.
-    user.push(`update the InferPilot checkout (git -C ${INFERPILOT} pull), then scan again with rescan: this scan's daily report has `
+    user.push(`update the InferPilot checkout (git -C ${INFERPILOT} pull), then scan again: this scan's daily report has `
       + 'no model support dashboard, since the last report was written with a newer table of it, and is not to be shared');
+  } else if (status === 'queued' && R.daily_report_action === 'outdated') {
+    // The same, found when the report was to take the place of one shared the same day: a scan starts from the day
+    // before, and does not see what another scan of its day shared.
+    user.push(`update the InferPilot checkout (git -C ${INFERPILOT} pull), then scan again: that day's shared report carries a model `
+      + 'support dashboard of a newer table than this checkout has, and this scan\'s report is not to be shared in its place');
+  } else if (status === 'queued' && (R.sources_left_out || []).length) {
+    // Nothing to share: a scan of a part of the day's sources leaves a file (R.sources_left_out).
   } else if (status === 'queued' && !R.daily_report_url) {
     // A director that timed out may still be running, and may still share it.
+    // A scan shares its report in the place of that day's, where a scan of the day shared one before. Not where
+    // that one is of a scan that started later, nor where a later day's is shared: share_daily_report.py leaves
+    // both as they are, which sharing it by hand would go around.
+    // An update the director sent may still be on its way when the run ends, after a timeout of GitHub's or of its
+    // own: text put into that day's issue by hand would then be overwritten by it, or overwrite a newer report.
+    // Whoever writes there looks first, and again a little later.
     // Whoever shares it must be able to write to the repository: anyone can open an issue there, and the next scan
     // takes one for a report only when its account can write (daily_report.py latest), as the script does when it
     // looks for the day's. It is also why the script shared nothing with a token whose account cannot.
@@ -1589,11 +1621,16 @@ function nextSteps(status, at) {
     const file = `${C.run_dir}/daily_report.md`;
     const checked = `once python3 ${INFERPILOT}/scripts/daily_report.py check ${file} passes (no report goes out without its model support `
       + 'dashboard; exit 7 says how it gets one)';
-    const how = `${who}, ${checked}, as a new issue there, unless that day's is there already; python3 ${INFERPILOT}/scripts/share_daily_report.py `
-      + `${file} does all of it (README step 5)`;
+    const script = `python3 ${INFERPILOT}/scripts/share_daily_report.py ${file} does all of it (README step 5)`;
+    const how = `${who}, ${checked}, as a new issue there, or in the place of that day's text where one is there already (look at it `
+      + 'first, and again a few minutes later: an update the director sent may still be on its way; leave it where it says the same, or is the '
+      + `report of a scan that started later); not at all where a report of a later day is shared; ${script}`;
     user.push(TIMED_OUT_CALLS.has('director:report')
       ? `the director timed out and may still share ${file}: once it has stopped, share it ${how}`
-      : `share ${file} ${how}`);
+      // The script's exit 6: it could not tell whether what it sent arrived. Nothing is written before that is known.
+      : R.daily_report_action === 'unknown'
+        ? `GitHub did not answer when the director shared ${file}: it may be there all the same, or what was sent may still arrive. Write nothing yet: look at the issues of InferPilot's repository in a few minutes, and only where it is not there then, share it ${how}`
+        : `share ${file} ${how}`);
   }
   if (R.reply_draft_path) {
     const left = R.reply_findings || [];
@@ -1648,7 +1685,7 @@ function nextSteps(status, at) {
 // again only to stop after Diagnose once more. "now" is no place to stop a run that starts over. The file is
 // read once more here: a run that ends inside a phase (Spec asks for another client, Setup for the image)
 // passed no boundary since the operator last wrote to it. Every result that offers a rerun goes through this,
-// the two that are written where they arise as well (askImage, a scan that finds a recent report).
+// the one that is written where it arises as well (askImage).
 function stopHandedOn(rerun) {
   const stopNow = liveStopAfter();
   // A stop the rerun carries from the task's own definition (the rerun after a model mismatch copies the
@@ -3791,24 +3828,15 @@ async function runPerf() {
 
 async function runScan() {
   enter('Collect');
-  const sources = Array.isArray(A.sources) && A.sources.length ? A.sources : ['ci', 'issues', 'upstream'];
-  const rescan = A.rescan === true || String(A.rescan).toLowerCase() === 'true';
-  const col = await call('scout', 'collect', inputs({ sources, since: String(A.since || ''), rescan,
+  const sources = Array.isArray(A.sources) && A.sources.length ? A.sources : [...DAILY_SOURCES];
+  // A scan of fewer sources than the day's report covers is a look at a part of the day. Its report is no day's
+  // report: shared, it would be what the next day's scan compares with, and it would take the place of a whole
+  // report of the day. It stays a file.
+  R.sources_left_out = DAILY_SOURCES.filter((s) => !sources.includes(s));
+  // Every scan scans: whatever was scanned before, on this machine or another, a day or an hour ago. It is told of
+  // no earlier scan, and asks nothing on that account.
+  const col = await call('scout', 'collect', inputs({ sources, since: String(A.since || ''),
     upstream_repos: Array.isArray(A.upstream_repos) ? A.upstream_repos : [] }), COLLECT);
-  // One report a day: a scan from the last 24 hours makes the run ask before it starts another.
-  if (col && col.lock === 'skipped' && !rescan) {
-    const r = col.recent || {};
-    const when = r.at || 'the last 24 hours';
-    const where = r.url || r.run_dir || 'this container';
-    note('Collect', 'needs_input', `a scan from ${when} exists: ${where}`);
-    const questions = [{ field: 'rescan', question: `A daily report from ${when} exists (${where}). Scan again anyway?`,
-      why: 'one report a day is enough: another scan repeats the same API calls and agent work', options: [true, false] }];
-    Object.assign(R, { status: 'needs_input', stopped_at: 'Collect', recent: r, questions,
-      next: { say: `A daily report from ${when} exists (${where}); scan again only if a fresh one is needed.`,
-        ask: questions, rerun_with: stopHandedOn({ answers: { rescan: true } }) } });
-    log(`[inferpilot] mode=scan status=needs_input: a scan from ${when} exists (${where})`);
-    return R;
-  }
   if (col && col.lock === 'busy') {
     note('Collect', 'busy', `another InferPilot task holds this machine${col.notes ? `: ${col.notes}` : ''}`);
     return finish('busy', 'Collect');

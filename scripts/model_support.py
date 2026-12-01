@@ -1362,14 +1362,16 @@ def undecided(state: dict) -> list:
 
 def start(store: Dashboard, previous="", at: str = "") -> tuple:
     """The dashboard a scan starts from and its state. `previous`: the previous report, or the reports a scan may go
-    on from, the previous one first: after it, in any order, the reports of earlier scans in this container and the
-    last ones shared. It starts from the newest dashboard among them, by the time its pull requests were read: one
-    that reads, is not older than the repository's and not from a time that has not come (`at`: now), with the
-    repository's cells for what that report does not have and with the leads it left undecided; from the
-    repository's when none is. A previous report that is partial (a scan whose Dispatch failed leaves one) or from
-    before the dashboard does not send a scan back to the repository's table while another report has the
-    dashboard. One written with a newer table than this checkout has stops it (Outdated): what it has more would
-    be lost with the report this scan shares."""
+    on from, the previous one first: after it, in any order, the other reports shared of earlier days. A dashboard
+    can be gone on from when it reads, is not older than the repository's and not from a time that has not come
+    (`at`: now). The scan starts from the previous report's, where that is one: it is the report of the newest
+    earlier day, whenever another report's dashboard was made (a scan that started before midnight may read GitHub
+    after one that started after it). Where it is none (a report from before the dashboard, or one shared by
+    hand that lost a part of it), from the newest among the others, by the time its scan made it, so that such a
+    report does not send a scan back to the repository's table while another report has the dashboard; and from
+    the repository's when none has. With it come the repository's cells for what the report does not have, and
+    the leads it left undecided. One written with a newer table than this checkout has stops the scan (Outdated):
+    what it has more would be lost with the report this scan shares."""
     dash = copy.deepcopy(store)
     state = {"base_from": "the repository's table", "log": [], "leads": [], "pulls": {}, "notes": [], "carried": {}}
     reports = [previous] if isinstance(previous, str) else list(previous)
@@ -1391,10 +1393,12 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
         if got and made >= store.as_of["pulls"]:
             found.append((made, bool(got["unknown"]), -n, got))
     if found:
-        # The newest one, by when its scan made it: a scan that could not read GitHub leaves the time of its pull
-        # requests where it was, and has decided cells and leads all the same. Of two of one time, one a newer
-        # table wrote (which stops the scan: it may be the newer), then the one given first.
-        _made, _newer, n, got = max(found, key=lambda f: f[:3])
+        # The previous report's, where it has one to go on from. Else the newest among the others, by when its scan
+        # made it: a scan that could not read GitHub leaves the time of its pull requests where it was, and has
+        # decided cells and leads all the same. Of two of one time, one a newer table wrote (which stops the scan:
+        # it may be the newer), then the one given first.
+        first = [f for f in found if f[2] == 0]
+        _made, _newer, n, got = first[0] if first else max(found, key=lambda f: f[:3])
         n = -n
         if got["unknown"]:
             raise Outdated("%s report's dashboard has what this checkout's table does not define (%s): a newer table wrote it, "
@@ -1432,7 +1436,7 @@ def start(store: Dashboard, previous="", at: str = "") -> tuple:
                                   "it was given, read %s." % (
                                       "carries no dashboard that reads (%s)" % unread if unread
                                       else "carries no dashboard" if not BLOCK.search(reports[0] or "")
-                                      else "has an older dashboard than another report", spoken(dash.as_of["pulls"])))
+                                      else "has a dashboard older than the repository's table", spoken(dash.as_of["pulls"])))
         if got["skipped"]:
             state["notes"].append("The %s's dashboard has what the table has retired since, left out here: %s."
                                   % (state["base_from"][state["base_from"].index(" ") + 1:], ", ".join(got["skipped"])))

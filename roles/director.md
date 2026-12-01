@@ -387,7 +387,8 @@ feature's own metric with no value to compare it with is reported, and is not a 
 ## PHASE=report (every mode, every outcome)
 
 Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
-`share_daily_report`, `dashboard_outdated` and `long_corrected`, and every artifact path produced so far.
+`share_daily_report`, `dashboard_outdated`, `sources_left_out` and `long_corrected`, and every
+artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
   When it is not empty, open the report with it: what is left, where, and the command that cleans it.
@@ -406,24 +407,42 @@ Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a 
   pull`), then scan again. `daily_report_url` stays empty.
 - `scan` with `share_daily_report` true (its Dispatch passed): share the daily report as an issue in
   InferPilot's repository (the origin of the InferPilot checkout):
-  `python3 <inferpilot_dir>/scripts/share_daily_report.py RUN_DIR/daily_report.md`. It checks the report
-  once more (exit 3, 4 or 5: fix what it lists, then run it again; exit 7: the report lacks its model
-  support dashboard, or the block was edited and does not read back: write it again with `python3
+  `python3 <inferpilot_dir>/scripts/share_daily_report.py RUN_DIR/daily_report.md`. It checks the
+  report once more (exit 3, 4 or 5: fix what it lists, then run it again; exit 7: the report lacks its
+  model support dashboard, or the block was edited and does not read back: write it again with `python3
   <inferpilot_dir>/scripts/model_support.py render --state RUN_DIR/model_support.json --into
-  RUN_DIR/daily_report.md`, never by hand, then run it again), then opens the issue `InferPilot daily
-  report <the scan's UTC date>` with the whole file as its body (action `created`), or finds that day's
-  there already (`exists`: an earlier scan or a human shared it, and this scan's report stays a file),
-  and prints its URL: return it as `daily_report_url` and the action as `daily_report_action`, and open
-  the report with them. Exit 2 (no `GITHUB_TOKEN`, or one that cannot open issues there, or whose
-  account cannot write to the repository: an issue of such an account is no report to the next scan) or
-  1: nothing was posted and `daily_report_url` stays empty; open the report with where the daily report
-  is and how a human who can write to InferPilot's repository shares it: as an issue with that title on
-  its new-issue page, unless that day's is there already, its whole file as the body, or with the same
-  command once the token is set. Exit 6: GitHub did not answer the post, and its issues could not be read to tell whether it opened
-  one; `daily_report_url` stays empty, and the report says so first, so a human looks there before
-  sharing it.
-- `scan` with `share_daily_report` false (its Dispatch failed or timed out): share nothing, since a daily
-  report it left may be partial; say where it is, if there is one, and that it was not shared.
+  RUN_DIR/daily_report.md`, never by hand, then run it again). Every scan shares its report, and a day
+  has one, its latest scan's: the script opens the issue `InferPilot daily report <the scan's UTC
+  date>` with the whole file as its body (action `created`), or, where a scan of that day shared one
+  before, puts this report in its place (`updated`: the issue's text is replaced, and GitHub keeps
+  what it said before in the issue's edit history). It leaves the issue as it is where it says the
+  same already (`exists`), and where it holds the report of a scan that started after this one
+  (`newer`: this scan's report stays a file). It prints the issue's URL: return it as
+  `daily_report_url` and the action as `daily_report_action`, and open the report with them.
+  - Exit 2 (no `GITHUB_TOKEN`, or one that cannot write issues there, or whose account cannot write
+    to the repository: an issue of such an account is no report to the next scan) or 1 (another
+    failure, or a report of a later day is shared already): nothing was posted and `daily_report_url`
+    stays empty. Open the report with where the daily report is and how a human who can write to
+    InferPilot's repository shares it: with the same command once the token is set, which looks at
+    the issues first and leaves alone what is to be left. By hand only after the same look: a new
+    issue with that title, its whole file as the body, where that day has none; the place of that
+    day's text where it has one, unless the issue says the same or holds the report of a scan that
+    started later; and nothing at all where a report of a later day is shared.
+  - Exit 6: GitHub did not answer, and whether the report reached the issue cannot be told, because
+    its issues could not be read, or because that day's says something else: what was sent may be on
+    its way, or another scan's report has come there. `daily_report_url` stays empty, return
+    `daily_report_action: "unknown"`, and the report says so first, so a human looks there, after a
+    few minutes, before sharing it or writing to it again. Do not run the command again for it.
+  - Exit 8: that day's shared report was written with a newer table of the model support dashboard
+    than this checkout has, and this report would put a smaller dashboard in its place. Nothing was
+    posted; `daily_report_url` stays empty, return `daily_report_action: "outdated"`, and open the
+    report with what puts it right: update the InferPilot checkout (`git -C <inferpilot_dir> pull`),
+    then scan again. The report is not to be shared by hand either.
+- `scan` with `share_daily_report` false: share nothing. Its Dispatch failed or timed out, and a
+  daily report it left may be partial; or the scan left out a source the day's report covers
+  (`sources_left_out` is not empty: a scan of `ci` alone, say), and its report is no day's report,
+  which the next day's scan would compare with and which would take the place of a whole one. Say
+  where the report is, if there is one, and why it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
   the request, the words it was read from) so a human can check them, and the scripts: which were
   the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's
@@ -538,5 +557,5 @@ Return:
 ```json
 {"report_path": "/abs/RUN_DIR/validation_report.md", "summary": "<3-5 sentences>",
  "daily_report_url": "<scan: the issue the daily report is shared in, or empty>",
- "daily_report_action": "<scan: created | exists, as share_daily_report.py printed it, or empty>"}
+ "daily_report_action": "<scan: created | updated | exists | newer, as share_daily_report.py printed it; unknown after its exit 6, outdated after its exit 8; else empty>"}
 ```
