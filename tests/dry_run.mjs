@@ -6421,8 +6421,9 @@ const scenarios = [
       const r = await run(SOAK, reads({ stress: true }, { provenance: { stress: claim, mode: 'given', gpu_ids: 'default' }, assumptions: ['Setup picks free GPUs'] }));
       check(says(r, 'inferred') && JSON.stringify(r.result.provenance) === JSON.stringify({ mode: 'given', gpu_ids: 'default', stress: 'inferred' }),
         `the Intake's account says stress is "${claim}", and the run's own word stands; the rest of the account is kept: ${shown(r)}`);
-      check(r.lines.indexOf('[inferpilot] the Intake assumes: Setup picks free GPUs') < r.lines.indexOf(LINES.inferred),
-        'the line comes after what the Intake assumed');
+      const assumedAt = r.lines.indexOf('[inferpilot] the Intake assumes: Setup picks free GPUs');
+      check(assumedAt >= 0 && assumedAt < r.lines.indexOf(LINES.inferred),
+        `the line comes after what the Intake assumed, which is in the log: line ${assumedAt}, then line ${r.lines.indexOf(LINES.inferred)}`);
     }
     // With a request, the caller's word is still the caller's: the field over an answer, an answer over the Intake's reading.
     for (const [args, intake, from] of [

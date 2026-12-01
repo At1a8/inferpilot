@@ -1364,10 +1364,10 @@ async function finish(status, at) {
     // A Dispatch that failed or timed out may have left a partial daily report: only a queued scan shares one.
     const rep = await call('director', 'report',
       inputs({ status, stopped_at: at || '', phases: R.phases, handoffs: R.handoffs, attention: R.attention,
-        spinoffs: R.spinoffs,
         // With stress on, whose word turned the gate on: the report says it with G3's verdict, and no other role
         // has anything to do with it.
         ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
+        spinoffs: R.spinoffs,
         // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
         ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
           dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),
