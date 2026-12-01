@@ -98,15 +98,39 @@ def paginate(path: str, params: dict | None = None, max_pages: int = 20) -> list
     return out
 
 
-def search_issues(query: str, per_page: int = 100, max_pages: int = 10) -> list:
-    """All items of an issue/PR search (GitHub caps search results at 1000)."""
+# The searches that did not give all there is, with what they gave all the same: GitHub said `incomplete_results`
+# (it stopped looking before it had looked everywhere) each time it was asked, or gave no result at all, or has more
+# results than were read where all were asked for. A script that must have all of them looks here when it is done,
+# and does not pass for one that collected its source (scan_issues.py and scan_ci.py: `incomplete`, exit 4).
+INCOMPLETE: list = []
+SEARCH_TRIES = 3  # times a page is asked for while GitHub answers it in part
+
+
+def search_issues(query: str, per_page: int = 100, max_pages: int = 10, whole: bool = True) -> list:
+    """All items of an issue/PR search (GitHub caps search results at 1000), or its first `max_pages` pages for a
+    caller that wants the best matches and not all of them (`whole=False`). A search that did not give all there
+    is goes into INCOMPLETE."""
     out: list = []
+    partial, total = False, 0
     for page in range(1, max_pages + 1):
-        d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
-        items = d.get("items", []) if isinstance(d, dict) else []
+        for _ in range(SEARCH_TRIES):
+            d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
+            time.sleep(search_pause())
+            if not (isinstance(d, dict) and d.get("incomplete_results")):
+                break
+        else:
+            partial = True  # in part every time: what it gave is taken, and said to be a part
+        if not isinstance(d, dict):
+            partial = True  # no search result at all
+            break
+        items = d.get("items") or []
         out.extend(items)
-        total = d.get("total_count", 0) if isinstance(d, dict) else 0
-        time.sleep(search_pause())
+        total = d.get("total_count", 0)
         if not items or page * per_page >= total:
             break
+    else:
+        partial = partial or (whole and max_pages * per_page < total)  # more than the pages read
+    if partial and query not in INCOMPLETE:
+        INCOMPLETE.append(query)
+        print(f"[github] the search did not give all there is: {query}", file=sys.stderr)
     return out

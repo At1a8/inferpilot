@@ -430,8 +430,9 @@ artifact path produced so far.
     names. Where it says `exists` or `newer` instead, or fails (exit 8, exit 1), nothing is written
     by hand either.
   - Exit 6: GitHub did not answer, and whether the report reached the issue cannot be told, because
-    its issues could not be read, or because that day's says something else: what was sent may be on
-    its way, or another scan's report has come there. `daily_report_url` stays empty, return
+    its issues could not be read, or because that day's says something else, is not there yet, or is
+    no longer that day's report: what was sent may be on its way, or another scan's report has come
+    there. `daily_report_url` stays empty, return
     `daily_report_action: "unknown"`, and the report says so first, so a human looks there, after a
     few minutes, before sharing it or writing to it again. Do not run the command again for it.
   - Exit 8: that day's shared report was written with a newer table of the model support dashboard

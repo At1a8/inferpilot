@@ -71,9 +71,13 @@ Closed since the previous report: <issues, or none>.
 
 <!-- upstream.json, and upstream_<name>.json for each repository in upstream_repos. Per repository, the
      changes AMD needs to follow, at most 15 rows; count the rest. Each row names its PR by number and
-     title, the commit's subject without its "(#<n>)": a number alone tells a reader nothing. -->
+     title, the commit's subject without its "(#<n>)": a number alone tells a reader nothing. The
+     heading of a repository's part names the commit the scan read it at, `head` in its JSON, as
+     `### <repository> at `<commit>``: the next scan goes on from that commit (scripts/scan_upstream.py
+     --previous), so that a commit made before this scan and merged after it is not passed over.
+     `range` in the JSON is what this scan went on from: the previous report's commit, or a time. -->
 
-### <framework>: <n> commits since <since>
+### <repository> at `<commit>`: <n> commits since <the previous report's commit, or <since>>
 
 | PR | Merged | Kind | What AMD needs | AMD counterpart | Effort |
 |---|---|---|---|---|---|

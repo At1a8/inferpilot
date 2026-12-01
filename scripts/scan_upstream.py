@@ -14,6 +14,17 @@ Changes tagged for another platform ([XPU], [NPU], [CPU], ...) are skipped.
 
   scan_upstream.py --repo-dir ~/sglang --since 2026-10-25 --out upstream.json [--md upstream.md]
   scan_upstream.py --repo-dir ~/sglang --range b057d5b3f1..origin/main --out upstream.json
+  scan_upstream.py --repo-dir ~/sglang --since 2026-10-25 --previous previous_report.md --out upstream.json
+
+A scan goes on from the one before it (--previous, the previous daily report). --since alone cannot do that: it
+asks for the commits made since a time, and a commit's date says when it was made, not when it reached the branch.
+One made before the previous scan and merged after it, without being written again, would be in neither scan.
+So with --previous the range starts at the commit the previous report scanned this repository at: every commit
+the branch got since, whenever it was made. The report names that commit in its heading for the framework
+(`# InferPilot daily report <date> — <framework> main `<sha>``), and for another repository (--name, one of the
+scan's upstream_repos) in its part of section 3 (`### <name> at `<sha>``). Where it names none, or this clone
+has no such commit, or HEAD does not descend from it (the branch was written again), the scan goes by --since
+and says why (`since_because`). `head` is the commit this scan read, which its report names for the next one.
 """
 from __future__ import annotations
 
@@ -137,6 +148,32 @@ def candidates(commits: list[dict]) -> list[dict]:
     return out
 
 
+def scanned_at(report: str, name: str = "") -> str:
+    """The commit a daily report says it scanned a repository at, '' when it does not say: the framework's in the
+    report's heading, another repository's (`name`) in its part of section 3."""
+    if name:
+        m = re.search(r"^###[ \t]+%s[ \t]+at[ \t]+`([0-9a-f]{7,40})`" % re.escape(name), report, re.M)
+    else:
+        m = re.search(r"^# InferPilot daily report \d{4}-\d{2}-\d{2}\b[^\n`]*\bmain[ \t]+`([0-9a-f]{7,40})`", report, re.M)
+    return m.group(1) if m else ""
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace")
+
+
+def start_of(repo: Path, sha: str) -> tuple[str, str]:
+    """(the commit, '') when `sha` names one commit of this clone that HEAD descends from, else ('', why not): a
+    range from a commit HEAD does not descend from would list what the branch had before it was written again."""
+    found = git(repo, "rev-parse", "--verify", "--quiet", sha + "^{commit}")
+    if found.returncode or not found.stdout.strip():
+        return "", f"this clone has no commit {sha}, or more than one that begins so"
+    commit = found.stdout.strip()
+    if git(repo, "merge-base", "--is-ancestor", commit, "HEAD").returncode:
+        return "", f"HEAD does not descend from {sha}, the commit the previous report scanned at"
+    return commit, ""
+
+
 def git_log(repo: Path, rev: list[str], paths: list[str]) -> str:
     cmd = ["git", "-C", str(repo), "log", "--no-merges", "--date=iso-strict",
            "--format=%x1e%H%x1f%ad%x1f%an%x1f%s", "-p", "--unified=0", "--no-color", *rev, "--", *paths]
@@ -158,20 +195,42 @@ def main() -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--since", help="date (YYYY-MM-DD) or any git --since value")
     g.add_argument("--range", help="revision range, e.g. <last-scan-sha>..origin/main")
+    ap.add_argument("--previous", help="with --since: the previous daily report. The scan starts at the commit it scanned "
+                    "this repository at, where it names one that HEAD descends from, and goes by --since otherwise")
+    ap.add_argument("--name", default="", help="with --previous: the repository's name in that report's section 3 (one of the "
+                    "scan's upstream_repos); default: the framework, whose commit the report's heading names")
     ap.add_argument("--paths", nargs="*", default=["python/"], help="pathspecs to scan (default python/)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--md")
     a = ap.parse_args()
+    if a.previous and a.range:
+        ap.error("--previous goes with --since, which it falls back on; --range names the commits itself")
 
-    rev = [a.range] if a.range else [f"--since={a.since}"]
+    head = git(a.repo_dir, "rev-parse", "HEAD").stdout.strip()
+    start, why = "", ""
+    if a.previous:
+        try:
+            named = scanned_at(Path(a.previous).read_text(encoding="utf-8"), a.name)
+        except (OSError, UnicodeDecodeError) as e:
+            named, why = "", f"the previous report cannot be read ({e})"
+        if named:
+            start, why = start_of(a.repo_dir, named)
+        elif not why:
+            why = "the previous report names no commit for %s" % (a.name or "the framework")
+    rev = [a.range] if a.range else [f"{start}..HEAD"] if start else [f"--since={a.since}"]
     commits = parse_log(git_log(a.repo_dir, rev, a.paths))
     res = {"generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-           "repo_dir": str(a.repo_dir), "range": a.range or f"since {a.since}",
+           "repo_dir": str(a.repo_dir), "head": head,
+           "range": a.range or (f"{start[:12]}..{head[:12]}" if start else f"since {a.since}"),
+           **({"since_because": why} if a.previous and not start else {}),
            "commits_scanned": len(commits), "amd_commits": sum(c["is_amd"] for c in commits),
            "candidates": candidates(commits)}
     Path(a.out).write_text(json.dumps(res, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(res))
+    if a.previous:
+        print(f"[scan_upstream] from the commit the previous report scanned at, {start[:12]}" if start
+              else f"[scan_upstream] by --since {a.since}: {why}", file=sys.stderr)
     print(f"[scan_upstream] {len(commits)} commits, {len(res['candidates'])} candidates -> {a.out}", file=sys.stderr)
     return 0
 

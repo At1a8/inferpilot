@@ -55,7 +55,9 @@ Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outda
    the director shares as an issue in InferPilot's repository. Keep its order: the summary, (1) the
    AMD CI on main, every failing job with since when it fails, when it last passed, its failed tests or
    first error and its class; (2) every open AMD user issue under P0, P1 or P2; (3) the upstream
-   changes AMD needs to follow, per repository; (4) the top 10 tasks, their definitions folded in
+   changes AMD needs to follow, per repository, each part headed with the commit the scan read the
+   repository at (`head` in its upstream JSON, as the template writes it: the next scan goes on
+   from that commit); (4) the top 10 tasks, their definitions folded in
    `<details>`; (5) the model support dashboard, which you do not write: leave the template's block
    for it as it is. The header names the image from `RUN_DIR/image.txt`, and the newest daily one when it
    is older, and the previous report by its issue: the scout saved it as the newest of

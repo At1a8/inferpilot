@@ -20,8 +20,10 @@ day leaves this older one unposted (exit 1).
 
 GitHub has no write that is refused when an issue changed since it was read. So the issue is read again just
 before it is written to, and again after: where another scan's report came in between, the same rules decide
-once more, a few times at most. Two scans that write in the same instant can still leave the earlier one's
-report there; the next scan of the day puts its own in its place.
+once more, a few times at most. Each read asks as well whether the issue is that day's report still: one that
+was retitled for another day since the reports were looked through, or whose text lost the report's marker, is
+not written to. Two scans that write in the same instant can still leave the earlier one's report there; the
+next scan of the day puts its own in its place.
 
 An issue is a report only when the account that opened it can write to the repository: one of any other account,
 titled and marked like a report, is neither taken for that day's nor replaced. So the script opens no issue with
@@ -32,13 +34,16 @@ that cannot write issues (exit 2), or on any other failure (exit 1), nothing is 
 for a human to share. A post or an update GitHub did not answer (a timeout, a dropped connection, a 5xx, a
 truncated answer) may have reached the issue all the same: the script reads that day's issue again and prints it
 as created or updated when it says what this report says; when it cannot tell (exit 6: the issues cannot be
-read, after a write that was answered too, or the issue says something else, and what was sent may be on its
-way), a human looks at the repository's issues after a few minutes, and runs the command again where the report
-is not there.
+read, after a write that was answered too, or the issue says something else, or the day has no issue yet, and
+what was sent may be on its way), a human looks at the repository's issues after a few minutes, and runs the
+command again where the report is not there. Run again at once after a post GitHub did not answer, it could
+open a second issue for the day.
 
 By hand, a human does only what --dry-run says. It writes nothing, checks the report and takes the same look at
 the issues, and says what the command would do (`would`: the issue it would open, or the one whose text it would
-replace), or what leaves the issues as they are: exists, newer, exit 8, exit 1. In an organization's repository
+replace), or what leaves the issues as they are: exists, newer, exit 8, exit 1. It only reads: a token that
+cannot write is enough for it, and none where GitHub answers without one, which it does for a few requests an
+hour. In an organization's repository
 GitHub says what a member or a collaborator may do only to a token whose account can write there; without that
 answer the dry run cannot tell which issues are reports, and says so (exit 1) instead of naming an issue to open
 or to replace. Standard library only.
@@ -46,6 +51,7 @@ or to replace. Standard library only.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import http.client
 import json
 import os
@@ -120,6 +126,26 @@ def kept(theirs: str, body: str, date: str) -> dict:
     return {"action": "outdated", "undefined": more} if more else {}
 
 
+def the_days(issue: dict, date: str) -> bool:
+    """Whether an issue read by its number is that day's report still: titled with the day, and its text marked as
+    a report. Whoever can write to the repository can retitle it for another day, or put another text there: it
+    is then not the place of this report, whatever it was when the reports were looked through."""
+    return daily_report.report_date(issue) == date and daily_report.MARKER in (issue.get("body") or "")
+
+
+def no_longer(url: str, date: str) -> str:
+    return ("%s is no longer the report of %s: it was retitled, or its text has lost the report's marker, since the "
+            "reports were looked through" % (url or "that day's issue", date))
+
+
+def day_after(date: str) -> str:
+    """The day after a day (YYYY-MM-DD), '' for a text that is no day."""
+    try:
+        return (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
+    except ValueError:
+        return ""
+
+
 def leave(why: dict, url: str, number, title: str) -> int:
     """Say what became of the day's issue, which this report did not write to (or wrote to, and has its text now):
     0, or 8 for one a newer table wrote, which this checkout's report is not to take the place of."""
@@ -138,10 +164,12 @@ def put(repo: str, number: int, body: str, date: str, title: str, token: str, la
     refused when the issue changed since it was read. The issue is read just before each write, and again after
     it. Where it then says what the report says, it is updated. Where another scan's report came in between, the
     same rules decide once more: a later scan's keeps the place, an earlier one's is written over, TRIES times at
-    most. Exit 6 when it is written over every time, or cannot be read again after a write: which report is
-    there cannot be told. A read that fails before anything was written is a failure (1), and so is a write
-    GitHub refuses (2 for a token that may not edit issues: one that has not written there yet); a write it
-    does not answer is looked up (reconcile)."""
+    most. Each read asks as well whether the issue is that day's report still (the_days): one that was retitled
+    for another day, or whose text is no report any more, is not written to. Exit 6 when the report is written
+    over every time, or the issue cannot be read again after a write, or is no longer the day's report then:
+    which report is there cannot be told. A read that fails before anything was written is a failure (1), and so
+    are an issue that is no longer the day's and a write GitHub refuses (2 for a token that may not edit issues:
+    one that has not written there yet); a write it does not answer is looked up (reconcile)."""
     wrote = 0
     while True:
         try:
@@ -155,7 +183,18 @@ def put(repo: str, number: int, body: str, date: str, title: str, token: str, la
                   "there (%s). Look at the issue in a few minutes, and run the command again where it does not say what this "
                   "report says: %s" % (e, again), file=sys.stderr)
             return 6
-        url, why = issue.get("html_url", ""), kept(issue.get("body") or "", body, date)
+        url = issue.get("html_url", "")
+        if not the_days(issue, date):
+            changed = no_longer(url, date)
+            if not wrote:
+                print("share_daily_report: not shared; %s, and nothing was written to it. Run the command again, which "
+                      "looks for that day's report anew: %s" % (changed, again), file=sys.stderr)
+                return 1
+            print("share_daily_report: written to that day's issue, and %s: whether this report is shared cannot be told. "
+                  "Look at the issue, and run the command again where that day has no report: %s" % (changed, again),
+                  file=sys.stderr)
+            return 6
+        why = kept(issue.get("body") or "", body, date)
         if why:
             return leave({"action": "updated"} if why["action"] == "exists" and wrote else why, url, number, title)
         if wrote == TRIES:
@@ -174,33 +213,41 @@ def put(repo: str, number: int, body: str, date: str, title: str, token: str, la
                     e.code, " (GITHUB_TOKEN cannot edit issues in the repository; README step 1)" if denied
                     else ", after another report was written over this one there" if wrote else "", later), file=sys.stderr)
                 return 2 if denied else 1
-            return reconcile(repo, date, title, body, "HTTP %d from GitHub" % e.code, later, again, number)
+            return reconcile(repo, date, title, body, "HTTP %d from GitHub" % e.code, again, number)
         except GITHUB_ERRORS as e:
-            return reconcile(repo, date, title, body, str(e) or type(e).__name__, later, again, number)
+            return reconcile(repo, date, title, body, str(e) or type(e).__name__, again, number)
         wrote += 1
 
 
-def reconcile(repo: str, date: str, title: str, body: str, failure: str, later: str, again: str, replaced: int | None = None) -> int:
+def reconcile(repo: str, date: str, title: str, body: str, failure: str, again: str, replaced: int | None = None) -> int:
     """After a post or an update GitHub did not answer: 0, with the issue printed, when the report is there now; 6
-    when that cannot be told. A post: that day's issue is the latest one shared and says what the report says; 1
-    when the day has no issue. An update (`replaced`: the issue's number): that issue, read by its number, says
-    what the report says; the latest report may be another by then, of the day after, from another container.
-    An issue that says something else is no answer (6, not 1): what was sent may be on its way, or another scan's
-    report has come in its place, which is not to be written over by hand."""
+    when that cannot be told, which is every other case: what was sent may still arrive. A post: that day's issue
+    (the newest report of no later day: the latest one shared may be the day after's by then, from another
+    container) says what the report says. That the day has no issue yet is no word that the post failed, and
+    the same command run at once would open a second one. An update (`replaced`: the issue's number): that
+    issue, read by its number, is the day's report still and says what the report says. An issue that says
+    something else is no answer either: what was sent may be on its way, or another scan's report has come in
+    its place, which is not to be written over by hand."""
     try:
         if replaced is None:
-            shared = daily_report.latest(repo)
-            found, theirs = shared.get("date") == date, shared.get("body") or ""
+            shared = daily_report.latest(repo, before=day_after(date))
+            found, ours = shared.get("date") == date, same(shared.get("body") or "", body)
         else:
             issue = daily_report.get("/repos/%s/issues/%d" % (repo, replaced))
-            shared, found, theirs = {"url": issue.get("html_url", ""), "number": issue.get("number")}, True, issue.get("body") or ""
+            shared, found = {"url": issue.get("html_url", ""), "number": issue.get("number")}, True
+            ours = the_days(issue, date) and same(issue.get("body") or "", body)
+            if not the_days(issue, date):
+                print("share_daily_report: %s, and %s: whether this report is shared cannot be told. Look at the issue, and "
+                      "run the command again where that day has no report: %s"
+                      % (failure, no_longer(shared["url"], date), again), file=sys.stderr)
+                return 6
     except GITHUB_ERRORS as e:
         print("share_daily_report: %s, and the issues of %s cannot be read to tell whether it was %s (%s). Write nothing "
               "by hand for now: in a few minutes the same command with --dry-run says whether \"%s\" is there, and what is "
               "left to do: %s --dry-run" % (failure, repo, "opened" if replaced is None else "updated", e, title, again),
               file=sys.stderr)
         return 6
-    if found and same(theirs, body):
+    if found and ours:
         print(json.dumps({"action": "created" if replaced is None else "updated", "url": shared.get("url", ""),
                           "number": shared.get("number"), "title": title}))
         return 0
@@ -212,8 +259,13 @@ def reconcile(repo: str, date: str, title: str, body: str, failure: str, later: 
               "say what this report says then, run the command again, which leaves the report of a later scan where it "
               "is: %s" % (failure, shared.get("url", "") or "that day's issue", again), file=sys.stderr)
         return 6
-    print("share_daily_report: %s; %s" % (failure, later), file=sys.stderr)
-    return 1
+    # No issue of the day in sight. That is not a post that failed: GitHub may have taken it and not said so, and
+    # it shows among the issues a little later. Run again now, the command would open a second issue for the day.
+    print("share_daily_report: %s, and \"%s\" is not among the issues of %s now: what was sent may still arrive. Write "
+          "nothing by hand, and do not run the command again right away: in a few minutes the same command with --dry-run "
+          "says whether the issue is there, and the command then opens it only where it is not: %s --dry-run"
+          % (failure, title, repo, again), file=sys.stderr)
+    return 6
 
 
 def main(argv=None) -> int:
@@ -254,7 +306,12 @@ def main(argv=None) -> int:
     try:
         shared = daily_report.latest(repo, asked=asked)
     except GITHUB_ERRORS as e:
-        print("share_daily_report: cannot read the reports shared in %s (%s); %s" % (repo, e, later), file=sys.stderr)
+        # Without a token GitHub answers an address a few requests an hour, and none once those are spent: for the
+        # look at the issues, which is all a dry run does, a token that can only read is enough.
+        unsigned = ("" if os.environ.get("GITHUB_TOKEN") else
+                    ". GitHub answers only a few requests an hour without a GITHUB_TOKEN; one that can only read is enough "
+                    "for the look at the issues, and so for --dry-run")
+        print("share_daily_report: cannot read the reports shared in %s (%s)%s; %s" % (repo, e, unsigned, later), file=sys.stderr)
         return 1
     replace = None  # the issue this report takes the place of: that day's, where a scan of the day shared one before
     if shared.get("date") == date:
@@ -318,7 +375,7 @@ def main(argv=None) -> int:
         failure = "HTTP %d from GitHub" % e.code
     except GITHUB_ERRORS as e:
         failure = str(e) or type(e).__name__
-    return reconcile(repo, date, title, body, failure, later, again)
+    return reconcile(repo, date, title, body, failure, again)
 
 
 if __name__ == "__main__":

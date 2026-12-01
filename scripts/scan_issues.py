@@ -15,6 +15,11 @@ every comment in full (`all_comments`), since a triage reads what was reported, 
 
   scan_issues.py --out issues.json [--md issues.md] [--with-comments] [--no-prs] [--limit N]
   scan_issues.py --issue 38849 --with-comments --out issue.json
+
+GitHub may answer a search in part (`incomplete_results`). The searches that did not give all there is are listed
+under `incomplete`, with what was found all the same, and the list of issues then ends with exit 4: it is a part
+of the open AMD issues, which a scan does not take for all of them. With --issue the exit code stays 0: the issue
+itself is read whole, and `incomplete` says that its linked PRs may lack one.
 """
 from __future__ import annotations
 
@@ -123,7 +128,8 @@ def reply_status(comments: list[dict], reporter: str) -> dict:
 
 
 def linked_prs(repo: str, number: int) -> list[dict]:
-    items = gh.search_issues(f"repo:{repo} is:pr {number} in:title,body", per_page=50, max_pages=1)
+    # (the best matches, not all: a number is in many pull requests, and the one that cites the issue is among the first)
+    items = gh.search_issues(f"repo:{repo} is:pr {number} in:title,body", per_page=50, max_pages=1, whole=False)
     out = []
     for it in items:
         if it.get("number") == number:
@@ -239,11 +245,16 @@ def main() -> int:
 
     out = {"generated_at": now.isoformat(timespec="seconds"), "repo": a.repo,
            "auto_close_rule": f"open issues untouched for {INACTIVE_DAYS} days are closed by a daily 00:00 UTC job",
-           "issues": users, "excluded": excluded}
+           "issues": users, "excluded": excluded, "incomplete": list(gh.INCOMPLETE)}
     Path(a.out).write_text(json.dumps(out, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(users))
     print(f"[scan_issues] {len(users)} issue(s), {len(excluded)} excluded -> {a.out}", file=sys.stderr)
+    if out["incomplete"]:
+        print(f"[scan_issues] NOT COMPLETE: GitHub did not give all there is for {len(out['incomplete'])} search(es), listed "
+              f"under `incomplete` in {a.out}: " + ("the linked PRs may lack one" if a.issue else
+                                                    "the issues found are a part of the open ones (exit 4)"), file=sys.stderr)
+        return 0 if a.issue else 4
     return 0
 
 

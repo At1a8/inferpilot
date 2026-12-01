@@ -63,19 +63,31 @@ judge.
    (`<path>:<line>@<sha>`).
 3. Per source, run the script and keep its JSON under `RUN_DIR`. `sources_collected` names each
    source you were asked for whose scan ended well, by its name here (`ci`, `issues`, ...). A source
-   whose script fails (for `upstream`, the framework's or that of one of `upstream_repos`) is not
-   collected: go on with the others, leave it out of `sources_collected`, and say what failed in
-   `notes`. A report that lacks a source the day's report covers (`ci`, `issues`, `upstream`) is not
-   the day's: the run keeps it a file and shares nothing.
+   whose script does not end with exit 0 (for `upstream`, the framework's or that of one of
+   `upstream_repos`) is not collected, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with
+   exit 4 where GitHub answered a search in part, and what they list then is a part of the issues
+   or of the trackers (the searches are under `incomplete`). Go on with the others, leave the source
+   out of `sources_collected`, and say what failed in `notes`. A report that lacks a source the
+   day's report covers (`ci`, `issues`, `upstream`) is not the day's: the run keeps it a file and
+   shares nothing.
    - `ci`: `python3 <inferpilot_dir>/scripts/scan_ci.py --out RUN_DIR/ci.json --md RUN_DIR/ci.md` — the AMD CI
      on main from its own runs and their logs (each failing job, since when, last passed, failed tests,
      first errors), and the Failure Trackers, which can be days behind main.
    - `issues`: `python3 <inferpilot_dir>/scripts/scan_issues.py --out RUN_DIR/issues.json`.
-   - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --since <since> --out RUN_DIR/upstream.json`
-     — merged PRs, CUDA-first features and new CUDA-only gates. For each of `upstream_repos`, keep a
-     blobless clone at `/workspace/upstream/<name>` (`git clone --filter=blob:none <url>` when missing,
-     else `git fetch origin`), check out `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json`
-     the same way.
+   - `upstream`: `python3 <inferpilot_dir>/scripts/scan_upstream.py --repo-dir <main> --since <since>
+     --previous RUN_DIR/previous_report.md --out RUN_DIR/upstream.json` — merged PRs, CUDA-first
+     features and new CUDA-only gates. With `--previous` the scan goes on from the commit the
+     previous report scanned the repository at, which its heading names: every commit main got
+     since, whenever it was made. A commit's date says when it was made, not when it was merged, so
+     the time alone would pass over one made before the previous scan and merged after it. `--since`
+     is what the script falls back on where the report names no commit that main still descends
+     from: its output says why (`since_because`), and so do your `notes`. Leave `--previous` out
+     when there is no previous report, and when `since` was given to you: that window is the
+     caller's (a `since` that is a commit goes as `--range <commit>..HEAD`, in place of `--since`).
+     For each of `upstream_repos`, keep a blobless clone at `/workspace/upstream/<name>`
+     (`git clone --filter=blob:none <url>` when missing, else `git fetch origin`), check out
+     `origin/HEAD` detached, and write `RUN_DIR/upstream_<name>.json` the same way, with `--name
+     <name>`: the previous report names that repository's commit in its section 3.
    - `hardware`: `python3 <inferpilot_dir>/scripts/audit_platform_gates.py <main>/python --out RUN_DIR/gates.json`
      — gates a new architecture (e.g. gfx1250) must be re-checked against.
    - `perf`: `python3 <inferpilot_dir>/scripts/audit_host_syncs.py <attention backends and model runner under <main>> --out RUN_DIR/syncs.json`

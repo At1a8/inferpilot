@@ -514,7 +514,9 @@ edit history). Without a token, run
 `python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or do
 by hand what it says it would do when you run it with `--dry-run`: it writes nothing, checks the
 report, looks at the issues there, and names the issue it would open or the one whose text it would
-replace (it needs no token for that, except in an organization's repository, where it says so).
+replace. It only reads: a `GITHUB_TOKEN` that cannot write is enough for it, and none where GitHub
+answers without one (a few requests an hour); in an organization's repository it needs one whose
+account can write, and says so.
 Where it says `exists` or `newer` instead, or fails (exit 8, exit 1), write nothing: that day's
 report, or a later day's, stays as it is, and this one stays a file. A scan that looks at a part of the day
 shares nothing: one whose `sources` leave out `ci`, `issues` or `upstream`, one that could not
@@ -693,12 +695,12 @@ GitHub allows 60 requests an hour and 10 searches a minute per IP address).
 
 | Script | Source of tasks |
 |---|---|
-| `scripts/scan_issues.py` | open AMD issues with linked PRs (and which of them close the issue), replies and the projected 60-day auto-close date |
-| `scripts/scan_ci.py` | the AMD CI on main from its own runs and logs (each failing job: since when, last passed, failed tests, first errors), and the Failure Trackers' clusters |
+| `scripts/scan_issues.py` | open AMD issues with linked PRs (and which of them close the issue), replies and the projected 60-day auto-close date; exit 4, with what it found, where GitHub answered a search in part |
+| `scripts/scan_ci.py` | the AMD CI on main from its own runs and logs (each failing job: since when, last passed, failed tests, first errors), and the Failure Trackers' clusters; exit 4 where GitHub answered the search for the trackers in part |
 | `scripts/eval_accuracy.sh` | accuracy of a running server through evalscope (the bootstrap installs it), the G2 gate (each set at most 1 point below the baseline): gsm8k on all 1319 questions by default; gpqa_diamond and simple_qa (LLM judge) as well when the task says the change may lose accuracy; other sets by name; every run sampled afresh, never from evalscope's cache; a set where a question got no answer gets no score; keys only from the environment |
 | `scripts/stability.sh` | G3's load, with `stress` on: the run's `client_script` run back to back against one server until `HOURS` have passed (48 for G3; the pass in progress finishes), with one line per pass in `OUT_DIR/stability.jsonl`: the client's exit status and result, and the memory in use on every GPU and on the host. The first pass that fails ends it |
 | `scripts/harness.py` | InferPilot's templates (`templates/harness/`): `show` lists the parameters of the server, performance client and accuracy templates with their defaults; `render` writes the ones a run uses (the server or client a user without a script of their own took, the accuracy script unless the task brings one, Spec's fallback client) with the task's values, then those the feature's source tests with, then for the server the model's sglang cookbook recipe (`--cookbook`), then the defaults, and `harness.json`, where each value came from |
-| `scripts/scan_upstream.py` | merged upstream commits: new CUDA gates, CUDA-first features, new models |
+| `scripts/scan_upstream.py` | merged upstream commits: new CUDA gates, CUDA-first features, new models; with `--previous`, every commit main got since the one the previous report scanned at |
 | `scripts/audit_platform_gates.py` | platform gates to re-check on a new architecture (capability checks true on gfx1250, wave32 assumptions) |
 | `scripts/audit_host_syncs.py` | host-device sync and copy candidates on the hot path (leads for a profile) |
 | `scripts/baseline_cache.py` | baseline measurements kept for reuse in `<exp_root>/baseline_cache`, keyed by the framework commit, the model's files, the contents of the server, client and accuracy scripts, the workload, the accuracy sets with the contents of `scripts/eval_accuracy.sh`, the settings it reads and the evalscope version (and the questions of a local copy of `longbench_v2`, by content), the GPU, the running image and the rule it was measured under (every GPU idle); Setup takes a hit from the last 7 days instead of measuring accuracy and performance again, stores only a baseline that passed, and on a hit still probes the accuracy harness with a few questions |

@@ -20,6 +20,10 @@ JSON, is reported as not read, never taken for entries.
   scan_ci.py --no-main --out ci.json             # the trackers only
   scan_ci.py --tracker 45847 --out ci.json
   scan_ci.py --file body.md --out ci.json         # offline: a saved issue body
+
+The open trackers are found by a search, which GitHub may answer in part (`incomplete_results`): the search is
+then listed under `incomplete`, with what was read all the same, and the scan ends with exit 4, since the
+trackers it read are a part of them. A tracker named by its number is read without a search.
 """
 from __future__ import annotations
 
@@ -257,8 +261,16 @@ def main_runs(repo: str, workflow: str, history: int) -> list[dict]:
 
 
 def run_jobs(repo: str, run_id: int) -> list[dict]:
-    d = gh.get(f"/repos/{repo}/actions/runs/{run_id}/jobs", {"filter": "latest", "per_page": 100})
-    return [j for j in (d.get("jobs") or []) if not _AGGREGATE.search(j.get("name", ""))]
+    """The jobs of a run's latest attempt, all of them: GitHub gives a hundred at a time, and a job that fails
+    past the first hundred is a job that fails."""
+    jobs: list = []
+    for page in range(1, 51):
+        d = gh.get(f"/repos/{repo}/actions/runs/{run_id}/jobs", {"filter": "latest", "per_page": 100, "page": page})
+        got = d.get("jobs") or []
+        jobs += got
+        if not got or len(jobs) >= d.get("total_count", 0):
+            break
+    return [j for j in jobs if not _AGGREGATE.search(j.get("name", ""))]
 
 
 def _run_ref(r: dict | None) -> dict | None:
@@ -398,9 +410,16 @@ def main() -> int:
             print(f"[scan_ci] #{it.get('number')}: NOT READ: {tracker['unread']}", file=sys.stderr)
         result["trackers"].append(tracker)
         print(f"[scan_ci] #{it.get('number')}: {len(entries)} tests, {len(clusters)} clusters ({form})", file=sys.stderr)
+    # The Failure Trackers are found by a search, which GitHub may answer in part: what was read is written, and
+    # is not taken for all of them (exit 4).
+    result["incomplete"] = list(gh.INCOMPLETE)
     Path(a.out).write_text(json.dumps(result, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(result))
+    if result["incomplete"]:
+        print(f"[scan_ci] NOT COMPLETE: GitHub did not give all there is for the search of the Failure Trackers, listed under "
+              f"`incomplete` in {a.out}: the trackers read are a part of them (exit 4)", file=sys.stderr)
+        return 4
     return 0
 
 

@@ -5518,10 +5518,27 @@ const scenarios = [
       && !role.includes('sources_left_out'), 'roles/director.md does not say why a scan of a part of the day shares nothing');
     const scout = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
     check(scout.includes('`sources_collected` names each source you were asked for whose scan ended well')
-      && scout.includes('is not collected: go on with the others, leave it out of `sources_collected`, and say what failed in `notes`')
+      && scout.includes('Go on with the others, leave the source out of `sources_collected`, and say what failed in `notes`')
       && scout.includes('"sources_collected": ["<each source asked for whose scan ended well: ci, issues, upstream, ...>"]')
       && scout.includes('`candidates_path: ""`, `sources_collected: []`'),
     'roles/scout.md does not say that the sources it collected are named');
+    // A script that wrote something has not collected its source for that: the issues and the trackers come from
+    // searches, which GitHub may answer in part, and the scripts then end with exit 4 with what they have.
+    check(scout.includes('A source whose script does not end with exit 0')
+      && scout.includes('is not collected, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub answered a search in part'),
+    'roles/scout.md does not say that a script that fails did not collect its source, whatever it wrote');
+    // The upstream scan goes on from the commit the previous report scanned at, not from a time: a commit made
+    // before the previous scan and merged after it is in no window of time. The caller's own window is the caller's.
+    check(scout.includes('scan_upstream.py --repo-dir <main> --since <since> --previous RUN_DIR/previous_report.md --out RUN_DIR/upstream.json')
+      && scout.includes('With `--previous` the scan goes on from the commit the previous report scanned the repository at, which its heading names')
+      && scout.includes('Leave `--previous` out when there is no previous report, and when `since` was given to you')
+      && scout.includes('with `--name <name>`: the previous report names that repository\'s commit in its section 3'),
+    'roles/scout.md does not have the upstream scan go on from the previous report\'s commit');
+    const template = readFileSync(path.join(INFERPILOT, 'templates', 'daily_report.md'), 'utf8');
+    const dispatcher = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
+    check(template.includes('\n### <repository> at `<commit>`: <n> commits since ')
+      && dispatcher.includes('each part headed with the commit the scan read the repository at (`head` in its upstream JSON'),
+    'the daily report does not name the commit each repository was scanned at, which the next scan goes on from');
     // By hand, the same look comes first as the script's, and the script takes it: what its dry run says it would
     // do is all that is done by hand.
     check(role.includes('By hand, only what the command says it would do when it is run with `--dry-run`, which writes nothing and takes the same look')

@@ -267,7 +267,7 @@ tail -f exp/scan.log    # Ctrl-C 只是退出查看，运行会继续
 | `knowledge_pr.md`、`knowledge.patch` | curator 向 InferPilot 仓库提的 PR 的描述，以及它的改动；`scripts/propose_knowledge.py --patch` 之后可以在任何 checkout 里把它提出来 |
 | `daily_report.md`、`task_queue.md`、`model_support.json` | scan 的日报，已作为 issue 分享，或由你来分享（见下文）；带本机细节的排好序的任务，每项附可以启动它的任务定义，旁边是各个来源找到的内容（`<source>.json`）；这次 scan 结束时的 model support dashboard，连同它列出的线索和每条线索的结论 |
 
-scan 的 `daily_report.md` 就是为分享而写的，`scripts/daily_report.py check` 已经确认它不含本机信息、并且带着 model support dashboard。`GITHUB_TOKEN` 能写这个仓库时（第 1 步），director 会把它作为标题为 `InferPilot daily report <date>` 的 issue 分享到 InferPilot 仓库，结果里会给出它的链接。一天只有一份日报，就是当天最后一次 scan 的那一份：当天已经有 scan 分享过日报时，这一份取代它（issue 的正文被替换，GitHub 在 issue 的编辑历史里留着原来的那一份）。没有这样的 token 时，设好 token 后运行 `python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md`；或者先带 `--dry-run` 运行它，再手工做它说它会做的事：它什么都不写，只检查日报、查看那里的 issue，并说出它会新建哪个 issue，或者会替换哪个 issue 的正文（这一步不需要 token；仓库属于组织时除外，那时它会说明）。它说的是 `exists` 或 `newer`，或者失败了（退出码 8、退出码 1）时，什么都不要写：当天的日报或更晚一天的日报保持原样，这一份留作文件。只看了当天一部分的 scan 什么都不分享：`sources` 里缺 `ci`、`issues` 或 `upstream` 的，其中某个来源没能采集到的，或者自己指定了时间窗口（`since`）的。它的日报不是当天的日报。Dispatch 失败的 scan 什么都不分享：它留下的日报可能不完整。文件第一行是一个隐藏标记，下一次 scan 不管在哪个容器里，都能靠它在那里找到这份日报，并标出之后的变化。只有能写这个仓库的账号开的 issue 才算日报：任何人都能在那里开 issue。
+scan 的 `daily_report.md` 就是为分享而写的，`scripts/daily_report.py check` 已经确认它不含本机信息、并且带着 model support dashboard。`GITHUB_TOKEN` 能写这个仓库时（第 1 步），director 会把它作为标题为 `InferPilot daily report <date>` 的 issue 分享到 InferPilot 仓库，结果里会给出它的链接。一天只有一份日报，就是当天最后一次 scan 的那一份：当天已经有 scan 分享过日报时，这一份取代它（issue 的正文被替换，GitHub 在 issue 的编辑历史里留着原来的那一份）。没有这样的 token 时，设好 token 后运行 `python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md`；或者先带 `--dry-run` 运行它，再手工做它说它会做的事：它什么都不写，只检查日报、查看那里的 issue，并说出它会新建哪个 issue，或者会替换哪个 issue 的正文。这一步只读：不能写的 `GITHUB_TOKEN` 就够用，GitHub 肯匿名回答时（每小时只有几次）不设也行；仓库属于组织时，它需要账号能写这个仓库的 token，那时它会说明。它说的是 `exists` 或 `newer`，或者失败了（退出码 8、退出码 1）时，什么都不要写：当天的日报或更晚一天的日报保持原样，这一份留作文件。只看了当天一部分的 scan 什么都不分享：`sources` 里缺 `ci`、`issues` 或 `upstream` 的，其中某个来源没能采集到的，或者自己指定了时间窗口（`since`）的。它的日报不是当天的日报。Dispatch 失败的 scan 什么都不分享：它留下的日报可能不完整。文件第一行是一个隐藏标记，下一次 scan 不管在哪个容器里，都能靠它在那里找到这份日报，并标出之后的变化。只有能写这个仓库的账号开的 issue 才算日报：任何人都能在那里开 issue。
 
 push 之前，先读完每一行改动，再按 `validation_report.md` 中 *Before pushing* 一节亲自重跑 PR 的测试和测量：这一节会先占住机器并确认所有 GPU 空闲，按各自的 commit 重新建出两边的代码树，检查每条命令导入的是哪份代码，并按运行时的方式测量，因为到那时运行已经释放了机器，也删掉了它的基线 worktree。新 PR 的描述在 checklist 下面有一行 `Developed with the [InferPilot](https://github.com/At1a8/inferpilot) AI agent; reviewed and measured by AMD engineers.`，说的就是你做了这些；给已有 PR 写的验证评论没有这一行。你的结果和描述里的数字相差超出正常波动时，把描述里的换成你的。没重跑过的 PR 不要 push，这一行也要一字不改：在 GitHub 上搜索时就是靠它找出所有 InferPilot 的 PR。
 
@@ -379,12 +379,12 @@ python3 scripts/run_lock.py release --force   # 那个运行已经中断时，�
 
 | 脚本 | 任务来源 |
 |---|---|
-| `scripts/scan_issues.py` | 开放的 AMD issue，附关联 PR（以及其中哪些会关闭这个 issue）、回复情况和预计的 60 天自动关闭日期 |
-| `scripts/scan_ci.py` | 从 main 上 AMD CI 自己的运行和日志读出现状（每个失败 job：从何时开始失败、上次通过的时间、失败的测试、第一条错误），以及 Failure Tracker 的失败簇 |
+| `scripts/scan_issues.py` | 开放的 AMD issue，附关联 PR（以及其中哪些会关闭这个 issue）、回复情况和预计的 60 天自动关闭日期；GitHub 对某次搜索只给了部分结果时，照样写出已找到的内容，并以退出码 4 结束 |
+| `scripts/scan_ci.py` | 从 main 上 AMD CI 自己的运行和日志读出现状（每个失败 job：从何时开始失败、上次通过的时间、失败的测试、第一条错误），以及 Failure Tracker 的失败簇；GitHub 对 tracker 的搜索只给了部分结果时，以退出码 4 结束 |
 | `scripts/eval_accuracy.sh` | 用 evalscope（bootstrap 会安装）测一个正在运行的 server 的精度，即 G2 门禁（每个测试集比基线低不超过 1 个点）：默认跑 gsm8k 全部 1319 题；任务说明改动可能有损时，再加跑 gpqa_diamond 和 simple_qa（LLM judge 打分）；其他测试集按名字指定；每次都重新采样，从不用 evalscope 的缓存；有题没拿到答案的测试集不出成绩；key 只从环境变量读取 |
 | `scripts/stability.sh` | G3 的负载，在 `stress` 打开时使用：对同一个 server 把这次运行的 `client_script` 一遍接一遍地运行，直到过了 `HOURS`（G3 用 48；正在跑的那一遍会跑完），每一遍在 `OUT_DIR/stability.jsonl` 里记一行：client 的退出状态和结果，以及每张 GPU 和主机已用的内存。第一遍失败时就结束 |
 | `scripts/harness.py` | InferPilot 的模板（`templates/harness/`）：`show` 列出 server、性能压测 client 和精度三个模板的参数和默认值；`render` 生成一次运行要用的脚本（没有自己脚本的用户选了模板的 server 或 client、任务没带精度脚本时的精度脚本、Spec 的备用 client），参数先取任务给的值，再取 feature 源头测试用的值，server 的参数再取模型的 sglang cookbook 配方（`--cookbook`），最后用默认值，并写出 `harness.json`，记录每个值的来源 |
-| `scripts/scan_upstream.py` | 已合入的上游提交：新增的 CUDA 门控、CUDA 优先的特性、新模型 |
+| `scripts/scan_upstream.py` | 已合入的上游提交：新增的 CUDA 门控、CUDA 优先的特性、新模型；带 `--previous` 时，是上一份日报扫描到的那个提交之后进入 main 的全部提交 |
 | `scripts/audit_platform_gates.py` | 换到新架构时需要重新检查的平台门控（在 gfx1250 上为真的能力判断、wave32 假设） |
 | `scripts/audit_host_syncs.py` | 热路径上的 host-device 同步和拷贝候选点（供 profile 参考的线索） |
 | `scripts/baseline_cache.py` | 把基线测量结果保存在 `<exp_root>/baseline_cache` 里复用，键是框架 commit、模型文件、server、client 和精度脚本的内容、负载、精度测试集连同 `scripts/eval_accuracy.sh` 的内容、它读取的设置和 evalscope 版本（以及 `longbench_v2` 本地副本里题目的内容）、GPU、正在运行的镜像，以及测量时遵循的规则（所有 GPU 空闲）；Setup 命中 7 天内的结果，精度和性能都不再重测，只保存通过了的基线，命中时仍会用几道题检查精度评测环境 |
