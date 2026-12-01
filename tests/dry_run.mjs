@@ -7401,6 +7401,106 @@ const scenarios = [
       && doc.includes('Without a request there is nothing to read it from: leave it out, since what you return of it then is not taken'),
       'the Intake is told which words ask for the gate, to say which it read, and whose word stands');
   }],
+  ['intake: a run with stress on says before anything starts that G3 is on and whose word turned it on, and its result and its report have it', async () => {
+    // G3 keeps the machine for more than two days. A run that has it on says so in its log before anything starts,
+    // by itself, with whose word turned it on: the field set in the call, an answer, or what the Intake read from
+    // the words of a request. The last is a model's reading, and the line says how the task runs without the gate.
+    // The result records the same (provenance.stress, the run's own word and not the Intake's), and the report is
+    // given it (stress_from), alone of the roles. Until now only the Intake's assumptions said it, where the
+    // Intake wrote one.
+    const G3 = 'Verify runs G3, the workload stress test, the client kept up for more than 48 hours against one server';
+    const LINES = {
+      given: `[inferpilot] stress is on, set in the call: ${G3}`,
+      user: `[inferpilot] stress is on, set by an answer: ${G3}`,
+      inferred: `[inferpilot] stress is on, read by the Intake from the request, a model's reading and not the user's word: ${G3}. `
+        + 'stress=false, in the call or as an answer, runs the task without it',
+    };
+    const said = (r) => r.lines.filter((l) => /stress is on/.test(l));
+    const at = (r, re) => r.lines.findIndex((l) => re.test(l));
+    const report = (r) => (r.calls.find((c) => c.key === 'director:report') || { ins: {} }).ins;
+    // The line is there once, after the route and before the route's first phase. The result has the word, and
+    // the report is given it; no other role is, since none has anything to do with whose word it was.
+    const says = (r, from) => eqList(said(r), [LINES[from]]) && at(r, /^\[inferpilot\] Route: /) >= 0
+      && at(r, /^\[inferpilot\] Route: /) < r.lines.indexOf(LINES[from]) && r.lines.indexOf(LINES[from]) < at(r, /^=== PHASE.*: Setup ===/)
+      && r.result.task_def.stress === true && r.result.provenance.stress === from && report(r).stress_from === from
+      && r.calls.every((c) => c.key === 'director:report' || !('stress_from' in c.ins));
+    const silent = (r) => !said(r).length && !r.calls.some((c) => 'stress_from' in c.ins);
+    const shown = (r) => `${JSON.stringify(said(r))}, provenance ${JSON.stringify(r.result.provenance)}, report ${JSON.stringify(report(r).stress_from)}`;
+    const FEATURE = { mode: 'feature', task: 't' };
+    const SOAK = { request: '移植这个 PR，并做压测', mode: 'feature' };
+    const reads = (task_def, more) => ({ 'intake:define': (ins) => ({ status: 'ready', questions: [], ...(more || {}),
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', ...(task_def || {}) } }) });
+
+    // The field, and an answer: the caller's own word, as it is read wherever it is read (" TRUE " is the word).
+    for (const word of [true, 'true', ' TRUE ']) {
+      const field = await run({ ...FEATURE, stress: word });
+      check(!field.keys.includes('intake:define') && says(field, 'given'), `the field ${JSON.stringify(word)}, without the Intake: ${shown(field)}`);
+      const answer = await run({ ...FEATURE, answers: { stress: word } });
+      check(!answer.keys.includes('intake:define') && says(answer, 'user'), `an answer ${JSON.stringify(word)}, without the Intake: ${shown(answer)}`);
+    }
+    // What the Intake read from the request: said as a model's reading, with how to run without the gate. The run
+    // says it whether the Intake wrote an assumption for it or not, and whatever the Intake's own account says.
+    const noWord = await run(SOAK, reads({ stress: true }));
+    check(noWord.keys.includes('intake:define') && says(noWord, 'inferred') && !(noWord.result.assumptions || []).length,
+      `the Intake's reading, with no assumption of its own for it: ${shown(noWord)}`);
+    for (const claim of ['given', 'user', 'default', 'inferred']) {
+      const r = await run(SOAK, reads({ stress: true }, { provenance: { stress: claim, mode: 'given', gpu_ids: 'default' }, assumptions: ['Setup picks free GPUs'] }));
+      check(says(r, 'inferred') && JSON.stringify(r.result.provenance) === JSON.stringify({ mode: 'given', gpu_ids: 'default', stress: 'inferred' }),
+        `the Intake's account says stress is "${claim}", and the run's own word stands; the rest of the account is kept: ${shown(r)}`);
+      const assumedAt = r.lines.indexOf('[inferpilot] the Intake assumes: Setup picks free GPUs');
+      check(assumedAt >= 0 && assumedAt < r.lines.indexOf(LINES.inferred),
+        `the line comes after what the Intake assumed, which is in the log: line ${assumedAt}, then line ${r.lines.indexOf(LINES.inferred)}`);
+    }
+    // With a request, the caller's word is still the caller's: the field over an answer, an answer over the Intake's reading.
+    for (const [args, intake, from] of [
+      [{ ...SOAK, stress: true }, reads({ stress: true }), 'given'], [{ ...SOAK, stress: true }, reads(), 'given'],
+      [{ ...SOAK, stress: ' true ', answers: { stress: false } }, reads({ stress: false }), 'given'],
+      [{ ...SOAK, answers: { stress: 'TRUE' } }, reads({ stress: true }), 'user'], [{ ...SOAK, answers: { stress: true } }, reads(), 'user']]) {
+      const r = await run(args, intake);
+      check(says(r, from), `${JSON.stringify(args)} is on by "${from}": ${shown(r)}`);
+    }
+    // A gate that is off says nothing, and the report is given nothing of it. The record still says whose word the
+    // definition's stress is, and has none for a definition without one, whatever the Intake's account claims.
+    for (const [args, intake, from] of [
+      [{ ...SOAK, stress: false }, reads({ stress: true }, { provenance: { stress: 'inferred' } }), 'given'],
+      [{ ...SOAK, answers: { stress: 'false' } }, reads({ stress: true }), 'user'],
+      [{ ...SOAK, stress: false, answers: { stress: true } }, reads({ stress: true }), 'given'],
+      [SOAK, reads({ stress: false }), 'inferred'],
+      [SOAK, reads(undefined, { provenance: { stress: 'inferred' } }), undefined], [{ ...FEATURE }, undefined, undefined],
+      // without a request the Intake has no words to read the gate from, and what it returns of it is not taken
+      [{ mode: 'issue', task: 't', client_script: '' }, reads({ mode: 'issue', stress: true }, { provenance: { stress: 'inferred' } }), undefined]]) {
+      const r = await run(args, intake);
+      check(r.result.status !== 'needs_input' && silent(r) && r.result.task_def.stress !== true && r.result.provenance.stress === from,
+        `${JSON.stringify(args)} is off, says nothing, and its record has "${from}": ${r.result.status}, ${shown(r)}`);
+    }
+    // Every mode that has a Verify says it. A scan runs none, and says nothing of a stress it was given.
+    for (const mode of ['issue', 'ci', 'perf']) {
+      const r = await run({ mode, task: 't', stress: true, server_script: '/s/server.sh' });
+      check(says(r, 'given'), `${mode}: ${shown(r)}`);
+    }
+    const scan = await run({ mode: 'scan', stress: true });
+    check(scan.result.status === 'queued' && silent(scan) && scan.result.provenance.stress === 'given', `a scan says nothing of it: ${shown(scan)}`);
+    // The line is the run's, not the Intake's: an Intake that returned nothing leaves it as it is.
+    const failed = await run({ ...SOAK, task: 't', stress: true }, { 'intake:define': () => ({ status: 'maybe' }) });
+    check(says(failed, 'given') && failed.result.phases[0].summary.includes('returned nothing'), `with an Intake that returned nothing: ${shown(failed)}`);
+    // A stop named before Verify does not take the line away: the control file can lift it while the run goes on.
+    const early = await run({ ...FEATURE, stress: true, stop_after: 'Spec' });
+    check(early.result.status === 'stopped' && eqList(said(early), [LINES.given]) && early.result.provenance.stress === 'given'
+      && report(early).stress_from === 'given', `a run that stops after Spec: ${early.result.status}, ${shown(early)}`);
+    // A run that stops at the Intake has started nothing, and says nothing of the gate; its record has the word.
+    const asking = await run(SOAK, { 'intake:define': (ins) => ({ status: 'needs_input', questions: [{ field: 'model_path', question: 'Which model?', why: 'w' }],
+      provenance: { stress: 'given' },
+      task_def: { ...ins.given, mode: 'feature', task: 't', client_script: '/s/client.sh', server_script: '/s/server.sh', model_path: '', stress: true } }) });
+    check(asking.result.status === 'needs_input' && !said(asking).length && asking.result.task_def.stress === true
+      && asking.result.provenance.stress === 'inferred', `a run that stops at its questions: ${asking.result.status}, ${shown(asking)}`);
+    const refused = await run({ ...SOAK, stress: true }, { 'intake:define': () => ({ status: 'rejected', task_def: {}, questions: [], reason: 'not InferPilot\'s' }) });
+    check(refused.result.status === 'rejected' && !said(refused).length && refused.result.provenance.stress === 'given',
+      `a request that is rejected: ${refused.result.status}, ${shown(refused)}`);
+    // A value that is no word turns nothing on and is asked about: no line, and the record says whose value it is.
+    const noSuchWord = await run({ ...FEATURE, stress: 'yes' });
+    check(noSuchWord.result.status === 'needs_input' && !said(noSuchWord).length && noSuchWord.result.provenance.stress === 'given',
+      `a value that is neither true nor false: ${noSuchWord.result.status}, ${shown(noSuchWord)}`);
+  }],
   ['intake: a request outside InferPilot is rejected with what to do instead', async () => {
     const r = await run({ request: 'push my branch and comment on the PR' }, {
       'intake:define': () => ({ status: 'rejected', task_def: {}, questions: [], reason: 'InferPilot never pushes or posts; run the push yourself' }),

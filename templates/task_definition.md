@@ -124,7 +124,12 @@ the user, but for the server a fix is measured on (G2, G5) when the report or th
   ran lets the result give them as run; of one that does not, the result says that its logs do not
   show them, and gives what the `workload` asks for. `goal` does not turn the gate on; from a
   request in plain words, the intake sets it: a request for a stress test or for a long-context test
-  asks for this gate. A task that does not set it is reported with G3 as `not run: not asked`. G3
+  asks for this gate. A run with the gate on says so in its log before anything starts, with whose
+  word turned it on: the field set in the call, an answer, or the intake's reading of the request.
+  That reading is a model's and not yours: `stress=false`, in the call or as an answer, runs the
+  task without the gate. The result records the word (`provenance.stress`: `given`, `user` or
+  `inferred`, which the run sets itself, whatever the intake's account says), and the report says
+  it with G3's verdict. A task that does not set it is reported with G3 as `not run: not asked`. G3
   runs once in a run: after a later change to the code, a review's for one, it is not run again, and
   the report says which commit it ran on. With `stress` on, a Verify round asks for a limit of about
   6 days, and uses it in full only when G3 fails and the baseline runs the same test as its control.

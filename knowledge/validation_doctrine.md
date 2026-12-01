@@ -171,10 +171,15 @@ Notes per gate:
   only when the task sets `stress`, a field of the task definition that is off by default
   (`templates/task_definition.md`). The user sets it, or the intake does when the user's request asks
   for the gate, in whatever words: a stress test, a long-context test, a stability or soak run are
-  this one test. No role infers it from the kind of change, and `goal` does not turn a gate on. A
-  gate the task did not ask for is reported `not run: not asked`. A task that asked is not accepted
-  without it: a round that passes gives G3's result, a pass or a failure the baseline shares, and
-  the run takes no round that left the gate out.
+  this one test. Whichever it is, the run says in its log before anything starts that the gate is
+  on and whose word turned it on, the field set in the call, an answer or the intake's reading of
+  the request, and its result and its report record that word. The run says it itself, and takes
+  nobody's account of it: two days that a model read out of a request are seen as that while
+  nothing has started, and `stress=false` then runs the task without them. No role infers it from
+  the kind of change, and `goal` does not turn a gate on. A gate the task did not ask for is
+  reported `not run: not asked`. A task that asked is not accepted without it: a round that passes
+  gives G3's result, a pass or a failure the baseline shares, and the run takes no round that left
+  the gate out.
 - **G3 is one test, where there were two gates.** Long context and stability were G3 and G4, each
   with a field of its own: the task's own long-context test, repeated at several concurrencies, and
   its performance test kept up for more than 48 hours. Both ran only on request, and both put the
