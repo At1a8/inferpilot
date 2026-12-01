@@ -387,8 +387,7 @@ feature's own metric with no value to compare it with is reported, and is not a 
 ## PHASE=report (every mode, every outcome)
 
 Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
-`share_daily_report`, `dashboard_outdated`, `daily_report_partial` and `long_corrected`, and every
-artifact path produced so far.
+`share_daily_report` and `long_corrected`, and every artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
   When it is not empty, open the report with it: what is left, where, and the command that cleans it.
@@ -398,13 +397,6 @@ artifact path produced so far.
   hours make them `long` (`knowledge/dispatch.md` §6), and InferPilot offers them as long. Before
   anything is shared, mark each one long in `RUN_DIR/task_queue.md`, `RUN_DIR/queue.json` and
   `RUN_DIR/daily_report.md`, so the files say what the tasks to start say.
-- `scan` with `dashboard_outdated` true: no model support dashboard was made, because the last report
-  was written with a newer table of it than this checkout of InferPilot has (`scripts/model_support.py
-  refresh` stops there). The daily report has none, so share nothing, and do not write one into it:
-  there is no `RUN_DIR/model_support.json` to write it from, and a report without it, or with this
-  checkout's smaller table, would take the place of the one the next scan goes on from. Open the
-  report with it and with what puts it right: update the InferPilot checkout (`git -C <inferpilot_dir>
-  pull`), then scan again. `daily_report_url` stays empty.
 - `scan` with `share_daily_report` true (its Dispatch passed): share the daily report as an issue in
   InferPilot's repository (the origin of the InferPilot checkout):
   `python3 <inferpilot_dir>/scripts/share_daily_report.py RUN_DIR/daily_report.md`. It checks the
@@ -420,7 +412,7 @@ artifact path produced so far.
   (`newer`: this scan's report stays a file). It prints the issue's URL: return it as
   `daily_report_url` and the action as `daily_report_action`, and open the report with them.
   - Exit 2 (no `GITHUB_TOKEN`, or one that cannot write issues there, or whose account cannot write
-    to the repository: an issue of such an account is no report to the next scan) or 1 (another
+    to the repository: an issue of such an account is not taken for the day's report) or 1 (another
     failure, or a report of a later day is shared already): nothing was posted and `daily_report_url`
     stays empty. Open the report with where the daily report is and how a human who can write to
     InferPilot's repository shares it: with the same command once the token is set, which looks at
@@ -440,12 +432,12 @@ artifact path produced so far.
     posted; `daily_report_url` stays empty, return `daily_report_action: "outdated"`, and open the
     report with what puts it right: update the InferPilot checkout (`git -C <inferpilot_dir> pull`),
     then scan again. The report is not to be shared by hand either.
-- `scan` with `share_daily_report` false: share nothing. Its Dispatch failed or timed out, and a
-  daily report it left may be partial; or what it wrote is not a day's report, and
-  `daily_report_partial` says why: the scan left out a source the day's report covers (a scan of
-  `ci` alone, say), could not collect one, was given a window of its own (`since`), or could not
-  read the reports shared before and so compares with none. Shared, such a report would take the
-  place of a whole one of the day, and be what the next day's scan compares with. Say where the report is, if there is one, and why it was not shared.
+- `scan` with `share_daily_report` false: share nothing. Either the scan could not collect all it
+  set out to (`stopped_at` is `Collect`): a step still failed after three retries, the phases say
+  which and why, and no daily report was written; open the report with that error, where the log of
+  every attempt is (`RUN_DIR/collect.log`), and that the scan is to be run again. Or its Dispatch
+  failed or timed out, and a daily report it left may be partial: say where it is, if there is one,
+  and that it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
   the request, the words it was read from) so a human can check them, and the scripts: which were
   the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's

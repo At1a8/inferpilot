@@ -1,9 +1,9 @@
 # Model support dashboard — which sglang features each roadmap model supports
 
 One row per model and platform, one column per feature, and in each cell what sglang's main and its pull
-requests show for that model with that feature. Read this in `mode=scan`: the scout brings the dashboard
-up to date (Collect), the dispatcher puts it in the daily report (Dispatch), and the next scan, in any
-container, goes on from that report. It started as InferPilot's issue #72.
+requests show for that model with that feature. Read this in `mode=scan`: the scout makes the dashboard
+anew from the repository's table (Collect), and the dispatcher puts it in the daily report (Dispatch).
+No scan goes on from an earlier one's. It started as InferPilot's issue #72.
 
 It is the first order of the matrix in `composability.md`: **each feature on its own**. A cell is one
 model with one feature, independent of every other cell (DeepSeek-V4.1-Flash + PCP), and says nothing of
@@ -104,42 +104,23 @@ Rules:
 - Change a cell only for evidence that can be named: a pull request, a test, a recipe, the check that
   refuses it. A cell nobody looked at stays as it was.
 
-## 4. How a scan keeps it
+## 4. How a scan makes it
 
-The table is kept in the daily reports: each carries it whole (section 5), and the next scan goes on
-from the newest. A change to it shows in that day's report and nowhere else. `model_support.json` next
-to this file is its definition (the rows, the columns and the words that name them) and the table as it
-started: no scan writes it, and no pull request is opened for it. `scripts/model_support.py` does what
-needs no judgement:
+Every scan makes the dashboard anew, and its daily report carries it whole (section 5).
+`model_support.json` next to this file is its definition (the rows, the columns and the words that name
+them) and the table every scan starts from. No scan writes it, no pull request is opened for it, and no
+scan reads the dashboard of an earlier report: a scan looks at the community as it is, and starts from
+nothing an earlier one left. What a scan finds beyond the table shows in its report, and the next scan
+finds it again. The table itself moves when somebody edits the file (a cell, a row, a column, the day
+it was read) and has `python3 scripts/model_support.py save` write it as it is kept: the further main
+has moved from it, the more a scan has to read again. `scripts/model_support.py` does what needs no
+judgement:
 
-1. **Start** (`refresh`). From the dashboard of the previous report: the newest report of an earlier
-   day than the scan's own that is shared in InferPilot's repository. Every scan is a scan of its own:
-   it reads nothing an earlier scan left in its container, and a report shared the same day, hours
-   ago, is not where it starts, so that every scan of a day counts its progress from the day before,
-   and the later one's report takes the place of the earlier one's. Where the previous report carries
-   no dashboard that reads (one from before the dashboard, or one shared by hand that lost a part of
-   it), from the newest dashboard among the last reports shared of earlier days, which the scout saves
-   and gives after it (`daily_report.py shared --before <day>`), by the time its scan made it (a scan
-   that could not read GitHub leaves the time of its pull requests where it was, and decides cells all
-   the same); from the repository's table for the first scan, and for one that finds no report with a
-   dashboard as new as that table. A shared report is an issue of an account that can write to
-   InferPilot's repository: the owner, every collaborator of a repository a person owns, and in an
-   organization's those GitHub says may write. Anyone can open an issue there, and the dashboard is
-   kept nowhere else. The scout reads the shared reports once, when the scan starts. Where they cannot
-   be read, the scan has no previous report and starts from the repository's table; where GitHub does
-   not say what an account may do (it answers a token that can itself write there), a member's or a
-   collaborator's issue is not counted. Neither stops a scan: whether its report is to be scanned
-   again is the user's to judge, and the next scan's report takes its place. One that says it was made
-   at a time that has not come is passed over. The rows and columns the table has got since the report
-   start from the table's cells, and for them the reading below starts at the time the table was read;
-   where that cannot be read whole, the report carries them, and the next scan reads again. What the
-   scan reports as changed is changed against that. A report is gone on from only when it is whole:
-   one that has a row twice, or fewer cells than its marker says it was written with, has lost rows,
-   and is passed over like a partial one, as is one whose marker does not say how many. And only when
-   this checkout's table is no older than the report's: a report with a row, a column or a pull
-   request of a repository that the table neither defines nor has retired was written with a newer
-   table, and `refresh` stops and says to update the checkout, since the scan would share a smaller
-   dashboard in its place.
+1. **Start** (`refresh`). From the repository's table, as of the day the table says it was read. Two
+   scans of the same main give the same dashboard, in any container and whatever was scanned before.
+   What a scan reports as changed is changed against the table. (The script can start from the
+   dashboard of a report instead, `--previous`, with what that takes: a report is gone on from only
+   when it reads whole, and not when a newer table wrote it. No scan gives it one.)
 2. **Pull requests' states** (`refresh`). Every pull request a cell cites as open, draft or closed gets
    the state GitHub has now: a draft that is ready becomes `open #n`, one that closed `closed #n`, one
    that merged on main `#n`, and its cell loses a ✗, since the pull request said it brings the
@@ -147,37 +128,34 @@ needs no judgement:
    monokernel's plugin that merges is not thereby in the commit main pins: it becomes `merged mono#n
    into <branch>`, which counts as in a pull request, and the scout writes `mono#n` when the pinned
    commit has it. What a merge was taken to mean is the scout's to confirm on main, in the same scan; a
-   report whose scan did not says *not confirmed on main*, once: the next scan goes on from the cell as
-   it is, and keeps no list of merges to confirm. A pull request that closes beside one that still
-   covers its cell leaves the cell (§3): that day's report says that it closed, and it is followed no
-   further.
-3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the dashboard was
-   last read, still open or merged since into any branch, and commits merged on main since, whose title
+   report whose scan did not says *not confirmed on main*. A pull request that closes beside one that
+   still covers its cell leaves the cell (§3): the report says that it closed. Where GitHub cannot be
+   read for one of them, `refresh` writes what it has and ends with exit 4: the scan runs it again
+   (`scripts/retry.py`), and writes no report on a dashboard that was not read whole.
+3. **Leads** (`refresh`). What only a reader can decide: pull requests opened since the table was
+   read, still open or merged since into any branch, and commits merged on main since, whose title
    names a model and a feature of a cell that is not supported yet (a commit's files count too, when
    its title names one of the two); a commit to a file that holds a feature's startup checks (`checks`
    in the store) whose title names the feature, for the cells main refuses there on every platform,
    those of the models the title names or of every model when it names none; a commit on main whose
    title begins with *Revert* and names a pull request that a cell cites as merged, for those cells,
-   the one lead a supported cell gets, since nothing else reads it again; another commit of a
-   repository that main pins (`pins` in the store: the AMD monokernel's plugin) than the dashboard was
+   the one lead a supported cell gets, since nothing else reads it again; and another commit of a
+   repository that main pins (`pins` in the store: the AMD monokernel's plugin) than the table was
    read at, for every cell of the features kept there, since what that repository got or lost between
-   the two is in no commit of main (each step of the pin is kept until the lead is decided, and a pin
-   that cannot be read where the table says it is, is said); and the leads the scan before did not
-   decide, each with the cells it was carried for, also when it is found again for other
-   cells, and a changed check or a revert with every commit it was found by. A cell that cites a pull
+   the two is in no commit of main (a pin that cannot be read where the table says it is, is said).
+   A cell that cites a pull
    request as open, or as merged into another branch, has not seen its commit on main: that commit is a
-   lead for it. A lead found as a commit of main is carried as such (`main:`), and stays on main
-   whatever base GitHub gives its pull request; one that GitHub's listing gave as merged, which does
-   not say into what, takes the base GitHub gives it. The commits are those since the commit the dashboard was read up to, and where a
-   checkout lacks that one, those since the time it was read (a scan without a checkout reads the pull
-   requests and no commit, and the dashboard keeps both times); a shallow checkout that lacks it has
-   not every commit since: the dashboard says so, and stays as of that commit until a scan with the
-   history reads them all. A title tagged for a platform without a row
-   (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a scan is
-   given 40. A dashboard keeps 120 from scan to scan, as many as a report has room for: those beyond
-   are dropped, the last in that order, and the report names them. When GitHub does not list every pull
-   request opened since the dashboard was read, the dashboard keeps the time it was read at, and the
-   next scan lists them again.
+   lead for it. A lead found as a commit of main stays on main whatever base GitHub gives its pull
+   request; one that GitHub's listing gave as merged, which does not say into what, takes the base
+   GitHub gives it. The commits are those since the commit the table was read up to, and where a
+   checkout lacks that one, those since the time it was read; a shallow checkout that lacks it has
+   not every commit since, and the dashboard says so. A title tagged for a platform without a row
+   (`[NPU]`, `[XPU]`) is no lead. The leads of the rows after the first come first, then the newest; a
+   scan is given 40. A dashboard keeps 120, as many as a report has room for: those beyond are
+   dropped, the last in that order, and the report names them. Every scan finds them all again, since
+   it starts from the table: when there are more than a scan decides, it is time to bring the table
+   up to date. When GitHub does not list every pull request opened since the table was read,
+   `refresh` ends with exit 4, like a pull request it could not read.
 4. **Cells** (`set`, `skip`). The scout reads each lead, in the current main and on GitHub, and decides
    its cells by §3: a cell that changes is recorded with what shows it (`set`: one line of 400
    characters at most, which the report gives as it is), a lead that changes none with why (`skip`).
@@ -186,16 +164,15 @@ needs no judgement:
    lead is decided cell by cell: a cell set with the lead's pull request is decided, and so is one set
    for a lead the scout names (a changed check and a revert have no pull request a cell could cite),
    and the lead with the last of the cells it lists. Only `skip` decides a lead whole. What is not
-   decided is not lost: the report carries the lead with the cells still to decide, and the next scan
-   lists it again while one of them is still open.
+   decided is not lost: the report names the lead, and the next scan lists it again.
 5. **Report** (`render`). The dispatcher has the dashboard written into the daily report: the cells that
-   changed since the dashboard the scan started from (step 1), each with its evidence, each platform's
-   counts, the tables with the changed cells marked *new*, and the leads left for the next scan. It
+   differ from the table the scan started from (step 1), each with its evidence, each platform's
+   counts, the tables with those cells marked *new*, and the leads the scan did not decide. It
    takes about 15,000 characters of the 65,536 an issue holds, and some 500 more for each cell that
    changed, up to 25,000 while the tables leave room for that: with more cells changed than fit, they
    are given with their pull requests alone, then by name, then by their number, the tables staying
    whole. The tables grow with the pull requests the cells cite; `render` prints what the section takes,
-   and the report's other sections have the rest. The leads it carries take 6,000 characters at most;
+   and the report's other sections have the rest. The leads it lists take 6,000 characters at most;
    those there is no room for are named and dropped, like those beyond the 120. Every pull request is a
    link in it, in the changes as in the tables. What comes from outside (a title, a reason) is written
    so that GitHub takes nothing in it for a reference: the report is an issue of InferPilot's
@@ -212,9 +189,11 @@ row. Each is words as a title or a path writes them, in any case; a space stands
 or nothing, a trailing `*` takes the letters and digits that follow (`kimi k3*` matches Kimi-K3.1
 and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, the size a title gives a
 parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its
-cells; a report written before it had it keeps the store's cells for it. One that is taken out, or
-renamed, has its old name listed under `retired`, and so has a repository's prefix (`mono`): a report
-that still has it is read without it, where a name the table never had stops the scan. `pins` says
+cells. One that is taken out, or renamed, has its old name listed under `retired`, and so has a
+repository's prefix (`mono`): a shared report that still has it is read without it. That matters where
+a report is shared: a later scan of a day puts its report in the place of the day's, and not where the
+day's dashboard has a row, a column or a repository this checkout's table never had, since a newer
+table wrote that one (`scripts/share_daily_report.py`, exit 8: update the checkout). `pins` says
 where main pins the commit of another repository of the table: the file, and the pattern whose one
 group is the commit. After an edit by hand, `python3 scripts/model_support.py
 save` writes the file again as it is kept, a cell on a line.
@@ -282,3 +261,6 @@ Notes on single cells, of the same day:
   yet, nor do finished InferPilot runs update it.
 - **Rows.** One per checkpoint, or one per family with the checkpoint in the cell's evidence?
 - **Combinations.** The second order of work (`composability.md` §1).
+- **Bringing the table up to date.** Every scan starts from `model_support.json` and decides again what
+  main has got since it was read; nothing writes a scan's dashboard back into it. How the table moves
+  on (by whom, from which report, how often) is to settle before the leads outgrow what a scan reads.

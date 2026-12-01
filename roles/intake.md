@@ -99,9 +99,9 @@ nowhere, whatever the request says of a stop.
      makes the choice at Spec.
 3. **Defaults** — record each in `provenance` as `default` and list it in `assumptions`:
    `framework=sglang`, `kernel_backend=none`, empty `gpu_ids` (Setup picks free GPUs), empty `container`
-   when InferPilot runs inside the container, and for a scan empty `sources` and `since`, which the
-   scout has the defaults for. Set either only when the request names it: a scan given `since`, or
-   sources without `ci`, `issues` or `upstream`, looks at a part of the day, and shares no report.
+   when InferPilot runs inside the container, and for a scan empty `sources`: every scan collects
+   the AMD CI, the issues and the upstream changes, and `sources` only adds `hardware` or `perf`
+   where the request asks for them. A scan takes no window of time.
 4. **Ask instead of guessing** when the mode is ambiguous; the source of truth (`task`) is missing; a
    field the mode requires is missing; a value would cost something to obtain (downloading weights,
    GPUs or containers nobody gave); what you found contradicts what was given or answered; or a number

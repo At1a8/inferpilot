@@ -7,8 +7,8 @@
 The report is read once, and what was read is what scripts/daily_report.py checks (its exit codes 3, 4, 5 and 7
 come back as they are: 7 for a report without its model support dashboard) and what is posted. It must carry the
 report's marker and its date in the heading: the issue is titled "InferPilot daily report <date>" with the whole
-file as its body, which is how the next scan, in any container, finds it (daily_report.py latest), and goes on
-from its model support dashboard. A day has one report, the one of its latest scan, and every scan shares its own:
+file as its body, which is how a later scan of the day, in any container, finds that day's issue
+(daily_report.py latest). A day has one report, the one of its latest scan, and every scan shares its own:
 where that day's issue is not there, the script opens it (action "created"); where it is, the report takes its
 place, the issue's text being replaced (action "updated"; GitHub keeps what it said before in the issue's edit
 history). Three cases leave the issue as it is. It says what this report says already ("exists"). It holds the
@@ -27,8 +27,8 @@ next scan of the day puts its own in its place.
 
 An issue is a report only when the account that opened it can write to the repository: one of any other account,
 titled and marked like a report, is neither taken for that day's nor replaced. So the script opens no issue with
-an account that cannot write there (exit 2): the next scan would not go on from it, nor would this script find it
-again. It reads and posts with GITHUB_TOKEN, the token every GitHub script of InferPilot uses, which opens and
+an account that cannot write there (exit 2): no later scan of the day would find it to put its report there, nor
+would this script find it again. It reads and posts with GITHUB_TOKEN, the token every GitHub script of InferPilot uses, which opens and
 edits issues here with Issues: read and write on this repository (README step 1). Without the token, or with one
 that cannot write issues (exit 2), or on any other failure (exit 1), nothing is posted and the report stays a file
 for a human to share. A post or an update GitHub did not answer (a timeout, a dropped connection, a 5xx, a
@@ -103,8 +103,8 @@ def same(shared: str, body: str) -> bool:
 def newer_table(theirs: str) -> str:
     """What the model support dashboard of a shared report has that this checkout's table does not define, '' when
     nothing: a newer checkout wrote that report, and one of this checkout in its place would be a smaller
-    dashboard (model_support.Outdated says the same of the report a scan goes on from). A report without a
-    dashboard, or with one that does not read, has nothing that a whole one would take away."""
+    dashboard. A report without a dashboard, or with one that does not read, has nothing that a whole one would
+    take away."""
     try:
         return ", ".join(model_support.read_report(theirs, model_support.load_store(), strict=False)["unknown"])
     except model_support.Unreadable:
@@ -366,12 +366,12 @@ def main(argv=None) -> int:
         print("share_daily_report: GITHUB_TOKEN is not set; %s" % later, file=sys.stderr)
         return 2
     # A new issue is a report only when its account can write to the repository (an issue that is replaced is one
-    # already). Asked before anything is opened: an issue no scan takes for a report would be opened again by the
-    # next scan of the day, and by this script after a post GitHub did not answer.
+    # already). Asked before anything is opened: an issue that is not taken for the day's report would be opened
+    # again by the next scan of the day, and by this script after a post GitHub did not answer.
     try:
         if not replace and not can_write(repo):
             print("share_daily_report: not shared; the account of GITHUB_TOKEN cannot write to %s, and only an issue of an "
-                  "account that can is a report to the next scan (README step 1). Have someone who can %s"
+                  "account that can is taken for a day's report (README step 1). Have someone who can %s"
                   % (repo, later), file=sys.stderr)
             return 2
     except GITHUB_ERRORS as e:

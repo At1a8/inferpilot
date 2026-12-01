@@ -24,7 +24,7 @@ of it.
 | `framework` | default `sglang` | | | | | |
 | `platform`, `gpu_ids`, `container` | target and environment; empty `gpu_ids` lets Setup pick free GPUs | | | | | |
 | `apply_prs` | `perf`: candidate PRs to apply and A/B. `issue`, `ci`: the open fix PR the run may verify (`#<n>`), or `none`: a pull request runs its author's code on this machine, so the run applies one only when it is named here, whoever wrote it | | optional | optional | optional | |
-| `sources`, `since` | what to scan, from when. A scan given neither writes the day's report, which it shares; one that leaves out `ci`, `issues` or `upstream`, or is given `since`, looks at a part of the day, and its report stays a file | | | | | optional |
+| `sources` | what a scan collects besides the AMD CI, the issues and the upstream changes, which every scan does: `hardware`, `perf` | | | | | optional |
 | `stop_after` | stop after this phase | optional | optional | optional | optional | optional |
 | `bisect_fixed` | when the reporter's code fails and main passes, find the commit that fixed it | | optional | | | |
 | `reported_on` | the model and launch configuration the report puts the task's problem on (`DeepSeek-V4.1, --tp-size 8`). The result of a run that was set up for another one gives it to the run after it (`next.rerun_with`, `next.start`): with no `gpu_ids` given, Setup takes as many GPUs as that configuration needs, and writes the launch for it | | optional | | | |
@@ -252,7 +252,7 @@ set (`../knowledge/acceptance.md` §1.1).
 ```
 
 ```json
-{"mode": "scan", "sources": ["upstream", "issues", "ci"]}
+{"mode": "scan"}
 ```
 
 ## 4. When something is missing

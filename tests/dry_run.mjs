@@ -301,7 +301,7 @@ const scenarios = [
     check(issue.keys.includes('issue_triager:spinoff') && reply && !reply.prompt.includes('do not chase it'),
       'the reply runs after the spinoff and takes no leads: nothing would hand them on');
     const scan = await run({ mode: 'scan' }, { 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/c.json`,
-      counts: {}, sources_collected: ['ci', 'issues', 'upstream'], shared_reports: 'read', leads: [lead] }) });
+      counts: {}, collected: ['ci', 'issues', 'upstream', 'dashboard'], leads: [lead] }) });
     check(!scan.keys.includes('issue_triager:spinoff'), 'a scan takes no leads');
   }],
   ['next: knowledge changes the curator could not propose reach the user with the saved patch and why', async () => {
@@ -1328,8 +1328,7 @@ const scenarios = [
       check(r.result.run_dir === '' && r.result.phases[0].summary.includes('release --force'), `${mode}: the holder is reported`);
     }
     const scan = await run({ mode: 'scan' }, {
-      'scout:collect': () => ({ lock: 'busy', run_dir: '', candidates_path: '', sources_collected: [], shared_reports: 'unread',
-        notes: 'held by /x/exp/issue_41299' }),
+      'scout:collect': () => ({ lock: 'busy', run_dir: '', candidates_path: '', collected: [], notes: 'held by /x/exp/issue_41299' }),
     });
     check(scan.result.status === 'busy' && eqList(scan.keys, ['scout:collect']), `scan: ${scan.result.status}`);
     const setup = (await run({ mode: 'issue', task: 'i' })).calls.find((c) => c.key === 'director:setup');
@@ -5372,8 +5371,8 @@ const scenarios = [
     check(!r.keys.some((k) => k.startsWith('implementer')), 'no implementer in scan');
     check(r.result.queue && r.result.queue[0].priority === 'P0', 'queue surfaced');
     const collect = r.calls.find((c) => c.key === 'scout:collect').ins;
-    check(eqList(collect.sources, ['ci', 'issues', 'upstream']) && !('rescan' in collect),
-      `the daily report's sources by default, and no word of a scan before it: ${collect.sources} ${Object.keys(collect)}`);
+    check(eqList(collect.sources, ['ci', 'issues', 'upstream']) && !('rescan' in collect) && !('since' in collect),
+      `what every scan collects, with no window and no word of a scan before it: ${collect.sources} ${Object.keys(collect)}`);
     check(r.result.daily_report_url === '' && (r.result.next.user || []).some((u) => u.includes(`${RUN}/daily_report.md`)),
       `a daily report the director did not share is the user's to share: ${JSON.stringify(r.result.next.user)}`);
     const director = r.calls.find((c) => c.key === 'director:report');
@@ -5425,10 +5424,10 @@ const scenarios = [
     // No word of the old advice is left, which named the cases to leave alone and left out the newer table's.
     check(mine.length === 1 && !mine[0].includes('where one is there already') && !mine[0].includes('look at it first'),
       `nothing tells the user to judge the issue by looking at it: ${JSON.stringify(mine)}`);
-    // Nor to share it with any account: an issue is a report to the next scan only when its account can write to
+    // Nor to share it with any account: an issue is taken for a day's report only when its account can write to
     // the repository, which is also why the script shares nothing with a token whose account cannot.
     check(mine.length === 1 && mine[0].startsWith(`share ${RUN}/daily_report.md with an account that can write to InferPilot's repository (an issue `
-      + `of any other account is no report to the next scan). ${command} does all of it once GITHUB_TOKEN is set: `),
+      + `of any other account is not taken for the day's report). ${command} does all of it once GITHUB_TOKEN is set: `),
     `the user is told whose issue is a report: ${JSON.stringify(mine)}`);
     // The script that does all of it takes the report and nothing else: there is no word to say that a scan was run again.
     check(mine.length === 1 && !mine[0].includes('--update') && mine[0].split('share_daily_report.py').length === 3,
@@ -5454,9 +5453,9 @@ const scenarios = [
       `an action without the issue's URL is no report shared: ${JSON.stringify(named.result.daily_report_action)}`);
     check(role.includes('return `daily_report_action: "unknown"`') && role.includes('unknown after its exit 6'),
       'roles/director.md does not say what the director returns when the script cannot tell');
-    // A scan of a day starts from the day before, so it does not see what another scan of the day shared. When that
-    // report was written with a newer table of the model support dashboard than this checkout has, the script
-    // replaces nothing (exit 8): the user is told to update the checkout, not to share the report by hand.
+    // A scan reads no report, so it does not see what another scan of the day shared. When that report was written
+    // with a newer table of the model support dashboard than this checkout has, the script replaces nothing (exit
+    // 8): the user is told to update the checkout, not to share the report by hand.
     const behind = await run({ mode: 'scan', framework_dir: '' }, { 'director:report': () => ({ report_path: `${RUN}/run_report.md`,
       summary: 'done', daily_report_url: '', daily_report_action: 'outdated' }) });
     const left = behind.result.next.user || [];
@@ -5468,108 +5467,97 @@ const scenarios = [
     `a report that would take the place of a newer table's is not the user's to share: ${JSON.stringify([behind.result.next.say, left])}`);
     check(role.includes('Exit 8: that day\'s shared report was written with a newer table') && role.includes('return `daily_report_action: "outdated"`')
       && role.includes('outdated after its exit 8'), 'roles/director.md does not say what the director does when the script keeps a newer table\'s report');
-    // What is shared is a day's report: of the sources a day's report covers, since the previous report. A scan of
-    // fewer sources (left out, or asked for and not collected), or of a window the caller chose, is a look at a
-    // part of the day: shared, its report would be what the next day's scan compares with and starts from, and it
-    // would take the place of a whole report of the day. It stays a file, and nobody is told to share it.
+    // What every scan collects: the AMD CI on main, the open AMD issues, the upstream changes of the last days, and
+    // the dashboard. `sources` adds hardware and perf to that, and takes nothing away: a caller cannot have a scan
+    // of a part, whose report would take the place of a whole one of the day. And a scan takes no window of time:
+    // a `since` left in an old arguments file is no field of a task, and changes nothing.
     const ALL = ['ci', 'issues', 'upstream'];
-    const collected = (got, shared = 'read') => ({ 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`,
-      counts: { ci: 1, issues: 2, upstream: 3 }, sources_collected: got, shared_reports: shared }) });
-    for (const [args, got, why] of [
-      [{ sources: ['ci'] }, ['ci'], 'it left out issues, upstream'],
-      [{ sources: ['hardware', 'perf'] }, ['hardware', 'perf'], 'it left out ci, issues, upstream'],
-      [{ sources: ['upstream', 'ci', 'issues', 'hardware'] }, ['hardware', 'issues', 'ci', 'upstream'], ''], [{}, ALL, ''], [{ sources: [] }, ALL, ''],
-      [{}, [' Upstream', 'CI', 'issues '], ''],
-      // a source that was asked for and is not named as collected is not in the report either: one that failed,
-      // and any the scout does not name
-      [{}, ['ci', 'issues'], 'it could not collect upstream'], [{}, ['upstream'], 'it could not collect ci, issues'],
-      [{}, [], 'it could not collect ci, issues, upstream'], [{}, ['upstream of sglang', 'ci', 'issues'], 'it could not collect upstream'],
-      // (one the day's report does not cover is missed by no day's report)
-      [{ sources: ['ci', 'issues', 'upstream', 'perf'] }, ALL, ''],
-      [{ sources: ['ci', 'upstream'] }, ['ci', 'issues'], 'it left out issues, and it could not collect upstream'],
-      // a window of the caller's is not the day's: it may be shorter than since the previous report
-      [{ since: '2026-11-30T20:00:00Z' }, ALL, 'its window was given (since 2026-11-30T20:00:00Z)'],
-      [{ since: ' 2 hours ago ' }, ALL, 'its window was given (since 2 hours ago)'], [{ since: '  ' }, ALL, ''],
-      [{ sources: ['issues'], since: '2026-11-30' }, [],
-        'it left out ci, upstream, and it could not collect issues, and its window was given (since 2026-11-30)']]) {
-      const part = await run({ mode: 'scan', framework_dir: '', ...args }, collected(got));
-      const ins = part.calls.find((c) => c.key === 'director:report').ins;
-      const mineToShare = (part.result.next.user || []).filter((u) => u.includes(`${RUN}/daily_report.md`));
-      const about = JSON.stringify([args, got]);
-      // (an input that is empty is not written to the role: no word of a part where the report is the day's)
-      const reason = why && `${why}, and a day's report covers ci, issues, upstream since the previous report`;
-      check((ins.daily_report_partial || '') === reason && ins.share_daily_report === (why === '') && part.result.status === 'queued'
-        && !('sources_left_out' in ins),
-      `a scan of ${about} is ${why ? 'a part of the day' : 'the day\'s'}: ${JSON.stringify([ins.daily_report_partial, ins.share_daily_report])}`);
-      check(why
-        ? part.result.next.say.includes(`The daily report was not shared: ${reason}; it is at ${RUN}/daily_report.md.`) && mineToShare.length === 0
-        : !part.result.next.say.includes('was not shared:') && mineToShare.length === 1,
-      `a scan of ${about}: ${part.result.next.say} ${JSON.stringify(mineToShare)}`);
-      // The scout is given the window as the caller wrote it, and no word of whether the report will be shared.
-      const asked = part.calls.find((c) => c.key === 'scout:collect').ins;
-      check((asked.since || '') === String(args.since || '').trim() && !('share_daily_report' in asked),
-        `the scout collects the window it was given: ${JSON.stringify(asked.since)}`);
+    for (const [args, want] of [[{}, ALL], [{ sources: [] }, ALL], [{ sources: ['ci'] }, ALL], [{ sources: ['weather', 'issues'] }, ALL],
+      [{ sources: ['hardware', 'perf'] }, [...ALL, 'hardware', 'perf']], [{ sources: ['perf', ' Hardware ', 'ci'] }, [...ALL, 'hardware', 'perf']],
+      [{ sources: ['upstream', 'perf'] }, [...ALL, 'perf']], [{ sources: 'hardware' }, ALL],
+      [{ since: '2026-11-30T20:00:00Z' }, ALL], [{ since: '2 hours ago', sources: ['hardware'] }, [...ALL, 'hardware']]]) {
+      const whole = await run({ mode: 'scan', framework_dir: '', ...args });
+      const asked = whole.calls.find((c) => c.key === 'scout:collect').ins;
+      const ins = whole.calls.find((c) => c.key === 'director:report').ins;
+      check(eqList(asked.sources, want) && !('since' in asked) && whole.result.status === 'queued' && ins.share_daily_report === true,
+        `a scan given ${JSON.stringify(args)} collects ${want}, with no window, and shares its report: ${JSON.stringify([asked.sources, asked.since,
+          whole.result.status, ins.share_daily_report])}`);
+      check(!('since' in whole.result.task_def) && !('daily_report_partial' in ins) && !('dashboard_outdated' in ins),
+        `and nothing says that a scan is a part of the day: ${Object.keys(ins)}`);
     }
-    // The scout's answer must say which sources it collected, and whether it read the reports shared before:
-    // without the word, nothing is taken as collected or as read.
-    for (const answer of [{}, { sources_collected: ALL }, { shared_reports: 'read' }, { sources_collected: ALL, shared_reports: 'none' }]) {
-      const unsaid = await run({ mode: 'scan', framework_dir: '' }, { 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN,
-        candidates_path: `${RUN}/candidates.json`, counts: { ci: 1, issues: 2, upstream: 3 }, ...answer }) });
-      check(unsaid.result.status === 'blocked' && unsaid.result.stopped_at === 'Collect' && !unsaid.keys.includes('dispatcher:dispatch'),
-        `a scout that does not say what it collected and read has not answered (${JSON.stringify(answer)}): ${unsaid.result.status} at ${
-          unsaid.result.stopped_at}`);
+    // All of it, or no report. The scout runs each step until it ends well, three more times at most, and names the
+    // steps that did: the sources, and the dashboard. A step it does not name gave out after its retries, and the
+    // scan ends there with the error and the reason. Nothing is ranked or written from a part, and nothing is shared.
+    const collected = (got, more = {}) => ({ 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`,
+      counts: { ci: 1, issues: 2, upstream: 3 }, collected: got, ...more }) });
+    const gaveOut = 'retry: issues: not collected after 3 retries (exit 4: [scan_issues] NOT COMPLETE: GitHub did not give all there is)';
+    for (const [args, got, failed, missing] of [
+      [{}, ['ci', 'upstream', 'dashboard'], gaveOut, 'issues'],
+      [{}, ['ci', 'issues', 'upstream'], 'retry: dashboard: not collected after 3 retries (exit 4: model_support: NOT COMPLETE)', 'dashboard'],
+      [{}, [], 'retry: main: not collected after 3 retries (exit 128: fatal: unable to access)', 'ci, issues, upstream, dashboard'],
+      [{ sources: ['hardware'] }, [...ALL, 'dashboard'], '', 'hardware'],
+      [{}, ['ci', 'issues of sglang', 'upstream', 'dashboard'], undefined, 'issues'],
+      [{ sources: ['perf'] }, ['CI', ' Issues', 'dashboard', 'perf'], gaveOut, 'upstream']]) {
+      const short = await run({ mode: 'scan', framework_dir: '', ...args }, collected(got, failed === undefined ? {} : { failed }));
+      const why = `not collected: ${missing} (${failed || 'the scout did not say which step gave out, or why'}); no daily report was written, `
+        + `and nothing is shared. The log of every attempt: ${RUN}/collect.log`;
+      check(short.result.status === 'blocked' && short.result.stopped_at === 'Collect' && !short.keys.includes('dispatcher:dispatch')
+        && eqList(short.phases, ['Collect', 'Report']),
+      `a scan that could not collect ${missing} ends at Collect: ${short.result.status} at ${short.result.stopped_at}, ${short.phases}`);
+      check((short.result.phases.find((ph) => ph.phase === 'Collect') || {}).summary === why
+        && short.result.next.say.startsWith(`Blocked at Collect: ${why}.`) && short.result.next.say.includes('then run it again'),
+      `with the error and its reason: ${short.result.next.say}`);
+      // The run directory is there, with the log: the director says what happened and frees the machine, and shares nothing.
+      const closing = short.calls.find((c) => c.key === 'director:report');
+      check(closing && closing.ins.share_daily_report === false && short.result.run_dir === RUN && short.result.daily_report_url === ''
+        && !(short.result.next.user || []).some((u) => u.includes('daily_report.md')) && !short.result.next.start && !('queue' in short.result),
+      `and no report to share, by anybody: ${JSON.stringify([closing && closing.ins.share_daily_report, short.result.next.user])}`);
     }
-    // A scan that could not read the reports shared before goes on, as one with no previous report: a window of 7
-    // days, the dashboard from the repository's table. Its report is not the day's for that: shared, it would put
-    // those in the place of the day's report and before the next day's scan. A scan that read them and found none
-    // is the first one there is, and shares its report.
-    const cut = 'it could not read the reports shared before, and compares with none of them';
-    const covers = ', and a day\'s report covers ci, issues, upstream since the previous report';
-    for (const [args, got, shared, why] of [[{}, ALL, 'unread', cut], [{}, ALL, 'read', ''],
-      [{ since: '2026-11-30' }, ['ci', 'issues'], 'unread', `it could not collect upstream, and its window was given (since 2026-11-30), and ${cut}`]]) {
-      const blind = await run({ mode: 'scan', framework_dir: '' , ...args }, collected(got, shared));
-      const ins = blind.calls.find((c) => c.key === 'director:report').ins;
-      const told = (blind.result.next.user || []).filter((u) => u.includes(`${RUN}/daily_report.md`));
-      check(blind.result.status === 'queued' && blind.keys.includes('dispatcher:dispatch') && ins.share_daily_report === (why === '')
-        && (ins.daily_report_partial || '') === (why && why + covers),
-      `a scan that ${shared === 'read' ? 'read' : 'could not read'} the shared reports goes on, and ${why ? 'keeps' : 'shares'} its report: ${
-        JSON.stringify([blind.result.status, ins.share_daily_report, ins.daily_report_partial])}`);
-      check(why ? blind.result.next.say.includes(`The daily report was not shared: ${why}${covers}; it is at ${RUN}/daily_report.md.`) && told.length === 0
-        : told.length === 1, `and the user is told so: ${blind.result.next.say} ${JSON.stringify(told)}`);
-    }
-    check(role.includes('`daily_report_partial` says why') && role.includes('could not collect one, was given a window of its own (`since`), or could not')
-      && !role.includes('sources_left_out'), 'roles/director.md does not say why a scan of a part of the day shares nothing');
+    // (every step collected, however the scout writes its names: the scan goes on)
+    const fine = await run({ mode: 'scan', framework_dir: '', sources: ['hardware'] }, collected([' Upstream', 'CI', 'issues ', 'Dashboard', 'hardware', 'skills']));
+    check(fine.result.status === 'queued' && fine.keys.includes('dispatcher:dispatch'), `a scan that collected everything goes on: ${fine.result.status}`);
+    // The scout's answer must say what it collected: without the word, nothing is taken as collected.
+    const unsaid = await run({ mode: 'scan', framework_dir: '' }, { 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN,
+      candidates_path: `${RUN}/candidates.json`, counts: { ci: 1, issues: 2, upstream: 3 } }) });
+    check(unsaid.result.status === 'blocked' && unsaid.result.stopped_at === 'Collect' && !unsaid.keys.includes('dispatcher:dispatch'),
+      `a scout that does not say what it collected has not answered: ${unsaid.result.status} at ${unsaid.result.stopped_at}`);
     const scout = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
-    check(scout.includes('`sources_collected` names each source you were asked for whose scan ended well')
-      && scout.includes('Go on with the others, leave the source out of `sources_collected`, and say what failed in `notes`')
-      && scout.includes('"sources_collected": ["<each source asked for whose scan ended well: ci, issues, upstream, ...>"]')
-      && scout.includes('`candidates_path: ""`, `sources_collected: []`, `shared_reports: "unread"`'),
-    'roles/scout.md does not say that the sources it collected are named');
-    check(scout.includes('`shared_reports` is `"read"` where the command answered, also with `[]`')
-      && scout.includes('and `"unread"` where it failed') && scout.includes('The scan goes on either way')
-      && scout.includes('"shared_reports": "<read: the command that reads the shared reports answered, also with none | unread: it failed>"'),
-    'roles/scout.md does not have the scout say whether it read the reports shared before');
-    check(role.includes('or could not read the reports shared before and so compares with none'),
-      'roles/director.md does not say that a scan that could not read the shared reports shares nothing');
-    // A script that wrote something has not collected its source for that: the issues and the trackers come from
-    // searches, which GitHub may answer in part, and the scripts then end with exit 4 with what they have.
-    check(scout.includes('A source whose script does not end with exit 0')
-      && scout.includes('is not collected, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where GitHub gave a part of a search '
-        + 'that finds the issues or the trackers')
-      && scout.includes('An issue it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that cite it'),
-    'roles/scout.md does not say that a script that fails did not collect its source, whatever it wrote');
-    // The upstream scan goes on from the commit the previous report scanned at, not from a time: a commit made
-    // before the previous scan and merged after it is in no window of time. The caller's own window is the caller's.
-    check(scout.includes('scan_upstream.py --repo-dir <main> --since <since> --previous RUN_DIR/previous_report.md --out RUN_DIR/upstream.json')
-      && scout.includes('With `--previous` the scan goes on from the commit the previous report scanned the repository at, which its heading names')
-      && scout.includes('Leave `--previous` out when there is no previous report, and when `since` was given to you')
-      && scout.includes('with `--name <name>`: the previous report names that repository\'s commit in its section 3'),
-    'roles/scout.md does not have the upstream scan go on from the previous report\'s commit');
+    check(scout.includes('**All of it, or no report.**')
+      && scout.includes('scripts/retry.py --name <step> --log RUN_DIR/collect.log -- <the command>')
+      && scout.includes('runs the command again, three more times at most')
+      && scout.includes('A step ends well with exit 0 and in no other way, whatever it wrote: `scan_issues.py` and `scan_ci.py` end with exit 4 where '
+        + 'GitHub gave a part of a search or of a run\'s jobs, and `model_support.py refresh` where it could not read all the dashboard needs')
+      && scout.includes('When a step still fails after its retries, collect no further: `failed` is the last line `retry.py` wrote')
+      && scout.includes('The run ends there with that error.'),
+    'roles/scout.md does not have a scan collect all it set out to, or end with the error');
+    check(scout.includes('"collected": ["<each step that ended well: ci, issues, upstream, dashboard, and hardware, perf where asked>"]')
+      && scout.includes('"failed": "<the last line retry.py wrote for the step that gave out after its retries, or empty>"')
+      && scout.includes('`candidates_path: ""`, `collected: []`, with the holder in `notes`')
+      && scout.includes('`dashboard` is collected when `refresh` ended with exit 0')
+      && scout.includes('`upstream` is collected when the framework\'s scan and each of these ended well'),
+    'roles/scout.md does not say that the steps it collected are named');
+    check(scout.includes('An issue it marks `linked_prs_incomplete` is there, but GitHub gave a part of the pull requests that cite it'),
+      'roles/scout.md does not pass on that an issue\'s linked pull requests may lack one');
+    // The upstream changes are those of the last 7 days: what main got in them, whenever it was made.
+    check(scout.includes('scan_upstream.py --repo-dir <main> --days 7 --out RUN_DIR/upstream.json')
+      && scout.includes('what main got in the last 7 days, whenever it was made') && !scout.includes('--since') && !scout.includes('--previous'),
+    'roles/scout.md does not have the upstream scan take what main got in the last 7 days');
+    check(role.includes('`scan` with `share_daily_report` false: share nothing. Either the scan could not collect all it set out to (`stopped_at` is '
+      + '`Collect`): a step still failed after three retries') && role.includes('`RUN_DIR/collect.log`')
+      && !role.includes('daily_report_partial') && !role.includes('dashboard_outdated'),
+    'roles/director.md does not say what a scan that could not collect everything ends with');
+    // The report says how things are: when the scan started, no window, nothing marked as new, nothing since an earlier report.
     const template = readFileSync(path.join(INFERPILOT, 'templates', 'daily_report.md'), 'utf8');
     const dispatcher = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
-    check(template.includes('\n### <repository> at `<commit>`: <n> commits since ')
-      && dispatcher.includes('each part headed with the commit the scan read the repository at (`head` in its upstream JSON'),
-    'the daily report does not name the commit each repository was scanned at, which the next scan goes on from');
+    check(template.includes('\n| Scanned (UTC) | Image | Sources |\n|---|---|---|\n| <the scan\'s start, YYYY-MM-DD HH:MM:SS> | ')
+      && template.includes('\n### <framework>: <n> commits in the last 7 days\n')
+      && !/Window \(UTC\)|Previous report|previous report|\*new\* \||since the previous/.test(template),
+    'templates/daily_report.md still has a window, a previous report, or marks what is new');
+    check(dispatcher.includes('The report says how things are, and is compared with no earlier one: there is no previous report to read, so mark nothing '
+      + 'as new, and list nothing as resolved or closed since.')
+      && dispatcher.includes('(3) the upstream changes of the last 7 days that AMD needs to follow, per repository')
+      && !dispatcher.includes('previous_report') && !dispatcher.includes('RUN_DIR/shared'),
+    'roles/dispatcher.md still compares the report with an earlier one');
     // By hand, the same look comes first as the script's, and the script takes it: what its dry run says it would
     // do is all that is done by hand.
     check(role.includes('By hand, only what the command says it would do when it is run with `--dry-run`, which writes nothing and takes the same look')
@@ -5629,12 +5617,12 @@ const scenarios = [
     });
     check((late.result.next.user || []).some((u) => u.includes('may still share') && u.includes(`${RUN}/daily_report.md`)),
       `a director that timed out may still share the report: the user waits for it first: ${JSON.stringify(late.result.next.user)}`);
-    // Whoever shares it by hand must be able to write to the repository: anyone can open an issue there, and the
-    // next scan takes one for a report, and for the dashboard it goes on from, only when its account can write.
+    // Whoever shares it by hand must be able to write to the repository: anyone can open an issue there, and one is
+    // taken for the day's report, which a later scan of the day replaces, only when its account can write.
     for (const scan of [late, r]) {
       const told = (scan.result.next.user || []).filter((u) => u.includes(`${RUN}/daily_report.md`));
-      check(told.length === 1 && told[0].includes('with an account that can write to InferPilot\'s repository (an issue of any other account is no '
-        + 'report to the next scan). python3 '),
+      check(told.length === 1 && told[0].includes('with an account that can write to InferPilot\'s repository (an issue of any other account is not '
+        + 'taken for the day\'s report). python3 '),
       `the user is told whose issue is a report: ${JSON.stringify(told)}`);
       // Nothing says that a report the director did not share may go out: one whose dashboard is missing must not
       // go around the check by being shared by hand. The command checks it, and so does its dry run, which is all
@@ -5685,104 +5673,81 @@ const scenarios = [
       const c = r.calls.find((x) => x.key === key);
       check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
     }
-    for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
-      ['director', 'model_support.py render'],
-      // the reports a dashboard goes on from where the previous one has none: those shared, saved as files
-      ['scout', 'daily_report.py shared --before <this scan\'s day> --out-dir RUN_DIR/shared'],
-      ['scout', 'save the shared reports of earlier days into it (`RUN_DIR/shared/`, above)'],
-      ['scout', 'not a report of this scan\'s own day, which is none to go on from'],
-      ['scout', 'and not one from under `exp_root`'],
-      ['dispatcher', 'the other reports the scout saved (`RUN_DIR/shared/*.md`'],
-      ['dispatcher', 'none from under `exp_root`, since a scan reads nothing an earlier scan left there'],
-      // what the scan could not read of the shared reports, or did not count, is said: in the scout's notes, and in the report's
-      ['scout', 'Say there as well what it writes on stderr when it does answer'],
-      ['dispatcher', 'What it says of the shared reports (they could not be read, or one was left out'],
+    for (const [role, command] of [['scout', 'model_support.py refresh --repo-dir <main> --out RUN_DIR/model_support.json'],
+      ['dispatcher', 'model_support.py render'], ['director', 'model_support.py render'],
+      // every scan makes it from the repository's table: no earlier scan's dashboard is read, in a report or in the container
+      ['scout', 'starts from the repository\'s table, as every scan does (no earlier scan\'s dashboard is read, and what an earlier scan decided '
+        + 'is decided again)'],
+      ['dispatcher', 'made in this scan from the repository\'s table'],
+      // it is a step of the collection like the sources: a scan that could not make it has no report
+      ['dispatcher', 'It is there whenever you are called: a scan that could not make it ends before Dispatch.'],
       ['dispatcher', 'goes into the report\'s Notes'],
-      ['scout', 'whose account can write there'], ['director', 'whose account cannot write to the repository']]) {
+      ['director', 'whose account cannot write to the repository']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
     }
-    // The daily report is where the dashboard is kept: no scan writes the repository's table, so the curator, the
-    // one role that changes knowledge/, has no part in it and proposes no pull request for it.
+    for (const role of ['scout', 'dispatcher', 'director']) {
+      const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8');
+      check(!/--previous|previous_report|RUN_DIR\/shared|daily_report\.py shared|dashboard_outdated/.test(doc),
+        `roles/${role}.md still has a scan read a report that was shared before, or stop for one written with a newer table`);
+    }
+    // No scan writes the repository's table, so the curator, the one role that changes knowledge/, has no part in
+    // the dashboard and proposes no pull request for it.
     check(!readFileSync(path.join(INFERPILOT, 'roles', 'curator.md'), 'utf8').includes('model_support'),
       'roles/curator.md has a part in the dashboard: a scan would write the repository\'s table, and propose it');
     const phaseOf = (run_) => run_.result.phases.find((p) => p.phase === 'Dispatch') || {};
-    check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) changed'), `the run's record: ${phaseOf(r).summary}`);
-    // Since what, section 5 says: a scan whose previous report had no dashboard counts against the repository's table.
+    check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) differ from the repository\'s table'),
+      `the run's record: ${phaseOf(r).summary}`);
+    // What the cells are counted against is the repository's table, which every scan starts from: no earlier report.
     check(r.result.matrix_changes === 2
-      && r.result.next.say.includes(' The model support dashboard changed in 2 cells (section 5 of the daily report).')
-      && !r.result.next.say.includes('since the previous report'),
-    `the user is told that the dashboard moved: ${r.result.next.say}`);
+      && r.result.next.say.includes(' The model support dashboard differs from the repository\'s table in 2 cells (section 5 of the daily report).')
+      && !r.result.next.say.includes('previous report'),
+    `the user is told how far the dashboard is from the table: ${r.result.next.say}`);
     const one = await run({ mode: 'scan', framework_dir: '' }, dispatch(1));
-    check(one.result.next.say.includes('changed in 1 cell (section 5'), `one cell is one cell: ${one.result.next.say}`);
+    check(one.result.next.say.includes('differs from the repository\'s table in 1 cell (section 5'), `one cell is one cell: ${one.result.next.say}`);
     for (const changes of [0, undefined]) {
       const none = await run({ mode: 'scan', framework_dir: '' }, dispatch(changes));
       check(none.result.status === 'queued' && none.result.matrix_changes === 0 && !none.result.next.say.includes('model support dashboard')
-        && String(phaseOf(none).summary).endsWith('model support dashboard: 0 cell(s) changed'),
-      `a dashboard that did not move (${changes}) is not news: ${none.result.next.say} | ${phaseOf(none).summary}`);
+        && String(phaseOf(none).summary).endsWith('model support dashboard: 0 cell(s) differ from the repository\'s table'),
+      `a dashboard that is the table's (${changes}) is not news: ${none.result.next.say} | ${phaseOf(none).summary}`);
     }
-    // A checkout whose table is older than the one the last report was written with makes no dashboard (refresh
-    // stops): the queue stands, and the report, which has none, is shared by nobody, the user included.
-    const outdated = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`,
+    // No scan reads a report, so none stops because an earlier one was written with a newer table: a word of the
+    // dispatcher's to that effect, as it once had, changes nothing, and the report is shared.
+    const said = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => ({ queue_path: `${RUN}/task_queue.md`,
       top: [{ rank: 1, task: 'a crash', priority: 'P1', source: 'issues', task_def: { mode: 'issue', task: 'https://github.com/sgl-project/sglang/issues/1' } }],
       matrix_changes: 0, dashboard_outdated: true }) });
-    const told = outdated.calls.find((c) => c.key === 'director:report').ins;
-    check(outdated.result.status === 'queued' && told.share_daily_report === false && told.dashboard_outdated === true,
-      `the director of a scan without a dashboard shares nothing: ${JSON.stringify([told.share_daily_report, told.dashboard_outdated])}`);
-    check(String(phaseOf(outdated).summary).includes('not made, this checkout\'s table is older than the last report\'s')
-      && outdated.result.next.say.includes('has no model support dashboard and was not shared'),
-      `the run says why: ${phaseOf(outdated).summary} | ${outdated.result.next.say}`);
-    const left = outdated.result.next.user || [];
-    check(left.some((u) => u.includes(`git -C ${INFERPILOT} pull`) && u.includes('is not to be shared'))
-      && !left.some((u) => /share .*daily_report\.md with an account/.test(u)),
-      `the user is told to update the checkout, not to share the report by hand: ${JSON.stringify(left)}`);
-    check(r.calls.find((c) => c.key === 'director:report').ins.dashboard_outdated === false
-      && r.calls.find((c) => c.key === 'director:report').ins.share_daily_report === true, 'and any other scan shares its report');
-    // It is the scout that reads the report first. What it says of its collection reaches the dispatcher, which
-    // makes the dashboard where the scout left none; and where the scout's own stopped for a checkout that is too
-    // old, no dashboard is shared, whatever the dispatcher returns.
+    const told = said.calls.find((c) => c.key === 'director:report').ins;
+    check(said.result.status === 'queued' && told.share_daily_report === true && !('dashboard_outdated' in told) && !('dashboard_outdated' in said.result),
+      `a scan has no word for a dashboard that is too old to make: ${JSON.stringify([told.share_daily_report, Object.keys(told)])}`);
+    // What the scout says of its collection reaches the dispatcher, for the report's Notes.
     const scoutOf = (more) => ({ 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN, candidates_path: `${RUN}/candidates.json`,
-      counts: { ci: 1 }, sources_collected: ['ci', 'issues', 'upstream'], shared_reports: 'read', ...more }) });
-    const noted = await run({ mode: 'scan', framework_dir: '' }, scoutOf({ notes: ' refresh failed: main could not be checked out ' }));
+      counts: { ci: 1 }, collected: ['ci', 'issues', 'upstream', 'dashboard'], ...more }) });
+    const noted = await run({ mode: 'scan', framework_dir: '' }, scoutOf({ notes: ' two leads were left undecided ' }));
     const given = noted.calls.find((c) => c.key === 'dispatcher:dispatch').ins;
-    check(given.scout_notes === 'refresh failed: main could not be checked out' && given.dashboard_outdated === false,
-      `the dispatcher is told what the scout said: ${JSON.stringify([given.scout_notes, given.dashboard_outdated])}`);
+    check(given.scout_notes === 'two leads were left undecided' && !('dashboard_outdated' in given),
+      `the dispatcher is told what the scout said: ${JSON.stringify([given.scout_notes, Object.keys(given)])}`);
     const silent = (await run({ mode: 'scan', framework_dir: '' }, scoutOf({}))).calls.find((c) => c.key === 'dispatcher:dispatch').ins;
-    check(!silent.scout_notes && silent.dashboard_outdated === false,
-      `a scout that said nothing: no notes, and the dashboard is to be made: ${JSON.stringify([silent.scout_notes, silent.dashboard_outdated])}`);
-    const scoutSaid = await run({ mode: 'scan', framework_dir: '' }, { ...scoutOf({ dashboard_outdated: true, notes: 'Update the InferPilot checkout' }),
-      ...dispatch(0) });
-    const after = scoutSaid.calls.find((c) => c.key === 'director:report').ins;
-    check(scoutSaid.calls.find((c) => c.key === 'dispatcher:dispatch').ins.dashboard_outdated === true
-      && scoutSaid.result.dashboard_outdated === true && after.share_daily_report === false && after.dashboard_outdated === true
-      && scoutSaid.result.next.say.includes('has no model support dashboard and was not shared'),
-      `the scout's word stands, though the dispatcher did not repeat it: ${JSON.stringify([after.share_daily_report, after.dashboard_outdated])}`);
-    check(String((scoutSaid.result.phases.find((p) => p.phase === 'Collect') || {}).summary).includes('model support dashboard: not made'),
-      'the run\'s record says at Collect that no dashboard was made');
-    // Also for a scan whose Dispatch then fails: its director is not told that a dashboard is there to write.
-    const both = await run({ mode: 'scan', framework_dir: '' }, { ...scoutOf({ dashboard_outdated: true }), 'dispatcher:dispatch': () => null });
-    const last = both.calls.find((c) => c.key === 'director:report').ins;
-    check(both.result.status === 'blocked' && last.dashboard_outdated === true && last.share_daily_report === false,
-      `a scan without a dashboard whose Dispatch failed: ${JSON.stringify([both.result.status, last.dashboard_outdated, last.share_daily_report])}`);
+    check(!silent.scout_notes, `a scout that said nothing: no notes: ${JSON.stringify(silent.scout_notes)}`);
+    // The dashboard is a step of the collection: a scan that could not make it (GitHub out of reach for a pull
+    // request it cites, after the retries) ends at Collect like one that could not read the issues. No dispatcher
+    // makes one in its place, from an earlier report or without the code.
+    const none = await run({ mode: 'scan', framework_dir: '' }, { 'scout:collect': () => ({ lock: 'acquired', run_dir: RUN,
+      candidates_path: `${RUN}/candidates.json`, counts: { ci: 1 }, collected: ['ci', 'issues', 'upstream'],
+      failed: 'retry: dashboard: not collected after 3 retries (exit 4: model_support: NOT COMPLETE: GitHub could not be read)' }) });
+    check(none.result.status === 'blocked' && none.result.stopped_at === 'Collect' && !none.keys.includes('dispatcher:dispatch')
+      && none.result.next.say.includes('not collected: dashboard (retry: dashboard: not collected after 3 retries')
+      && none.calls.find((c) => c.key === 'director:report').ins.share_daily_report === false,
+    `a scan without its dashboard has no report: ${none.result.status} at ${none.result.stopped_at}: ${none.result.next.say}`);
     const scoutDoc = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
-    // A scan is not stopped because the shared reports could not be read, or because it cannot be told whose issue
-    // is the last report: it goes on with what it has, and whether its report is to be scanned again is the user's
-    // to judge. The scout has no word for not starting on that account.
-    const lockOf = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]).properties.lock;
-    check(lockOf.enum.join() === 'acquired,busy' && !scoutDoc.includes('blocked') && !scoutDoc.includes('scan nothing')
-      && scoutDoc.includes('the scan has no previous report') && scoutDoc.includes('Either way the scan is not stopped'),
-    `a scan goes on without the shared reports: ${lockOf.enum}`);
-    const answer = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]);
-    check(answer.properties.dashboard_outdated && answer.properties.dashboard_outdated.type === 'boolean' && answer.properties.notes,
-      `the scout's answer has a place for it: ${Object.keys(answer.properties)}`);
-    const directorDoc = readFileSync(path.join(INFERPILOT, 'roles', 'director.md'), 'utf8').replace(/\s+/g, ' ');
+    const lockOf = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(r.calls.find((c) => c.key === 'scout:collect').prompt)[1]);
+    check(lockOf.properties.lock.enum.join() === 'acquired,busy' && lockOf.required.includes('collected')
+      && !('dashboard_outdated' in lockOf.properties) && !('shared_reports' in lockOf.properties) && !('sources_collected' in lockOf.properties)
+      && lockOf.properties.failed && lockOf.properties.notes,
+    `the scout's answer: what it collected, what gave out, and no word of an earlier report: ${Object.keys(lockOf.properties)}`);
     const dispatcherDoc = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
-    check(directorDoc.includes('`scan` with `dashboard_outdated` true') && directorDoc.includes('share nothing, and do not write one into it')
-      && dispatcherDoc.includes('return `dashboard_outdated: true`') && dispatcherDoc.includes('"dashboard_outdated": false')
-      && dispatcherDoc.includes('Inputs: `candidates_path`, `model_support_path`, `scout_notes`, `dashboard_outdated`.')
-      && dispatcherDoc.includes('When your `dashboard_outdated` is true') && scoutDoc.includes('return `dashboard_outdated: true`, and say so in `notes`')
-      && scoutDoc.includes('"dashboard_outdated": false, "notes":'),
-      'the roles do not say what a scan does whose checkout is too old for the dashboard');
+    check(dispatcherDoc.includes('Inputs: `candidates_path`, `model_support_path`, `scout_notes`.') && dispatcherDoc.includes('"matrix_changes": 0}')
+      && scoutDoc.includes('"notes": "<what the report\'s Notes should say of the collection, or empty>"'),
+    'the roles still pass a word for a checkout that is too old for the dashboard');
     // A scan whose Dispatch failed still has the dashboard the scout made: the report is told.
     const failed = await run({ mode: 'scan', framework_dir: '' }, { 'dispatcher:dispatch': () => null });
     check(failed.result.status === 'blocked' && failed.calls.find((c) => c.key === 'director:report').ins.model_support_path === at
@@ -5801,8 +5766,8 @@ const scenarios = [
     const told = r.calls.find((c) => c.key === 'scout:collect');
     // (What the scout is told, apart from where this checkout is: a directory may be called anything.)
     const prompt = told.prompt.split(INFERPILOT).join('<inferpilot>');
-    check(!('rescan' in told.ins) && !/rescan|recent|24 hours/.test(prompt),
-      `the scout is told of no report to skip for, and has no word for scanning again: ${Object.keys(told.ins)}`);
+    check(!('rescan' in told.ins) && !('since' in told.ins) && !/rescan|recent|24 hours/.test(prompt),
+      `the scout is told of no report to skip for, has no word for scanning again, and is given no window: ${Object.keys(told.ins)}`);
     // There is no word for it either: a `rescan` left in an old arguments file, or in its answers, is no field of a
     // task, and changes nothing. Nor does a request in plain words that asks to scan again.
     for (const args of [{ rescan: true }, { rescan: false }, { answers: { rescan: true } }, { rescan: false, answers: { rescan: true } }]) {
@@ -5817,8 +5782,8 @@ const scenarios = [
       && !('rescan' in worded.calls.find((c) => c.key === 'scout:collect').ins), `a request to scan again is a request to scan: ${worded.result.status}`);
     // A scout that skips for a report it found, as it once did, has not scanned: its answer is no answer of the
     // contract, and the run ends blocked at Collect instead of asking whether to scan.
-    const skipped = await run({ mode: 'scan' }, { 'scout:collect': () => ({ lock: 'skipped', run_dir: '', candidates_path: '', sources_collected: [],
-      shared_reports: 'read', recent: { at: '2026-11-09T01:12:00Z', url: 'https://github.com/At1a8/inferpilot/issues/3', run_dir: '' } }) });
+    const skipped = await run({ mode: 'scan' }, { 'scout:collect': () => ({ lock: 'skipped', run_dir: '', candidates_path: '', collected: [],
+      recent: { at: '2026-11-09T01:12:00Z', url: 'https://github.com/At1a8/inferpilot/issues/3', run_dir: '' } }) });
     check(skipped.result.status === 'blocked' && skipped.result.stopped_at === 'Collect' && !('questions' in skipped.result)
       && !skipped.keys.includes('dispatcher:dispatch'), `a scout that skipped has not scanned: ${skipped.result.status}`);
     const lock = JSON.parse(/## Output contract[\s\S]*?```json\n([\s\S]*?)\n```/.exec(told.prompt)[1]).properties;
@@ -5826,36 +5791,36 @@ const scenarios = [
     const src = readFileSync(SCRIPT, 'utf8');
     check(!/rescan|RESCAN|update_daily_report|One report a day|asks first when a report|24 hours exists/.test(src),
       'inferpilot.js still has a word for scanning again, or says that a scan asks first');
-    check(/title: 'Collect', detail: '[^']*every scan scans, and compares with the newest shared report of an earlier day/.test(src),
-      'the Collect phase Claude Code shows does not say that every scan scans');
+    check(/title: 'Collect', detail: '(?:[^'\\]|\\.)*every scan scans, from nothing an earlier one left, and a step that cannot be collected after three retries ends it with the error/.test(src)
+      && !/since the previous report|report of an earlier day/.test(src.slice(0, src.indexOf('\n};'))),
+    'the Collect phase Claude Code shows does not say that every scan scans, from nothing an earlier one left');
     const scout = readFileSync(path.join(INFERPILOT, 'roles', 'scout.md'), 'utf8').replace(/\s+/g, ' ');
     check(scout.includes('Every scan is a scan of its own') && scout.includes('it asks nobody whether to, and skips nothing for a report that is there already')
       && !scout.includes('rescan') && !scout.includes('One report a day') && !scout.includes('24 hours'),
       'roles/scout.md does not have every scan scan');
-    // Nothing an earlier scan left in this container is read: the same scan gives the same report in any container.
-    check(scout.includes('it reads nothing that an earlier scan left under `exp_root`') && !scout.includes('newest scan under `exp_root`')
-      && !scout.includes('task_queue.md` for a scan from before'), 'roles/scout.md still reads what an earlier scan left in the container');
-    // One thing comes from before: the report it compares with, the newest one of an earlier day that is shared. A
-    // report of the scan's own day, from hours ago, is not it: every scan of a day compares with the day before.
-    // The window starts when the previous report's scan started, not on its date: a scan at 00:10 after one at
-    // 23:50 looks at twenty minutes, not at the day before as well.
-    check(scout.includes('default: when the previous report\'s scan started, its `scan_at`, else that report\'s date; without a previous report, 7 days ago'),
-      'roles/scout.md starts the window on the previous report\'s date');
-    // The dashboard goes on from the previous report's, and from another's only where that one has none.
-    check(scout.includes('The dashboard goes on from the previous report\'s; where that report carries none that reads')
-      && scout.includes('from the newest dashboard among the others, by the time each was made'),
-    'roles/scout.md does not put the previous report\'s dashboard first');
-    check(scout.includes('daily_report.py shared --before <this scan\'s day>') && scout.includes('The first of them is the previous report')
-      && scout.includes('A report of this scan\'s own day, shared hours ago or minutes, is not compared with')
-      && !scout.includes('daily_report.py latest'),
-      'roles/scout.md does not have a scan compare with the newest shared report of an earlier day');
-    // The day the scout compares with and the day the report is dated with are one day, from one reading of the
-    // clock, also over midnight.
-    check(scout.includes('one reading of the clock') && scout.includes('`scan_at`'), 'roles/scout.md does not fix the scan\'s day');
+    // It starts from nothing an earlier scan left: no report, queue or dashboard, in this container or among the
+    // shared reports. It takes no window of time, and marks nothing as new: it says how the community is.
+    check(scout.includes('it starts from nothing an earlier scan left: it reads no report, no queue and no dashboard, neither under `exp_root` nor among '
+      + 'the issues of InferPilot\'s repository')
+      && scout.includes('it takes no window of time from its caller, and it marks nothing as new or as seen before')
+      && scout.includes('The same scan gives the same report in any container')
+      && !/previous report|previous_report|daily_report\.py (shared|latest)|`since`|`seen`|scan_at/.test(scout),
+    'roles/scout.md still reads what an earlier scan left, or takes a window');
+    // A `since` left in an old arguments file, or read into a request, is no field of a task and reaches nobody.
+    for (const args of [{ since: '2026-11-30' }, { answers: { since: '2 hours ago' } }]) {
+      const old = await run({ mode: 'scan', ...args });
+      check(old.result.status === 'queued' && !('since' in old.calls.find((c) => c.key === 'scout:collect').ins)
+        && old.calls.find((c) => c.key === 'director:report').ins.share_daily_report === true,
+      `a window left in the arguments changes nothing (${JSON.stringify(args)}): ${old.result.status}`);
+    }
+    // When the scan started is one reading of the clock, which names its run directory: the report is dated with
+    // its day and timed with it, to the second, and of two scans of a day the one that started later has the day's.
+    check(scout.includes('one reading of the clock') && scout.includes('when the scan started, which its report is dated and timed with'),
+      'roles/scout.md does not fix when the scan started');
     const dispatcher = readFileSync(path.join(INFERPILOT, 'roles', 'dispatcher.md'), 'utf8').replace(/\s+/g, ' ');
-    check(dispatcher.includes('dated with the scan\'s day') && dispatcher.includes('window ending with the scan\'s start as `YYYY-MM-DD HH:MM:SS`')
+    check(dispatcher.includes('dated with the scan\'s day') && dispatcher.includes('timed, in its header, with the scan\'s start as `YYYY-MM-DD HH:MM:SS`')
       && dispatcher.includes('two scans of a day are told apart by it, and the later one\'s report is the day\'s'),
-      'roles/dispatcher.md does not date the report with the scan\'s day, or does not give the window its end');
+      'roles/dispatcher.md does not date the report with the scan\'s day, or does not give it the time the scan started');
     const vllm = [{ name: 'vllm', url: 'https://github.com/vllm-project/vllm' }];
     const more = await run({ mode: 'scan', upstream_repos: vllm });
     check(more.calls.find((c) => c.key === 'scout:collect').ins.upstream_repos[0].name === 'vllm', 'upstream_repos reach the scout');

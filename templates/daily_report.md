@@ -3,27 +3,28 @@
 
 <!-- mode=scan artifact, shared as an issue titled "InferPilot daily report <YYYY-MM-DD>", the date of the
      heading above, in InferPilot's repository (scripts/share_daily_report.py, or a human without its
-     token); the first line lets later scans find the shared copy there. Public: nothing about the
-     machine, its paths or internal sources. `scripts/daily_report.py check` verifies that, the titles,
-     the model support dashboard and the length: an issue holds 65,536 characters, of which the dashboard
-     takes about 15,000 and some 500 more for each cell that changed, seldom more than 25,000 (`render`
-     prints it), so aim for about 40,000 without it. Every row links to its evidence; *new* marks what the
-     previous report did not have: the newest report of an earlier day shared there, which is what
-     every scan of a day compares with, whatever was scanned that day before. Times are UTC. -->
+     token); the first line marks it as a report there, which is how a later scan of the day finds the
+     day's issue and puts its own report in its place. Public: nothing about the machine, its paths or
+     internal sources. `scripts/daily_report.py check` verifies that, the titles, the model support
+     dashboard and the length: an issue holds 65,536 characters, of which the dashboard takes about
+     15,000 and some 500 more for each cell that changed, seldom more than 25,000 (`render` prints it),
+     so aim for about 40,000 without it. Every row links to its evidence. The report says how the
+     community is when the scan looks at it: it is compared with no earlier report, and marks nothing
+     as new. The header says when the scan started, to the second: of two scans of a day, the one that
+     started later has the day's report. Times are UTC. -->
 
-| Window (UTC) | Image | Sources | Previous report |
-|---|---|---|---|
-| <since> → <the scan's start, YYYY-MM-DD HH:MM:SS> | `<image>` (newest daily: `<newest>`, when this one is older) | ci, issues, upstream | <its issue, as a link, or none> |
+| Scanned (UTC) | Image | Sources |
+|---|---|---|
+| <the scan's start, YYYY-MM-DD HH:MM:SS> | `<image>` (newest daily: `<newest>`, when this one is older) | ci, issues, upstream |
 
 ## Summary
 
-<!-- Three to six lines a reader can act on without scrolling: what blocks AMD now, what changed since
-     the previous report, what to start first. -->
+<!-- Three to six lines a reader can act on without scrolling: what blocks AMD now, what to start first. -->
 
-- **CI on main:** <n> AMD jobs failing, <k> of them *new*, <r> resolved; <the one that blocks most>.
+- **CI on main:** <n> AMD jobs failing; <the one that blocks most>.
 - **User issues:** <p0> P0 and <p1> P1; <u> have no reply, <a> auto-close within 7 days.
-- **Upstream:** <m> changes AMD needs to follow (<f> CUDA-first features, <g> new CUDA-only gates, <d> new models).
-- **Model support:** <n> cells of the dashboard changed since <the previous report, or what `render` prints as `since`> (section 5); AMD has <a> cells supported and <b> in a pull request, NVIDIA <c> and <e>; <the change that matters most to AMD, or none>.
+- **Upstream:** <m> changes of the last 7 days AMD needs to follow (<f> CUDA-first features, <g> new CUDA-only gates, <d> new models).
+- **Model support:** <n> cells of the dashboard differ from <what `render` prints as `since`: the repository's table, with its day> (section 5); AMD has <a> cells supported and <b> in a pull request, NVIDIA <c> and <e>; <the difference that matters most to AMD, or none>.
 - **Start with:** <rank 1 task>, because <why>.
 
 ## 1. CI on main
@@ -38,10 +39,9 @@
 
 | Job | Failing since | Last passed | Failed tests / first error | Class | Fix PR |
 |---|---|---|---|---|---|
-| [<job>](<job URL>) *new* | <time>, <n> runs | <time, or not in the last n runs> | | code regression / dependency bump / test bug / flaky / infrastructure / unclassified | none / [#<n>](<url>) |
+| [<job>](<job URL>) | <time>, <n> runs | <time, or not in the last n runs> | | code regression / dependency bump / test bug / flaky / infrastructure / unclassified | none / [#<n>](<url>) |
 
-Resolved since the previous report: <jobs that pass again, or none>. Failure Tracker clusters that
-main no longer shows: <list, or none>.
+Failure Tracker clusters that main no longer shows: <list, or none>.
 
 ## 2. User issues
 
@@ -54,7 +54,7 @@ main no longer shows: <list, or none>.
 
 | Issue | Model / feature | Configuration | Fix PR | Replied | Auto-close |
 |---|---|---|---|---|---|
-| [#<n>](<url>) <title> *new* | | default / cookbook | none / [#<pr>](<url>) | no / yes | <date> |
+| [#<n>](<url>) <title> | | default / cookbook | none / [#<pr>](<url>) | no / yes | <date> |
 
 ### P1: <n>
 
@@ -65,19 +65,15 @@ main no longer shows: <list, or none>.
 
 - [#<n>](<url>) <title>: <why P2>
 
-Closed since the previous report: <issues, or none>.
-
 ## 3. Upstream changes to bring to AMD
 
-<!-- upstream.json, and upstream_<name>.json for each repository in upstream_repos. Per repository, the
-     changes AMD needs to follow, at most 15 rows; count the rest. Each row names its PR by number and
-     title, the commit's subject without its "(#<n>)": a number alone tells a reader nothing. The
-     heading of a repository's part names the commit the scan read it at, `head` in its JSON, as
-     `### <repository> at `<commit>``: the next scan goes on from that commit (scripts/scan_upstream.py
-     --previous), so that a commit made before this scan and merged after it is not passed over.
-     `range` in the JSON is what this scan went on from: the previous report's commit, or a time. -->
+<!-- upstream.json, and upstream_<name>.json for each repository in upstream_repos: what the repository's
+     main got in the last 7 days, whenever it was made (`range` in the JSON says from which commit
+     on). Per repository, the changes AMD needs to follow, at most 15 rows; count the rest. Each row
+     names its PR by number and title, the commit's subject without its "(#<n>)": a number alone tells
+     a reader nothing. -->
 
-### <repository> at `<commit>`: <n> commits since <the previous report's commit, or <since>>
+### <framework>: <n> commits in the last 7 days
 
 | PR | Merged | Kind | What AMD needs | AMD counterpart | Effort |
 |---|---|---|---|---|---|
@@ -105,10 +101,9 @@ Closed since the previous report: <issues, or none>.
 <!-- Not written by hand. `python3 <inferpilot_dir>/scripts/model_support.py render --state
      RUN_DIR/model_support.json --into RUN_DIR/daily_report.md` puts the dashboard here, in place of this
      block: which sglang features each roadmap model supports on NVIDIA and on AMD
-     (knowledge/model_support.md), what changed since the dashboard this scan started from (the previous
-     report's, else the repository's) with each platform's counts, and the tables, which the next scan
-     reads back and goes on from. It prints `changed`, `since` and `counts` for the Summary's line. A
-     report without it is not shared (`scripts/daily_report.py check`, exit 7). -->
+     (knowledge/model_support.md), what differs from the repository's table, which every scan starts
+     from, with each platform's counts, and the tables. It prints `changed`, `since` and `counts` for
+     the Summary's line. A report without it is not shared (`scripts/daily_report.py check`, exit 7). -->
 <!-- /inferpilot:model-support-dashboard -->
 
 ## Notes
