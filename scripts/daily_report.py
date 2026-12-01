@@ -284,7 +284,7 @@ def writes(repo: str, issue: dict, asked: dict) -> bool:
     return asked[account] is True
 
 
-def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "") -> list:
+def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "", asked: dict | None = None) -> list:
     """The shared reports, the latest date first (by its title; one shared late is older all the same), `limit` of
     them at most, all of them when 0: the issues that carry the marker and whose author can write to the
     repository (writes), among the repository's issues, a page of 100 at a time from the newest on and `pages` of
@@ -295,8 +295,10 @@ def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "") -> lis
     day is no report of that day or of a later one. `before` (YYYY-MM-DD): those of the latest dates before that
     day, a report of that day or of a later one being passed over. `scan_at`: when the report's scan started, by
     its own header, and `age_hours` counts from it, else from when the issue was opened: an issue whose text a
-    later scan of the day replaced keeps the time it was opened at."""
-    found, asked = [], {}
+    later scan of the day replaced keeps the time it was opened at. `asked`: where the answers about the accounts
+    are kept (writes), for a caller that has to know whether GitHub said what each may do (`said` in it: it did
+    not, and an issue of such an account is not among the reports here)."""
+    found, asked = [], {} if asked is None else asked
     for page in range(1, pages + 1):
         batch = get("/repos/%s/issues?state=all&per_page=100&sort=created&direction=desc&page=%d" % (repo, page))
         found += [i for i in batch if "pull_request" not in i and MARKER in (i.get("body") or "")
@@ -316,9 +318,9 @@ def shared(repo: str, limit: int = 0, pages: int = 100, before: str = "") -> lis
     return out
 
 
-def latest(repo: str, pages: int = 100, before: str = "") -> dict:
+def latest(repo: str, pages: int = 100, before: str = "", asked: dict | None = None) -> dict:
     """The shared report of the latest date, or of the latest date before a day; {} when there is none (shared)."""
-    found = shared(repo, 1, pages, before)
+    found = shared(repo, 1, pages, before, asked)
     return found[0] if found else {}
 
 

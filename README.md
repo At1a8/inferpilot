@@ -512,13 +512,13 @@ names it. A day has one report, its latest scan's: where a scan of that day shar
 one takes its place (the issue's text is replaced, and GitHub keeps the earlier one in the issue's
 edit history). Without a token, run
 `python3 scripts/share_daily_report.py exp/scan_<time>/daily_report.md` once the token is set, or do
-by hand what it does, which begins with a look at the issues there: open a new issue with that title
-and paste the whole file where that day has none; paste it in the place of that day's text where it
-has one, unless that issue says the same or holds the report of a scan that started later; and leave
-it a file where a report of a later day is shared. Run the check on it first when the director did
-not share it: the script does, and by hand no report goes out before it passes. A scan of fewer
-sources than the report covers (`sources` without `ci`, `issues` or `upstream`) shares nothing: its
-report is a part of the day's, not the day's. A scan
+by hand what it says it would do when you run it with `--dry-run`: it writes nothing, checks the
+report, looks at the issues there, and names the issue it would open or the one whose text it would
+replace (it needs no token for that, except in an organization's repository, where it says so).
+Where it says `exists` or `newer` instead, or fails (exit 8, exit 1), write nothing: that day's
+report, or a later day's, stays as it is, and this one stays a file. A scan that looks at a part of the day
+shares nothing: one whose `sources` leave out `ci`, `issues` or `upstream`, one that could not
+collect one of them, or one given a window of its own (`since`). Its report is not the day's. A scan
 whose Dispatch failed shares nothing: the report it left may be partial. Its first line, a hidden marker, lets the next scan, in any container, find it
 there and mark what changed since. Only an issue opened by an account that can write to the repository
 counts as a report: anyone can open an issue there.
@@ -626,7 +626,7 @@ node runtime/run.mjs inferpilot.js --backend cursor \
 | `kernel_backend_command` | `command` back end: shell command with `{task_dir}`, `{out_dir}`, `{gpu_ids}`, `{budget}`; for `geak` it replaces the default command |
 | `kernel_budget` | optimization rounds for the kernel back end (default 6), its `{budget}` |
 | `apply_prs` | `perf`: candidate PRs to apply and A/B. `issue`, `ci`: the open fix PR the run may verify (`#<n>`), or `none`: a pull request runs its author's code on this machine, so the run applies one only when it is named here, whoever wrote it; without it the run asks |
-| `sources`, `since` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`; the start of the window (default: the previous report, the newest one shared of an earlier day) |
+| `sources`, `since` | `scan`: any of `ci`, `issues`, `upstream` (the default) and `hardware`, `perf`; the start of the window (default: the previous report, the newest one shared of an earlier day). A scan that leaves out one of the three, or is given `since`, looks at a part of the day: its report stays a file and is not shared (step 5) |
 | `image`, `image_ok` | the image a task must run on (default: the newest daily one of the container's ROCm and GPU; another one stops Setup to ask); `true` runs on the container's image anyway |
 | `upstream_repos` | `scan`: more repositories to follow upstream, as `[{"name": "vllm", "url": "https://github.com/vllm-project/vllm"}]` |
 | `bisect_fixed` | `issue`: `true` bisects between the reporter's commit and main, with the reproduction as the test, when the first fails and the second passes, and names the commit that fixed it |
@@ -722,7 +722,8 @@ Only an issue opened by an account that can write to the repository counts as a 
 open an issue there. None of them posts. `scripts/share_daily_report.py` shares a report that passes the check as an issue in
 InferPilot's repository with `GITHUB_TOKEN`, titled with the report's date, or puts it in the place
 of that day's report where a scan of the day shared one before (the director runs it at the end of a
-scan whose Dispatch passed).
+scan whose Dispatch passed and whose report is the day's). With `--dry-run` it writes nothing and
+says what it would do, which is all that somebody who shares a report by hand does.
 `scripts/model_support.py` keeps the model support dashboard: `refresh` starts a scan's from the
 previous report's (else from `knowledge/model_support.json`), gives each pull request a cell cites the
 state GitHub has now, and lists the leads a reader has to decide; `set` records a cell with what

@@ -578,6 +578,16 @@ class DailyReportTest(unittest.TestCase):
             self.assertEqual(err.getvalue().count("GitHub does not say what an account may do in At1a8/inferpilot (HTTP %d" % status), 1,
                              "said once, for however many accounts")
             self.assertIn("a member's or a collaborator's is not counted", err.getvalue())
+            # A caller that has to know it (the dry run of share_daily_report.py, whose answer is done by hand) gives
+            # the place the answers are kept in.
+            kept = {}
+            with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()):
+                self.assertEqual((daily_report.latest("At1a8/inferpilot", asked=kept)["number"], kept.get("said")), (4, True), status)
+            get, asked = self.github(twice + [self.issue(4, "2026-11-18")], may)
+            kept = {}
+            with mock.patch.object(daily_report, "get", get):
+                self.assertEqual((daily_report.latest("At1a8/inferpilot", asked=kept)["number"], "said" in kept), (9, False),
+                                 "GitHub said what each may do")
             get, asked = self.github(twice, may, status)
             with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
                 self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue().strip()), (0, "{}"),
@@ -906,15 +916,17 @@ class ShareDailyReportTest(unittest.TestCase):
         self.report = Path(tmp.name) / "daily_report.md"
 
     def share(self, body=None, token="t", shared=None, post=None, flags=(), after=None, repo="At1a8/inferpilot", writer=True,
-              others=(), lost=False):
+              others=(), lost=False, unread=None, unsaid=False):
         """shared: the latest shared report as the script first finds it; where it is that day's, its issue has that
         text, which the script reads again by its number and writes to (the updates it made: self.updated).
         post: what GitHub answers a post, or an update, with when it is an exception; such an update arrives all the
         same unless `lost`. after: what the latest report is when it is looked up again after a post GitHub did not
         answer, or what reading the issue again raises. others: what other scans write to the day's issue meanwhile:
         the first once this script has found the issue (None for nothing), each next one right after an update of
-        this script's. repo: given with --repo, or the checkout's origin when None. writer: whether the token's
-        account can write to the repository, or what asking GitHub raises."""
+        this script's. unread: what reading the issue raises before anything was written to it. unsaid: GitHub did
+        not say what a member or a collaborator may do in the repository, whose issues are then not counted. repo:
+        given with --repo, or the checkout's origin when None. writer: whether the token's account can write to the
+        repository, or what asking GitHub raises."""
         self.report.write_text(self.REPORT if body is None else body)
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
         if token:
@@ -941,6 +953,8 @@ class ShareDailyReportTest(unittest.TestCase):
 
         def fake_get(path):
             self.reads.append(path)
+            if unread is not None and not self.updated:
+                raise unread
             if isinstance(after, Exception) and self.updated:
                 raise after
             if len(self.reads) == 1 and others and not self.updated:
@@ -949,7 +963,17 @@ class ShareDailyReportTest(unittest.TestCase):
             return dict(issue)
 
         self.reads = []
-        self.lookups = mock.MagicMock(side_effect=[shared or {}] + ([] if after is None else [after]))
+        answers = [shared or {}] + ([] if after is None else [after])
+
+        def lookup(repo, asked=None):
+            if unsaid and asked is not None:
+                asked["said"] = True
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        self.lookups = mock.MagicMock(side_effect=lookup)
         self.asked = mock.MagicMock(side_effect=[writer] if isinstance(writer, Exception) else None, return_value=writer)
         with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out, \
                 redirect_stderr(io.StringIO()) as err, mock.patch.object(daily_report, "latest", self.lookups), \
@@ -1022,7 +1046,9 @@ class ShareDailyReportTest(unittest.TestCase):
         self.assertNotIn("by hand", err)
         rc, out, err, posted = self.share(post=timeout, after=share_daily_report.urllib.error.URLError("down"))
         self.assertEqual((rc, out), (6, ""), "cannot tell")
-        self.assertIn("before sharing it by hand", err)
+        self.assertRegex(err, r"cannot be read to tell whether it was opened \(.*\)\. Write nothing by hand for now: in a few minutes "
+                              r"the same command with --dry-run says whether \"InferPilot daily report 2026-11-23\" is there, and what is "
+                              r"left to do: python3 .*daily_report\.md --repo At1a8/inferpilot --dry-run\n$")
         truncated = share_daily_report.http.client.IncompleteRead(b"{")
         self.assertEqual(self.share(post=truncated, after=day)[0], 0, "a truncated answer is no answer either")
         self.assertEqual(self.share(post=timeout, after=truncated)[0], 6, "nor one read back truncated")
@@ -1173,6 +1199,45 @@ class ShareDailyReportTest(unittest.TestCase):
         rc, out, err, posted = self.share(body=mine, shared={**day, "body": morning}, others=[None] + [earlier] * (tries - 1))
         self.assertEqual((rc, json.loads(out)["action"], len(self.updated)), (0, "updated", tries), "the last write stood")
 
+    def test_a_read_that_fails_is_not_a_write_that_was_refused(self):
+        """The issue is read before each write and after it. A read GitHub refuses says nothing of the token's right
+        to edit: before anything was written it is a failure with nothing done, and after a write it leaves what
+        the issue says unknown, which is not the same as not shared."""
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
+        limited = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "rate limit exceeded", {}, None)
+        down = share_daily_report.urllib.error.URLError("down")
+        for failure in (limited, down):
+            rc, out, err, posted = self.share(shared=day, unread=failure)
+            self.assertEqual((rc, out, self.updated), (1, "", []), failure)
+            self.assertIn("that day's issue cannot be read (", err)
+            self.assertIn("and nothing was written to it; put it in the place of the text of %s by hand only where the same command "
+                          "with --dry-run then says it replaces that issue" % day["url"], err)
+            self.assertNotIn("cannot edit issues", err)
+            rc, out, err, posted = self.share(shared=day, after=failure)
+            self.assertEqual((rc, out, len(self.updated)), (6, "", 1), failure)
+            self.assertIn("written to that day's issue, which cannot be read again to tell whether the report is there", err)
+            self.assertRegex(err, r"run the command again where it does not say what this report says: python3 .*daily_report\.md "
+                                  r"--repo At1a8/inferpilot\n$")
+            self.assertNotIn("cannot edit issues", err)
+        # A write GitHub refuses is the token's: nothing is looked up again.
+        rc, out, err, posted = self.share(shared=day, post=limited)
+        self.assertEqual((rc, out, len(self.updated), len(self.reads)), (2, "", 1, 1))
+        self.assertIn("GITHUB_TOKEN cannot edit issues", err)
+        gone = share_daily_report.urllib.error.HTTPError("https://api.github.com", 410, "Gone", {}, None)
+        self.assertEqual(self.share(shared=day, post=gone)[0], 1)
+        # One GitHub refuses after this script wrote there is not the token's: it could edit a moment ago. The
+        # report that was written over this one in between stays, and this one is not shared.
+        with mock.patch.object(share_daily_report, "update", side_effect=[None, limited]) as update, \
+                mock.patch.object(daily_report, "latest", return_value=day), mock.patch.object(share_daily_report, "can_write", return_value=True), \
+                mock.patch.object(daily_report, "get", side_effect=[{"html_url": day["url"], "body": "the morning's report"},
+                                                                   {"html_url": day["url"], "body": "another scan's, started earlier"}]), \
+                mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t"}), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            self.report.write_text(self.REPORT)
+            rc = share_daily_report.main([str(self.report), "--repo", "At1a8/inferpilot"])
+        self.assertEqual((rc, out.getvalue(), update.call_count), (1, "", 2))
+        self.assertIn("HTTP 403 from GitHub, after another report was written over this one there; put it in the place of", err.getvalue())
+        self.assertNotIn("cannot edit issues", err.getvalue())
+
     def test_a_report_a_newer_table_wrote_is_not_replaced(self):
         """Every scan of a day starts from the day before, so it does not see what another scan of the day shared.
         One from a checkout whose table of the model support dashboard is older would put a smaller dashboard in the
@@ -1234,12 +1299,40 @@ class ShareDailyReportTest(unittest.TestCase):
         rc, out, err, posted = self.share(flags=["--dry-run"])
         self.assertEqual((rc, json.loads(out)["title"], posted), (0, "InferPilot daily report 2026-11-23", []))
 
+    def test_a_dry_run_says_what_may_be_done_by_hand_and_nothing_where_it_cannot_tell(self):
+        """Whoever shares a report by hand does what the dry run says it would do, and nothing else: it writes
+        nothing, needs no token, and takes the same look at the issues as the command that shares."""
+        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5", "body": "the morning's report"}
+        for token in ("", "t"):
+            rc, out, err, posted = self.share(flags=["--dry-run"], token=token)
+            self.assertEqual((rc, json.loads(out)["would"], posted, self.updated, self.reads),
+                             (0, "open a new issue with this title and the report as its text", [], [], []))
+            self.assertNotIn("replaces", json.loads(out))
+            rc, out, err, posted = self.share(shared=day, flags=["--dry-run"], token=token)
+            self.assertEqual((rc, json.loads(out)["would"], json.loads(out)["replaces"], posted, self.updated),
+                             (0, "put the report in the place of the text of %s" % day["url"], day["url"], [], []))
+            # What is to be left as it is, it says in the words the command that shares has for it.
+            rc, out, err, posted = self.share(shared={**day, "body": self.REPORT}, flags=["--dry-run"], token=token)
+            self.assertEqual((rc, json.loads(out)["action"], "would" in out), (0, "exists", False))
+            rc, out, err, posted = self.share(shared={**day, "date": "2026-11-24"}, flags=["--dry-run"], token=token)
+            self.assertEqual((rc, out), (1, ""))
+            # GitHub did not say what a member or a collaborator may do there: their issues were not counted, and
+            # the day's report may be one of them. Nothing is said that somebody would then do by hand.
+            for found in ({}, day):
+                rc, out, err, posted = self.share(shared=found, flags=["--dry-run"], token=token, unsaid=True)
+                self.assertEqual((rc, out, posted, self.updated), (1, "", [], []), found)
+                self.assertIn("which issues of At1a8/inferpilot are reports cannot be told", err)
+                self.assertRegex(err, r"Write nothing by hand on this answer; with such a token: python3 .*daily_report\.md "
+                                      r"--repo At1a8/inferpilot --dry-run\n$")
+        # The command that shares is not kept from it: its token's account is asked what it may do before a new issue.
+        self.assertEqual(self.share(unsaid=True)[0], 0)
+
     def test_a_token_that_cannot_open_issues_is_named(self):
         denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "Forbidden", {}, None)
         rc, out, err, posted = self.share(post=denied)
         self.assertEqual((rc, out, self.lookups.call_count), (2, "", 1))
         self.assertIn("GITHUB_TOKEN cannot open issues", err)
-        self.assertIn("share it by hand", err)
+        self.assertIn("; share it by hand as the same command with --dry-run then says it would (README step 5), or later with: python3 ", err)
 
 
 class ModelSupportTest(unittest.TestCase):

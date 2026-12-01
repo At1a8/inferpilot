@@ -387,7 +387,7 @@ feature's own metric with no value to compare it with is reported, and is not a 
 ## PHASE=report (every mode, every outcome)
 
 Inputs include `status`, `stopped_at`, `phases`, `handoffs`, `attention`, for a scan
-`share_daily_report`, `dashboard_outdated`, `sources_left_out` and `long_corrected`, and every
+`share_daily_report`, `dashboard_outdated`, `daily_report_partial` and `long_corrected`, and every
 artifact path produced so far.
 
 - `attention` lists state a human must clean up first (a rollback that left the worktree unclean).
@@ -424,10 +424,11 @@ artifact path produced so far.
     failure, or a report of a later day is shared already): nothing was posted and `daily_report_url`
     stays empty. Open the report with where the daily report is and how a human who can write to
     InferPilot's repository shares it: with the same command once the token is set, which looks at
-    the issues first and leaves alone what is to be left. By hand only after the same look: a new
-    issue with that title, its whole file as the body, where that day has none; the place of that
-    day's text where it has one, unless the issue says the same or holds the report of a scan that
-    started later; and nothing at all where a report of a later day is shared.
+    the issues first and leaves alone what is to be left. By hand, only what the command says it
+    would do when it is run with `--dry-run`, which writes nothing and takes the same look: a new
+    issue with that title, its whole file as the body, or the place of the text of the issue it
+    names. Where it says `exists` or `newer` instead, or fails (exit 8, exit 1), nothing is written
+    by hand either.
   - Exit 6: GitHub did not answer, and whether the report reached the issue cannot be told, because
     its issues could not be read, or because that day's says something else: what was sent may be on
     its way, or another scan's report has come there. `daily_report_url` stays empty, return
@@ -439,10 +440,11 @@ artifact path produced so far.
     report with what puts it right: update the InferPilot checkout (`git -C <inferpilot_dir> pull`),
     then scan again. The report is not to be shared by hand either.
 - `scan` with `share_daily_report` false: share nothing. Its Dispatch failed or timed out, and a
-  daily report it left may be partial; or the scan left out a source the day's report covers
-  (`sources_left_out` is not empty: a scan of `ci` alone, say), and its report is no day's report,
-  which the next day's scan would compare with and which would take the place of a whole one. Say
-  where the report is, if there is one, and why it was not shared.
+  daily report it left may be partial; or what it wrote is not a day's report, and
+  `daily_report_partial` says why: the scan left out a source the day's report covers (a scan of
+  `ci` alone, say), could not collect one, or was given a window of its own (`since`). Shared, such a
+  report would take the place of a whole one of the day, and be what the next day's scan compares
+  with. Say where the report is, if there is one, and why it was not shared.
 - List the intake's `assumptions` (defaults it chose, values it inferred: with `stress` read from
   the request, the words it was read from) so a human can check them, and the scripts: which were
   the task's and which were InferPilot's templates the user took (on InferPilot's client a feature's

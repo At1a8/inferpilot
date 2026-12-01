@@ -1221,10 +1221,26 @@ const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_repor
   ['report_path', 'daily_report_url', 'daily_report_action']);
 const LEARN = S({ updates: arr(S({ file: str, change: str }, ['file'])), skill_status: str, pr_url: str, patch_path: str,
   notes: str }, ['updates']);
-// What a day's report covers (roles/scout.md, templates/daily_report.md): the default sources of a scan.
+// What a day's report covers (roles/scout.md, templates/daily_report.md): the default sources of a scan, since the
+// previous report.
 const DAILY_SOURCES = ['ci', 'issues', 'upstream'];
+// Why a scan's report is not a day's report, '' when it is one. One of fewer sources (left out by the caller, or
+// asked for and not collected), or of a window the caller chose (`since`), is a look at a part of the day. Shared,
+// it would take the place of a whole report of the day, and be what the next day's scan compares with and starts
+// its window from: what the window left out would be in no report. It stays a file, and nobody is told to share
+// it. A source counts as collected only where the scout names it so (`sources_collected`), and a window as the
+// day's only where none was given: whether a `since` in the caller's words starts before the previous report's
+// scan is nothing this run can tell.
+function partOfTheDay(sources, collected, since) {
+  const out = DAILY_SOURCES.filter((s) => !sources.includes(s));
+  const lost = DAILY_SOURCES.filter((s) => sources.includes(s) && !collected.includes(s));
+  const why = [out.length ? `it left out ${out.join(', ')}` : '', lost.length ? `it could not collect ${lost.join(', ')}` : '',
+    since ? `its window was given (since ${since})` : ''].filter(Boolean).join(', and ');
+  return why && `${why}, and a day's report covers ${DAILY_SOURCES.join(', ')} since the previous report`;
+}
 const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy'] }, run_dir: str, candidates_path: str,
-  counts: obj, notes: str, dashboard_outdated: bool }, ['lock', 'run_dir', 'candidates_path']);
+  counts: obj, sources_collected: strs, notes: str, dashboard_outdated: bool },
+['lock', 'run_dir', 'candidates_path', 'sources_collected']);
 // dispatch.md §6: a task of this many GPU hours or more is long, to start apart from the queue. The estimate
 // decides it even where the dispatcher's own mark disagrees with its numbers.
 const LONG_GPU_H = 6;
@@ -1371,8 +1387,8 @@ async function finish(status, at) {
         ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
         spinoffs: R.spinoffs,
         // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
-        ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated && !(R.sources_left_out || []).length,
-          dashboard_outdated: R.dashboard_outdated === true, sources_left_out: R.sources_left_out || [],
+        ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated && !R.daily_report_partial,
+          dashboard_outdated: R.dashboard_outdated === true, daily_report_partial: R.daily_report_partial || '',
           long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
     if (rep) {
@@ -1481,8 +1497,8 @@ function nextSteps(status, at) {
       ? (R.daily_report_action === 'unknown' ? ' Whether the daily report reached InferPilot\'s issues is not known: GitHub did not answer.'
         : R.daily_report_action === 'outdated' ? ' The daily report was not shared: that day\'s shared report has a newer table of the model '
           + 'support dashboard than this checkout of InferPilot.'
-          : (R.sources_left_out || []).length && !R.dashboard_outdated ? ` The daily report was not shared: the scan left out ${
-            R.sources_left_out.join(', ')}, which a day's report covers; it is at ${C.run_dir}/daily_report.md.` : '')
+          : R.daily_report_partial && !R.dashboard_outdated
+            ? ` The daily report was not shared: ${R.daily_report_partial}; it is at ${C.run_dir}/daily_report.md.` : '')
       : R.daily_report_action === 'newer'
         ? ` That day's shared daily report is of a scan that started after this one: ${R.daily_report_url}; this scan's stays at ${C.run_dir}/daily_report.md.`
         : R.daily_report_action === 'updated'
@@ -1601,8 +1617,8 @@ function nextSteps(status, at) {
     // before, and does not see what another scan of its day shared.
     user.push(`update the InferPilot checkout (git -C ${INFERPILOT} pull), then scan again: that day's shared report carries a model `
       + 'support dashboard of a newer table than this checkout has, and this scan\'s report is not to be shared in its place');
-  } else if (status === 'queued' && (R.sources_left_out || []).length) {
-    // Nothing to share: a scan of a part of the day's sources leaves a file (R.sources_left_out).
+  } else if (status === 'queued' && R.daily_report_partial) {
+    // Nothing to share: a scan of a part of the day leaves a file (partOfTheDay).
   } else if (status === 'queued' && !R.daily_report_url) {
     // A director that timed out may still be running, and may still share it.
     // A scan shares its report in the place of that day's, where a scan of the day shared one before. Not where
@@ -1619,12 +1635,17 @@ function nextSteps(status, at) {
     // support dashboard is missing or does not read back, and no report is shared without it. Whoever shares it
     // by hand runs the check first; the script that shares it runs the same check.
     const file = `${C.run_dir}/daily_report.md`;
-    const checked = `once python3 ${INFERPILOT}/scripts/daily_report.py check ${file} passes (no report goes out without its model support `
-      + 'dashboard; exit 7 says how it gets one)';
-    const script = `python3 ${INFERPILOT}/scripts/share_daily_report.py ${file} does all of it (README step 5)`;
-    const how = `${who}, ${checked}, as a new issue there, or in the place of that day's text where one is there already (look at it `
-      + 'first, and again a few minutes later: an update the director sent may still be on its way; leave it where it says the same, or is the '
-      + `report of a scan that started later); not at all where a report of a later day is shared; ${script}`;
+    // The script looks at the issues before it writes: no new issue where the day has one, nothing over the same
+    // text, over the report of a scan that started later, or over one a newer table of the dashboard wrote, and
+    // nothing at all where a later day's report is shared. By hand, the same look comes first, and the script takes
+    // it for whoever asks: with --dry-run it writes nothing, and says what it would do with the issues as they are.
+    const command = `python3 ${INFERPILOT}/scripts/share_daily_report.py ${file}`;
+    const how = `${who}. ${command} does all of it once GITHUB_TOKEN is set: it checks the report (no report goes out without its `
+      + 'model support dashboard; exit 7 says how it gets one), then opens the day\'s issue or puts the report in its place (README step 5). '
+      + `By hand, do only what ${command} --dry-run says it would do, which writes nothing: open the issue it titles, or put the report in `
+      + 'the place of the text of the issue it names. Where it says exists or newer instead, or fails (exit 8: that day\'s report has a newer '
+      + 'table of the dashboard; exit 1: a later day\'s report is shared, or the issues cannot be read), write nothing. Ask it again a few '
+      + 'minutes later, before you write: an update the director sent may still be on its way';
     user.push(TIMED_OUT_CALLS.has('director:report')
       ? `the director timed out and may still share ${file}: once it has stopped, share it ${how}`
       // The script's exit 6: it could not tell whether what it sent arrived. Nothing is written before that is known.
@@ -3829,13 +3850,10 @@ async function runPerf() {
 async function runScan() {
   enter('Collect');
   const sources = Array.isArray(A.sources) && A.sources.length ? A.sources : [...DAILY_SOURCES];
-  // A scan of fewer sources than the day's report covers is a look at a part of the day. Its report is no day's
-  // report: shared, it would be what the next day's scan compares with, and it would take the place of a whole
-  // report of the day. It stays a file.
-  R.sources_left_out = DAILY_SOURCES.filter((s) => !sources.includes(s));
+  const since = String(A.since || '').trim();
   // Every scan scans: whatever was scanned before, on this machine or another, a day or an hour ago. It is told of
   // no earlier scan, and asks nothing on that account.
-  const col = await call('scout', 'collect', inputs({ sources, since: String(A.since || ''),
+  const col = await call('scout', 'collect', inputs({ sources, since,
     upstream_repos: Array.isArray(A.upstream_repos) ? A.upstream_repos : [] }), COLLECT);
   if (col && col.lock === 'busy') {
     note('Collect', 'busy', `another InferPilot task holds this machine${col.notes ? `: ${col.notes}` : ''}`);
@@ -3847,6 +3865,10 @@ async function runScan() {
   }
   C.run_dir = col.run_dir;
   C.candidates_path = col.candidates_path;
+  // Whether what this scan writes is a day's report, which is shared, or a look at a part of the day (partOfTheDay):
+  // by the sources it was asked for, those of them the scout collected, and the window it was given.
+  const named = (list) => (Array.isArray(list) ? list : []).map((s) => String(s).trim().toLowerCase());
+  R.daily_report_partial = partOfTheDay(named(sources), named(col.sources_collected), since);
   // The model support dashboard as this scan leaves it (scripts/model_support.py): the scout brings it up to date
   // there, and the dispatcher has it written into the daily report, where it is kept: the next scan goes on from
   // that report, and no scan writes the repository's table.

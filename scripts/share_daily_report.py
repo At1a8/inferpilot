@@ -32,8 +32,16 @@ that cannot write issues (exit 2), or on any other failure (exit 1), nothing is 
 for a human to share. A post or an update GitHub did not answer (a timeout, a dropped connection, a 5xx, a
 truncated answer) may have reached the issue all the same: the script reads that day's issue again and prints it
 as created or updated when it says what this report says; when it cannot tell (exit 6: the issues cannot be
-read, or the issue says something else, and what was sent may be on its way), a human looks at the repository's
-issues after a few minutes, and runs the command again where the report is not there. Standard library only.
+read, after a write that was answered too, or the issue says something else, and what was sent may be on its
+way), a human looks at the repository's issues after a few minutes, and runs the command again where the report
+is not there.
+
+By hand, a human does only what --dry-run says. It writes nothing, checks the report and takes the same look at
+the issues, and says what the command would do (`would`: the issue it would open, or the one whose text it would
+replace), or what leaves the issues as they are: exists, newer, exit 8, exit 1. In an organization's repository
+GitHub says what a member or a collaborator may do only to a token whose account can write there; without that
+answer the dry run cannot tell which issues are reports, and says so (exit 1) instead of naming an issue to open
+or to replace. Standard library only.
 """
 from __future__ import annotations
 
@@ -125,24 +133,50 @@ def leave(why: dict, url: str, number, title: str) -> int:
     return 0
 
 
-def put(repo: str, number: int, body: str, date: str, title: str, token: str) -> int:
+def put(repo: str, number: int, body: str, date: str, title: str, token: str, later: str, again: str) -> int:
     """The report in the place of that day's issue, as surely as GitHub lets a writer be: it has no write that is
     refused when the issue changed since it was read. The issue is read just before each write, and again after
     it. Where it then says what the report says, it is updated. Where another scan's report came in between, the
     same rules decide once more: a later scan's keeps the place, an earlier one's is written over, TRIES times at
-    most. Exit 6 when it is written over every time: which report stays there cannot be told."""
+    most. Exit 6 when it is written over every time, or cannot be read again after a write: which report is
+    there cannot be told. A read that fails before anything was written is a failure (1), and so is a write
+    GitHub refuses (2 for a token that may not edit issues: one that has not written there yet); a write it
+    does not answer is looked up (reconcile)."""
     wrote = 0
     while True:
-        issue = daily_report.get("/repos/%s/issues/%d" % (repo, number))
+        try:
+            issue = daily_report.get("/repos/%s/issues/%d" % (repo, number))
+        except GITHUB_ERRORS as e:
+            if not wrote:
+                print("share_daily_report: that day's issue cannot be read (%s), and nothing was written to it; %s" % (e, later),
+                      file=sys.stderr)
+                return 1
+            print("share_daily_report: written to that day's issue, which cannot be read again to tell whether the report is "
+                  "there (%s). Look at the issue in a few minutes, and run the command again where it does not say what this "
+                  "report says: %s" % (e, again), file=sys.stderr)
+            return 6
         url, why = issue.get("html_url", ""), kept(issue.get("body") or "", body, date)
         if why:
             return leave({"action": "updated"} if why["action"] == "exists" and wrote else why, url, number, title)
         if wrote == TRIES:
             print("share_daily_report: written to %s %d times, and each time another report came after it: which one stays "
                   "there cannot be told. Look at the issue in a few minutes, and run the command again where it does not say "
-                  "what this report says" % (url or "that day's issue", wrote), file=sys.stderr)
+                  "what this report says: %s" % (url or "that day's issue", wrote, again), file=sys.stderr)
             return 6
-        update(repo, number, body, token)
+        try:
+            update(repo, number, body, token)
+        except urllib.error.HTTPError as e:
+            if e.code < 500:
+                # Refused: nothing of this write is there. A token that wrote there a moment ago can edit issues, so
+                # a refusal after that is GitHub's own (a limit it sets), and the report that came in between stays.
+                denied = e.code in (401, 403) and not wrote
+                print("share_daily_report: HTTP %d from GitHub%s; %s" % (
+                    e.code, " (GITHUB_TOKEN cannot edit issues in the repository; README step 1)" if denied
+                    else ", after another report was written over this one there" if wrote else "", later), file=sys.stderr)
+                return 2 if denied else 1
+            return reconcile(repo, date, title, body, "HTTP %d from GitHub" % e.code, later, again, number)
+        except GITHUB_ERRORS as e:
+            return reconcile(repo, date, title, body, str(e) or type(e).__name__, later, again, number)
         wrote += 1
 
 
@@ -161,8 +195,9 @@ def reconcile(repo: str, date: str, title: str, body: str, failure: str, later: 
             issue = daily_report.get("/repos/%s/issues/%d" % (repo, replaced))
             shared, found, theirs = {"url": issue.get("html_url", ""), "number": issue.get("number")}, True, issue.get("body") or ""
     except GITHUB_ERRORS as e:
-        print("share_daily_report: %s, and the issues of %s cannot be read to tell whether it was %s (%s); look there "
-              "for \"%s\" before sharing it by hand" % (failure, repo, "opened" if replaced is None else "updated", e, title),
+        print("share_daily_report: %s, and the issues of %s cannot be read to tell whether it was %s (%s). Write nothing "
+              "by hand for now: in a few minutes the same command with --dry-run says whether \"%s\" is there, and what is "
+              "left to do: %s --dry-run" % (failure, repo, "opened" if replaced is None else "updated", e, title, again),
               file=sys.stderr)
         return 6
     if found and same(theirs, body):
@@ -185,12 +220,16 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Share a scan's daily report as an issue in InferPilot's repository.")
     ap.add_argument("file", help="the scan's daily report, RUN_DIR/daily_report.md")
     ap.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
-    ap.add_argument("--dry-run", action="store_true", help="check it and show the issue it would open, or the one it would replace")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="write nothing: check it, and say what would be done (`would`: the issue it would open, or the one "
+                         "it would replace; exists, newer, or a failure where nothing is to be written)")
     a = ap.parse_args(argv)
     # The command that shares it later, with what this one was given: run without --repo it would share to the
     # checkout's origin, and put the report in the place of that repository's.
     again = "python3 %s %s%s" % (sys.argv[0], shlex.quote(a.file), " --repo %s" % shlex.quote(a.repo) if a.repo else "")
-    later = "share it by hand (README step 5), or later with: %s" % again
+    # By hand, only what this command would do: with --dry-run it writes nothing, looks at the issues and says so
+    # (`would`: the issue it would open or replace; exists, newer, or a failure for what is to be left as it is).
+    later = "share it by hand as the same command with --dry-run then says it would (README step 5), or later with: %s" % again
     try:
         body = open(a.file, encoding="utf-8").read()
     except OSError as e:
@@ -211,9 +250,10 @@ def main(argv=None) -> int:
     if not repo:
         print("share_daily_report: no GitHub repository (set --repo owner/name); %s" % later, file=sys.stderr)
         return 2
+    asked = {}  # what GitHub said of the accounts whose issues carry the marker (daily_report.writes)
     try:
-        shared = daily_report.latest(repo)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
+        shared = daily_report.latest(repo, asked=asked)
+    except GITHUB_ERRORS as e:
         print("share_daily_report: cannot read the reports shared in %s (%s); %s" % (repo, e, later), file=sys.stderr)
         return 1
     replace = None  # the issue this report takes the place of: that day's, where a scan of the day shared one before
@@ -226,14 +266,24 @@ def main(argv=None) -> int:
         if why:
             return leave(why, shared.get("url", ""), shared["number"], title)
         replace = shared["number"]
-        later = ("put it in the place of the text of %s by hand, unless the issue then says the same or holds the report of a "
-                 "later scan (README step 5), or later with: %s" % (shared.get("url", ""), again))
+        later = ("put it in the place of the text of %s by hand only where the same command with --dry-run then says it "
+                 "replaces that issue (README step 5), or later with: %s" % (shared.get("url", ""), again))
     elif shared.get("date", "") > date:
         print("share_daily_report: not shared; the report of %s is shared already (%s), newer than this one of %s"
               % (shared["date"], shared.get("url", ""), date), file=sys.stderr)
         return 1
     if a.dry_run:
+        # What is said here is what somebody may then do by hand. Where GitHub did not say what a member or a
+        # collaborator may do in the repository, their issues were not counted (daily_report.writes): the day's
+        # report may be one of them, and a new issue would be a second one, or the issue named here the wrong one.
+        if asked.get("said"):
+            print("share_daily_report: which issues of %s are reports cannot be told: GitHub does not say what a member or a "
+                  "collaborator may do there without a GITHUB_TOKEN whose account can write to it (README step 1). Write "
+                  "nothing by hand on this answer; with such a token: %s --dry-run" % (repo, again), file=sys.stderr)
+            return 1
         print(json.dumps({"dry_run": True, "repo": repo, "title": title, "chars": len(body),
+                          "would": "put the report in the place of the text of %s" % shared.get("url", "") if replace
+                          else "open a new issue with this title and the report as its text",
                           **({"replaces": shared.get("url", "")} if replace else {})}, indent=1))
         return 0
     token = os.environ.get("GITHUB_TOKEN", "")
@@ -252,9 +302,9 @@ def main(argv=None) -> int:
     except GITHUB_ERRORS as e:
         print("share_daily_report: cannot read %s with GITHUB_TOKEN (%s); %s" % (repo, e, later), file=sys.stderr)
         return 2 if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403) else 1
+    if replace:
+        return put(repo, replace, body, date, title, token, later, again)
     try:
-        if replace:
-            return put(repo, replace, body, date, title, token)
         issue = post(repo, title, body, token)
         print(json.dumps({"action": "created", "url": issue.get("html_url", ""), "number": issue.get("number"), "title": title}))
         return 0
@@ -262,13 +312,13 @@ def main(argv=None) -> int:
         if e.code < 500:
             denied = e.code in (401, 403)
             print("share_daily_report: HTTP %d from GitHub%s; %s" % (
-                e.code, " (GITHUB_TOKEN cannot %s issues in the repository; README step 1)" % ("edit" if replace else "open")
-                if denied else "", later), file=sys.stderr)
+                e.code, " (GITHUB_TOKEN cannot open issues in the repository; README step 1)" if denied else "", later),
+                file=sys.stderr)
             return 2 if denied else 1
         failure = "HTTP %d from GitHub" % e.code
     except GITHUB_ERRORS as e:
         failure = str(e) or type(e).__name__
-    return reconcile(repo, date, title, body, failure, later, again, replace)
+    return reconcile(repo, date, title, body, failure, later, again)
 
 
 if __name__ == "__main__":

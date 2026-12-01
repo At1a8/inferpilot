@@ -47,8 +47,8 @@ judge.
    +%Y%m%d-%H%M%SZ` (UTC), whose day is this scan's day, and take the machine first — one InferPilot
    task per machine: `python3 <inferpilot_dir>/scripts/run_lock.py acquire --run-dir RUN_DIR --mode
    scan --task scan --idle-hours <lock_idle_hours>`. Exit 1 means another task holds it: create
-   nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, with the holder in
-   `notes`. Otherwise create `RUN_DIR`, save the shared reports of earlier days into it
+   nothing and return `lock: "busy"`, `run_dir: ""`, `candidates_path: ""`, `sources_collected: []`,
+   with the holder in `notes`. Otherwise create `RUN_DIR`, save the shared reports of earlier days into it
    (`RUN_DIR/shared/`, above), and copy the first of them into it as `RUN_DIR/previous_report.md`
    when there is one: the dispatcher marks what changed against it. Record
    the image the scan runs on, which the report names: `printf '%s\n%s\n' "$INFERPILOT_IMAGE" "$(python3
@@ -61,7 +61,12 @@ judge.
    RUN_DIR/main origin/main` (a second or two, about 0.2 GB). Below, `<main>` is `RUN_DIR/main`; a
    `ref` that names a file and line gives its path in the repository and the commit
    (`<path>:<line>@<sha>`).
-3. Per source, run the script and keep its JSON under `RUN_DIR`:
+3. Per source, run the script and keep its JSON under `RUN_DIR`. `sources_collected` names each
+   source you were asked for whose scan ended well, by its name here (`ci`, `issues`, ...). A source
+   whose script fails (for `upstream`, the framework's or that of one of `upstream_repos`) is not
+   collected: go on with the others, leave it out of `sources_collected`, and say what failed in
+   `notes`. A report that lacks a source the day's report covers (`ci`, `issues`, `upstream`) is not
+   the day's: the run keeps it a file and shares nothing.
    - `ci`: `python3 <inferpilot_dir>/scripts/scan_ci.py --out RUN_DIR/ci.json --md RUN_DIR/ci.md` — the AMD CI
      on main from its own runs and their logs (each failing job, since when, last passed, failed tests,
      first errors), and the Failure Trackers, which can be days behind main.
@@ -147,5 +152,6 @@ Return:
 ```json
 {"lock": "acquired | busy", "run_dir": "/abs/RUN_DIR", "candidates_path": "/abs/RUN_DIR/candidates.json",
  "counts": {"ci": 0, "issues": 0, "upstream": 0, "hardware": 0, "perf": 0},
+ "sources_collected": ["<each source asked for whose scan ended well: ci, issues, upstream, ...>"],
  "dashboard_outdated": false, "notes": "<what failed or was left out, or empty>"}
 ```
