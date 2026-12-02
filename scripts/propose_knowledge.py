@@ -33,13 +33,17 @@ lines or not, stops it (exit 4) for a human to reconcile.
 
 --table, after a scan: the model support dashboard's table (knowledge/model_support.json) as the scan's dashboard
 gives it (scripts/model_support.py, table_from) goes into the same pull request, with other changes or alone
-(--body is for those: the table gets a section of its own in the description, the cells that changed with what
-shows them). The table is made in the throwaway worktree, on main's table as it is then, and the checkout's file
-is not written: no scan, and no other run's curator, reads a table that no human merged. Only a scan that read
-everything gives a table, and only one that started from the table main has; a change under knowledge/ that edits
-the table itself is proposed as it is, and the scan then gives none. What became of it is printed under `table`:
-`proposed` true with the cells that changed, the time the table is read as of and the cells it keeps its time
-for, or false with `why`. A scan that gives no table, with no other change, proposes nothing (`action: none`).
+(--body is for those: the table gets a section of its own in the description, the cells that changed with the
+pull requests that moved, and no words from outside). The table is made in the throwaway worktree, on main's table
+as it is then, and the checkout's file is neither read nor written for it: no scan, and no other run's curator,
+reads a table that no human merged. Only a scan that read everything gives a table, and only one that started
+from the table main has; a change under knowledge/ that edits the table itself is proposed as it is, and the scan
+then gives none; nor does it where the table's new lines or its section would name something local. What became
+of it is printed under `table`: `proposed` true with the cells that changed, the time the table is read as of and
+the cells it keeps its time for, or false with `why`. A scan that gives no table, with no other change, proposes
+nothing (`action: none`); so does a run without the token, whose next scan gives its table again. Run again with
+the table alone while this run's pull request is open, it leaves that as it is (`action: kept`): an earlier
+attempt opened it, with what the curator had changed then.
 """
 from __future__ import annotations
 
@@ -60,7 +64,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import model_support  # noqa: E402
-from scan_log import default_repo, leaks, local_paths, mounted_roots, this_host  # noqa: E402
+from scan_log import ISSUE_LIMIT, default_repo, leaks, local_paths, mounted_roots, this_host  # noqa: E402
 
 INFERPILOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKER = "<!-- inferpilot:knowledge -->"
@@ -457,12 +461,17 @@ def commit_branch(inferpilot: str, branch: str, diff: str, title: str, run: str,
         git(inferpilot, "branch", "-D", branch, check=False)
 
 
+def open_pull(repo: str, branch: str, token: str) -> dict | None:
+    """The repository's open pull request from this branch, when there is one."""
+    found = api("GET", "/repos/%s/pulls?state=open&head=%s:%s" % (repo, repo.split("/")[0], branch), token)
+    return found[0] if found else None
+
+
 def open_pr(repo: str, branch: str, title: str, body: str, token: str) -> dict:
-    owner = repo.split("/")[0]
     text = body.rstrip() + "\n\n" + MARKER + "\n"
-    found = api("GET", "/repos/%s/pulls?state=open&head=%s:%s" % (repo, owner, branch), token)
+    found = open_pull(repo, branch, token)
     if found:
-        pr = api("PATCH", "/repos/%s/pulls/%d" % (repo, found[0]["number"]), token, {"body": text})
+        pr = api("PATCH", "/repos/%s/pulls/%d" % (repo, found["number"]), token, {"body": text})
         return {"action": "updated", "url": pr.get("html_url", ""), "number": pr["number"]}
     pr = api("POST", "/repos/%s/pulls" % repo, token, {"title": title, "head": branch, "base": "main", "body": text})
     return {"action": "created", "url": pr.get("html_url", ""), "number": pr["number"]}
@@ -580,30 +589,41 @@ def main(argv=None) -> int:
         if bad:
             print("propose_knowledge: not proposed; it names something local or internal:\n  " + "\n  ".join(bad), file=sys.stderr)
             return 3
-        # After a scan: what its dashboard gives for the model support dashboard's table (--table). It is asked here
-        # of this checkout's table, which takes no request, and again of main's once that is fetched (commit_branch),
-        # which decides: the table is made there, and this checkout's file stays as it is.
+        token = os.environ.get("GITHUB_TOKEN", "")
+        repo = a.repo or default_repo()
+        # After a scan: what its dashboard gives for the model support dashboard's table (--table). Here by the scan's
+        # own word of the table it started from, which takes no request and reads no file of this checkout: whether
+        # it read everything, and whether the lines the table gets and its section of the description name anything
+        # local. Whether main still has the table it started from is asked once main is fetched (commit_branch),
+        # where the table is made.
         scan, table, words = None, None, ""
         if a.table:
             try:
                 if TABLE in files:
                     raise model_support.Unreadable("the change under knowledge/ edits the table itself, and is proposed as it is")
+                if not a.dry_run and not (token and repo):
+                    raise model_support.Unreadable("%s: no pull request can be opened, and the next scan gives its table again" % (
+                        "GITHUB_TOKEN is not set" if not token else "no GitHub repository"))
                 scan = model_support.read_state(a.table)
-                given, why, kept = model_support.table_from(
-                    model_support.load_store(os.path.join(a.inferpilot_dir, TABLE), "the table in this checkout"), *scan)
+                base = model_support.scan_base(*scan)
+                given, why, kept = model_support.table_from(base, *scan)
+                if given is not None:
+                    # A description has a length (GitHub's, for an issue and for a pull request): the section takes
+                    # what the curator's words leave of it, the mark and a note on renumbered known issues counted.
+                    words = model_support.table_words(*scan, kept, min(model_support.BLOCK_MAX, ISSUE_LIMIT - len(body) - len(MARKER) - 1000))
+                    adds = set(model_support.store_text(given).splitlines()) - set(model_support.store_text(base).splitlines())
+                    local = named("\n".join(sorted(adds)) + "\n" + words)
+                    if not words:
+                        why = ["the description leaves no room for the table's section"]
+                    elif local:
+                        why = ["the table, or its section of the description, names something local or internal: %s" % "; ".join(local)]
             except model_support.Unreadable as e:
-                given, why = None, [str(e)]
-            if given is None:
+                why = [str(e)]
+            if why:
                 scan, table = None, {"proposed": False, "why": why}
             else:
                 table = {"proposed": True, "cells": [model_support.cell_name(scan[0], c["key"]) for c in model_support.changes(scan[1], scan[0])],
                          "read": given.as_of["pulls"], "time_kept_for": kept}
-                # Its section of the description: the cells that changed, as the scan log gives them. Without the
-                # words from outside (a pull request's title, a reader's reason) where those name something local,
-                # or take more room than the scan log gives its own section: a description has a length too.
-                words = model_support.table_words(*scan, kept)
-                if named(words) or len(words) > model_support.BLOCK_MAX:
-                    words = model_support.table_words(*scan, kept, whole=False)
         if not files and not scan:  # nothing under knowledge/, and a scan that gives no table
             print(json.dumps({"action": "none", "reason": "no changes under knowledge/", "table": table}))
             return 0
@@ -611,23 +631,26 @@ def main(argv=None) -> int:
             print(json.dumps({"dry_run": True, "branch": branch, "title": title, "files": files, "patch": saved,
                               **({"table": table} if table else {})}, indent=1))
             return 0
-        token = os.environ.get("GITHUB_TOKEN", "")
-        repo = a.repo or default_repo()
         if not token or not repo:
-            why_not = "GITHUB_TOKEN is not set" if not token else "no GitHub repository"
-            later = (" --patch %s" % shlex.quote(saved) if saved else "") + (" --table %s" % shlex.quote(a.table) if scan else "")
+            where = saved if a.patch else "%s/knowledge%s" % (a.inferpilot_dir, " and in %s" % saved if saved else "")
+            later = " --patch %s" % shlex.quote(saved) if saved else ""
             # As it is typed in an InferPilot checkout: the one this ran in may be gone with its container.
-            if files:
-                where = saved if a.patch else "%s/knowledge%s" % (a.inferpilot_dir, " and in %s" % saved if saved else "")
-                print("propose_knowledge: %s; the changes stay in %s. Propose them later%s with:\n  python3 "
-                      "scripts/propose_knowledge.py --run-dir %s --body %s%s" % (
-                          why_not, where, ", from any InferPilot checkout," if saved else ", from this checkout,",
-                          shlex.quote(a.run_dir), shlex.quote(a.body), later), file=sys.stderr)
-            else:  # the scan's table alone: nothing is written for it before it is proposed
-                print("propose_knowledge: %s; the table this scan gives is not proposed. It is made of %s when it is. Propose it "
-                      "later, from any InferPilot checkout, with:\n  python3 scripts/propose_knowledge.py --run-dir %s%s" % (
-                          why_not, a.table, shlex.quote(a.run_dir), later), file=sys.stderr)
+            print("propose_knowledge: %s; the changes stay in %s. Propose them later%s with:\n  python3 "
+                  "scripts/propose_knowledge.py --run-dir %s --body %s%s" % (
+                      "GITHUB_TOKEN is not set" if not token else "no GitHub repository", where,
+                      ", from any InferPilot checkout," if saved else ", from this checkout,", shlex.quote(a.run_dir),
+                      shlex.quote(a.body), later), file=sys.stderr)
             return 2
+        if scan and not files:
+            # The table alone, and this run's pull request is open: an earlier attempt of the run opened it, with what
+            # the curator had changed then, and those changes have been put back in the checkout since. A table
+            # pushed alone over that branch would take them out of the pull request.
+            found = open_pull(repo, branch, token)
+            if found:
+                print(json.dumps({"action": "kept", "url": found.get("html_url", ""), "number": found["number"], "branch": branch,
+                                  "reason": "this run's pull request is open, and nothing changed under knowledge/ since: it is "
+                                            "left as it is"}, indent=1))
+                return 0
         sha, mapping, refused = commit_branch(a.inferpilot_dir, branch, diff, title, run,
                                               a.push_url or "https://github.com/%s.git" % repo, token, scan)
         if refused:

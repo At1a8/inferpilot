@@ -1501,6 +1501,13 @@ def checkpoint(as_of: dict) -> dict:
             "commits_at": as_of.get("commits_at") or as_of.get("pulls", "")}
 
 
+def scan_base(dash: Dashboard, state: dict) -> Dashboard:
+    """The table a scan started from, as its own dashboard has it: its rows and columns, its cells then, and the time
+    it was read at."""
+    return Dashboard({**dash.definition(), "as_of": state.get("base_as_of") or {}, "cells": state.get("base") or {}},
+                     "the table the scan started from")
+
+
 def table_from(store: Dashboard, dash: Dashboard, state: dict) -> tuple:
     """The repository's table as a scan gives it, for the pull request that proposes it (scripts/propose_knowledge.py
     --table, which calls this with main's table): the scan's cells, and the time and the commits it read at. With
@@ -1517,7 +1524,9 @@ def table_from(store: Dashboard, dash: Dashboard, state: dict) -> tuple:
     in the table or by a merge the scan took for support, took no lead but a revert's or a pin's. Where a reader
     then set it to something else, the other pull requests and commits for that cell since the table was read
     were shown to nobody. The cells go in, and the table keeps the time and the commits it was read at: the next
-    scan lists the leads of that cell, and those this scan decided once more."""
+    scan lists the leads of that cell, and those this scan decided once more. Such a table says when its scan made
+    it (`at`), so that the line with its times is another one in every table a scan gives: of two that started
+    from the same table, the second does not merge into the first without a human, whatever cells each changed."""
     same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)  # noqa: E731
     if (state.get("base_from") != "the repository's table" or not same(state.get("base"), store.cells_json())
             or not same({**dash.definition(), "as_of": None}, {**store.definition(), "as_of": None})
@@ -1557,28 +1566,35 @@ def table_from(store: Dashboard, dash: Dashboard, state: dict) -> tuple:
         return parse_cell(moved[-1], dash.repos) if moved else base.get(key, [])
     # (still_open: a cell that is supported, or to which the feature does not apply, takes no lead of a pull request)
     kept = [k for k in dash.keys() if status(listed(k)) in ("supported", "na") and status(dash.cell(k)) not in ("supported", "na")]
-    if not kept:
-        table.as_of = {"pulls": dash.as_of["pulls"], "commits": dict(dash.as_of["commits"])}
+    table.as_of = ({"pulls": store.as_of["pulls"], "commits": dict(store.as_of["commits"]),
+                    **({"commits_at": store.as_of["commits_at"]} if store.as_of.get("commits_at") else {}), "at": at} if kept
+                   else {"pulls": dash.as_of["pulls"], "commits": dict(dash.as_of["commits"])})
     return table, [], [cell_name(dash, k) for k in kept]
 
 
-def table_words(dash: Dashboard, state: dict, kept: list, whole: bool = True) -> str:
-    """The table a scan gives, as the pull request that proposes it describes it: the cells that changed, each as
-    section 5 of the scan log gives it, and what the table keeps. Not `whole`: without the words of a pull request's
-    title and of a reader, for a description that must not carry them. Like that section it is written for an
-    issue or a pull request of InferPilot's repository: every pull request is a link through the redirect, and
-    nothing in it is a reference of that repository or a mention upstream (public)."""
+def table_words(dash: Dashboard, state: dict, kept: list, room: int = BLOCK_MAX) -> str:
+    """The table a scan gives, as the pull request that proposes it describes it, in `room` characters at most: the
+    cells that changed, each with what it was, what it is and the pull requests that moved; where there is no
+    room for that, their names; then their number alone. '' where not even that fits. It carries no words from
+    outside, neither a pull request's title nor a reader's reason: section 5 of the scan's log has those, checked
+    where the scan ran, and a description must not depend on where it is written. Like that section it is for
+    InferPilot's repository: every pull request is a link through the redirect, and no #n is a reference of that
+    repository or a mention upstream."""
     done = changes(state, dash)
-    lines = ["### `knowledge/model_support.json`: the model support dashboard's table", "",
-             "The table as the scan gives it: %d cell%s changed since the table was read (%s)%s." % (
-                 len(done), "" if len(done) == 1 else "s", spoken((state.get("base_as_of") or {}).get("pulls", "")),
-                 "" if kept else ", and it is now as read %s" % spoken(dash.as_of["pulls"])), ""]
-    lines += changed_rows(done, state, dash, whole)
-    if kept:
-        lines += ["", "The table keeps the time and the commits it was read at. %s counted as supported when the scan listed its "
-                  "leads, so no lead was listed for it, and a reader then set it otherwise: the next scan lists the leads "
-                  "since that time, those of this scan among them." % "; ".join(kept)]
-    return "\n".join(lines) + "\n"
+    head = ["### `knowledge/model_support.json`: the model support dashboard's table", "",
+            "The table as the scan gives it: %d cell%s changed since the table was read (%s)%s. What shows each change is in "
+            "section 5 of that scan's log." % (
+                len(done), "" if len(done) == 1 else "s", spoken((state.get("base_as_of") or {}).get("pulls", "")),
+                "" if kept else ", and it is now as read %s" % spoken(dash.as_of["pulls"]))]
+    tail = ["", "The table keeps the time and the commits it was read at. %s counted as supported when the scan listed its leads, so "
+            "no lead was listed for it, and a reader then set it otherwise: the next scan lists the leads since that "
+            "time, those of this scan among them." % "; ".join(kept)] if kept else []
+    for rows in ([""] + changed_rows(done, state, dash, whole=False),
+                 ["", "Changed: %s." % "; ".join(cell_name(dash, c["key"]) for c in done)], []):
+        text = "\n".join(head + rows + tail) + "\n"
+        if len(text) <= room:
+            return text
+    return ""
 
 
 def to_json(dash: Dashboard, state: dict) -> dict:
@@ -1640,7 +1656,9 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
     # says the pull request itself merged into (one that reached main with its side branch keeps that base). No
     # other lead says so: what a listing gives as merged may have merged into any branch. And those the cell has on
     # main already: a scan found them there once, and the lead that said so is decided and gone.
-    landed = {l["ref"] for l in listed.values() if l.get("landed")} | {ref(e) for e in was if on_main(e)}
+    # (Not those the cell has as a reader wrote them, GitHub not read: that word is what GitHub is now asked about.)
+    as_written = (state.get("unread") or {}).get("/".join(key), [])
+    landed = {l["ref"] for l in listed.values() if l.get("landed")} | {ref(e) for e in was if on_main(e) and ref(e) not in as_written}
     unread = [] if github else [ref(e) for e in entries if "number" in e]  # kept as written: GitHub was not read for them
     for n, e in enumerate(entries if github else []):
         if "number" not in e:
@@ -1671,12 +1689,12 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
     # The pull requests this cell holds as a reader wrote them, as of this setting of it: nothing reads a merged
     # entry again, so a scan with one of them gives the repository no table (table_from). Set again with GitHub
     # read, the cell has none.
-    as_written = state.setdefault("unread", {})
-    as_written.pop("/".join(key), None)
+    kept_so = state.setdefault("unread", {})
+    kept_so.pop("/".join(key), None)
     unread = [r for r in unread if r in {ref(e) for e in entries if "number" in e}]
     if unread:
-        as_written["/".join(key)] = unread
-    if not as_written:
+        kept_so["/".join(key)] = unread
+    if not kept_so:
         del state["unread"]
     # Recorded also where the cell stays as it was: a reader has confirmed it.
     state.setdefault("log", []).append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was),

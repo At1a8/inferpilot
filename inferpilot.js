@@ -1600,12 +1600,10 @@ function nextSteps(status, at) {
     // after it: it is pasted as it stands.
     user.push(`propose the curator's knowledge changes, which the run did not (${R.knowledge_notes || 'see the curator\'s notes'}),`
       + ` from an InferPilot checkout, with the command below. Unless exp_root is on a host mount, ${C.run_dir} goes with the`
-      + ' task\'s container: copy it out first, under the same name, which the branch takes, and give the command\'s'
+      + ' task\'s container: copy it out first, under the same name, which the branch takes, and give the command\'s three'
       + ' paths as they are in the copy:\n'
       + `    python3 scripts/propose_knowledge.py --run-dir ${shq(C.run_dir)}`
-      + ` --body ${shq(`${C.run_dir}/knowledge_pr.md`)} --patch ${shq(R.knowledge_patch)}`
-      // After a scan, with its dashboard: the same command then proposes the table that scan gives, where it gives one.
-      + `${MODE === 'scan' && C.model_support_path ? ` --table ${shq(C.model_support_path)}` : ''}`);
+      + ` --body ${shq(`${C.run_dir}/knowledge_pr.md`)} --patch ${shq(R.knowledge_patch)}`);
   } else if ((R.knowledge_updates || []).some((u) => u && /(^|\/)knowledge\//.test(String(u.file || '')))) {
     user.push(`the curator's knowledge changes were not proposed and no patch of them was saved (${R.knowledge_notes || 'the curator gave no reason'}):`
       + ` they are only in ${INFERPILOT}/knowledge (git -C ${shq(INFERPILOT)} status -- knowledge), which goes with the task's container:`

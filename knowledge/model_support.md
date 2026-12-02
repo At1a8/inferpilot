@@ -188,25 +188,30 @@ again. `scripts/model_support.py` does what needs no judgement:
 6. **Table** (`scripts/propose_knowledge.py --table`). After a scan the curator gives the scan's
    dashboard to the script that opens its pull request, which makes the repository's table of it:
    the scan's cells, and the time and the commits it read at. The table is made on main as it is
-   then, in the copy of main the script proposes from, and goes into the run's one pull request,
-   with the cells that changed in the description. No checkout's `model_support.json` is written for
-   it, so no scan starts from a table that no human merged. Merged, it is the table the scans after
-   it start from, and what they give as changed is changed since then. Only a scan that read
-   everything gives a table, since the table says up to when all was read and a later scan lists
-   what happened after: it started from the table main has, GitHub and the checkout were read for
-   all the dashboard needs, every lead is decided and none was dropped, every merge a cell moved
-   with is confirmed on main by a reader (step 2), and every pull request a reader wrote into a cell
-   was read on GitHub. Any other scan gives none, and so does one that changed no cell: what it
-   found is in its log, and the next scan finds it again. One thing such a scan may not have read: a
-   cell that counted as supported when the leads were listed took none (step 3), and where a reader
-   then set it to something else, the pull requests and commits for it since the table was read
-   were shown to nobody. Its cells go in, and the table keeps the time and the commits it was read
-   at, so that the next scan lists them. An edit of the table by hand in the curator's checkout is
-   proposed as it is, like any change there, and the scan then gives none. A pull request that is
-   not merged moves nothing: the next scan starts from the same table and proposes what it finds,
-   the earlier one's cells among them, so the newest is the one to merge. Without a token that can
-   write to InferPilot's repository nothing is proposed, and nothing is written: the script prints
-   the command that proposes the table later, of the same dashboard.
+   then, in the copy of main the script proposes from, and goes into the run's one pull request.
+   No checkout's `model_support.json` is written for it, so no scan starts from a table that no
+   human merged. Merged, it is the table the scans after it start from, and what they give as
+   changed is changed since then. The description lists the cells that changed, with the pull
+   requests that moved; what shows each is in section 5 of the scan's log, and the description
+   carries no words from outside.
+   - **Only a scan that read everything gives a table**, since the table says up to when all was
+     read and a later scan lists what happened after: it started from the table main has, GitHub and
+     the checkout were read for all the dashboard needs, every lead is decided and none was dropped,
+     every merge a cell moved with is confirmed on main by a reader (step 2), and every pull request
+     a reader wrote into a cell was read on GitHub. Any other scan gives none, and so does one that
+     changed no cell: what it found is in its log, and the next scan finds it again.
+   - **A cell that took no lead.** A cell that counted as supported when the leads were listed took
+     none (step 3). Where a reader then set it to something else, the pull requests and commits for
+     it since the table was read were shown to nobody: its cells go in, and the table keeps the time
+     and the commits it was read at, so that the next scan lists them. Such a table says when its
+     scan made it (`at` in `as_of`): every table a scan gives then changes the line with its times,
+     and of two that started from the same table the second does not merge without a human.
+   - **What is not proposed.** An edit of the table by hand in the curator's checkout is proposed as
+     it is, like any change there, and the scan then gives none. A pull request that is not merged
+     moves nothing: the next scan starts from the same table and proposes what it finds, the earlier
+     one's cells among them, so the newest is the one to merge. Without a token that can write to
+     InferPilot's repository nothing is proposed, and nothing is written for the table: the next
+     scan gives its table again.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the

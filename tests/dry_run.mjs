@@ -319,14 +319,8 @@ const scenarios = [
     check(opened.result.next.user.some((u) => u.endsWith('pull/7')) && !opened.result.next.user.some((u) => u.includes('--patch'))
       && opened.result.knowledge_patch === '', 'a pull request that is open needs no patch proposed');
     check(say.includes(`Unless exp_root is on a host mount, ${RUN} goes with the task's container: copy it out first, under the same name,`
-      + ' which the branch takes, and give the command\'s paths as they are in the copy'),
+      + ' which the branch takes, and give the command\'s three paths as they are in the copy'),
       `the user is told the run directory may not outlive the container, and what the command needs of a copy: ${say}`);
-    // After a scan the same command carries the scan's dashboard: it then proposes the table that scan gives, too.
-    const scanned = await run({ mode: 'scan', framework_dir: '' }, { 'curator:learn': () => ({ updates, pr_url: '',
-      patch_path: `${RUN}/knowledge.patch`, notes: 'GITHUB_TOKEN is not set' }) });
-    const table = (scanned.result.next.user || []).find((u) => u.includes('knowledge.patch')) || '';
-    check(table.endsWith(`--run-dir ${RUN} --body ${RUN}/knowledge_pr.md --patch ${RUN}/knowledge.patch --table ${RUN}/model_support.json`)
-      && !say.includes('--table'), `a scan's saved patch is proposed with the scan's dashboard, and no other task's is: ${table}`);
     const odd = await run({ mode: 'feature', task: 't' }, { 'curator:learn': () => ({ updates, pr_url: '',
       patch_path: `${RUN}/my runs/it's; echo x.patch`, notes: 'GITHUB_TOKEN is not set' }) });
     const quoted = (odd.result.next.user || []).find((u) => u.includes('--patch')) || '';

@@ -45,18 +45,21 @@ scan's model support dashboard.
    the change to `RUN_DIR/knowledge.patch`, with the files it was made against (`--dry-run` writes
    none). That outlives the task's container only where `RUN_DIR` does, with `exp_root` on a host
    mount: the default, `<inferpilot_dir>/exp`, goes with the container and its checkout.
-   **After a scan**, run it whether you changed anything or not, with the scan's dashboard: `python3
-   <inferpilot_dir>/scripts/propose_knowledge.py --run-dir RUN_DIR --table <model_support_path>`,
-   and with `--body RUN_DIR/knowledge_pr.md` as well where you changed something. Of that dashboard
-   it makes the repository's table, which every scan starts from, and proposes it in the same pull
-   request, with the cells that changed in the description. It makes the table on main as it is
-   then, in the copy of main it proposes from: the checkout's file is not written. Only a scan that
-   read everything gives a table, and the answer says what became of it under `table`: `proposed`
-   true, with the cells; or false, with `why` (a lead is undecided, a merge is not confirmed on main,
-   GitHub or the checkout was not read whole, no cell differs, main has another table than the scan
-   started from). With `proposed` true, list the table among `updates`, by the path the answer gives
-   it under `files`; else give `why` in `notes`. An answer with `action: none` had nothing to
-   propose: there is no pull request, and nothing failed.
+   **After a scan** the command takes the scan's dashboard as well, and is run whether you changed
+   anything or not: `python3 <inferpilot_dir>/scripts/propose_knowledge.py --run-dir RUN_DIR --table
+   <model_support_path>`, with `--body RUN_DIR/knowledge_pr.md` in it where you changed something.
+   One command, once: not the one above and then this one. Of that dashboard it makes the
+   repository's table, which every scan starts from, and proposes it in the same pull request, with
+   the cells that changed in the description. It makes the table on main as it is then, in the copy
+   of main it proposes from: the checkout's file is not written. Only a scan that read everything
+   gives a table, and the answer says what became of it under `table`: `proposed` true, with the
+   cells; or false, with `why` (a lead is undecided, a merge is not confirmed on main, GitHub or the
+   checkout was not read whole, no cell differs, main has another table than the scan started from,
+   there is no token). With `proposed` true, list the table among `updates`, by the path the answer
+   gives it under `files`; else give `why` in `notes`: the next scan gives its table again. An
+   answer with `action: none` had nothing to propose, and one with `action: kept` found this run's
+   pull request open already and left it as it is: neither is a failure, and `kept` gives the pull
+   request to return as `pr_url`.
    Exit 3: remove from your edits and the description what it lists (a line, or a file's path), then run
    it again; a `knowledge.patch` from before those edits is `knowledge.patch.earlier` by then, and not
    this change. The same when it can make no patch of the change and says why (exit 1): a file that is not
@@ -68,9 +71,7 @@ scan's model support dashboard.
    pull request was opened and `RUN_DIR/knowledge.patch` exists, return it as `patch_path`: with
    `--patch` it proposes the change later, from any checkout, and the user is given that command. When
    neither exists (a refusal you could not clear), `notes` says what it refused: the user is told that,
-   and that the edits are in the checkout's `knowledge/` only. A scan's table that could not be
-   proposed leaves no patch, being made when it is proposed: the command the script prints is in
-   `notes`, and the next scan gives its table again.
+   and that the edits are in the checkout's `knowledge/` only.
 7. Last, make sure the run freed the machine: `python3 <inferpilot_dir>/scripts/run_lock.py release
    --run-dir RUN_DIR` (the director normally did; "held" by another run or "free" means nothing to do).
 
