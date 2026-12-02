@@ -7,7 +7,8 @@ registered, where a kernel goes, how a trace is triaged — and they change with
 therefore **references them in place and never copies them**: a role reads the file in the task
 worktree (`<worktree>/.agents/skills/<name>/SKILL.md`), which matches the code it is changing.
 Index checked against sglang main `e2982985` (2026-11-01): 29 skills, 5 diffusion skills, 11 rules;
-re-checked at main `2be81e0ddc` (2026-11-23): 32 skills, 5 diffusion skills, 11 rules.
+re-checked at main `2be81e0ddc` (2026-11-23): 32 skills, 5 diffusion skills, 11 rules; re-checked at main
+`169e23af99` (2026-12-01): 37 skills in the checkout, among them 5 diffusion skills.
 
 Claude Code runs from the InferPilot checkout, so it does not load these skills by itself; read the files
 this index names.
@@ -45,7 +46,7 @@ this index names.
 | pr_engineer | pr | `.claude/rules/*`, `ci-workflow-guide`, `cookbook-review-pr` | lint and the CI a PR goes through; cookbook pages a model PR updates |
 | dispatcher | dispatch | `cookbook-add-model` | a new-model task includes its cookbook page |
 
-Diffusion skills (`sglang-diffusion-add-model`, `sglang-diffusion-benchmark-profile`,
-`sglang-diffusion-performance`, `sglang-diffusion-cache-dit`, `sglang-diffusion-modelopt-quant`) apply
+Diffusion skills (`add-diffusion-model`, which sglang #53174 renamed from `sglang-diffusion-add-model`,
+`sglang-diffusion-benchmark-profile`, `sglang-diffusion-performance`, `sglang-diffusion-cache-dit`, `sglang-diffusion-modelopt-quant`) apply
 to diffusion tasks, which no InferPilot mode targets yet. Not used by InferPilot: `cookbook-migrate-model`
 (rewriting legacy cookbook pages).

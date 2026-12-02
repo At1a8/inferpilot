@@ -40,7 +40,7 @@ import urllib.error
 from pathlib import Path
 
 import _github
-from daily_report import repo_from_url
+from scan_log import repo_from_url
 
 ROOT = Path(__file__).resolve().parent.parent
 UTC8 = dt.timezone(dt.timedelta(hours=8), "UTC+8")

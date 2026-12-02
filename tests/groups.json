@@ -35,12 +35,12 @@
     "unittest": ["test_scripts.EvalAccuracyTest", "test_scripts.HarnessTest"]
   },
   "scan": {
-    "about": "collect and dispatch, the daily report and the model support dashboard it carries",
+    "about": "collect and dispatch, the scan log and the model support dashboard it carries",
     "code": ["runScan"],
     "paths": ["knowledge/model_support.json"],
     "dry_run": ["scan"],
-    "unittest": ["test_scripts.ScanCiTest", "test_scripts.ScanIssuesTest", "test_scripts.ScanUpstreamTest", "test_scripts.DailyReportTest",
-                 "test_scripts.ShareDailyReportTest", "test_scripts.ModelSupportTest", "test_scripts.AuditPlatformGatesTest",
+    "unittest": ["test_scripts.ScanCiTest", "test_scripts.ScanIssuesTest", "test_scripts.ScanUpstreamTest", "test_scripts.ScanLogTest",
+                 "test_scripts.ModelSupportTest", "test_scripts.AuditPlatformGatesTest",
                  "test_scripts.AuditHostSyncsTest", "test_scripts.CheckFrameworkSkillsTest"]
   },
   "kernel": {

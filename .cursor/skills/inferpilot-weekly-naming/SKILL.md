@@ -50,7 +50,7 @@ description: Naming conventions for InferPilot's weekly report (周报) in Chine
 | Runtime & Backend | runner、运行角色的 agent（Claude Code、claude -p、Cursor）、日志、控制、结果 |
 | Workflow & Gate | 各模式共用的阶段、gate、harness |
 | Task mode optimization | 只改某一种模式（feature、issue、ci、perf）的 PR |
-| Daily community updates | scan、日报和日报的分享 |
+| Daily community updates | scan、scan log 和它的分享 |
 | Container & environment setup | run_docker.sh、镜像、bootstrap |
 | Tests & GitHub CI | InferPilot 自己的测试和 CI |
 | Knowledge | feature skill、已知问题、sglang skill、ROCm 说明 |

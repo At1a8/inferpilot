@@ -5,6 +5,7 @@ search allows 10 requests per minute and core 60 per hour per IP, and the IP may
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
@@ -98,15 +99,50 @@ def paginate(path: str, params: dict | None = None, max_pages: int = 20) -> list
     return out
 
 
-def search_issues(query: str, per_page: int = 100, max_pages: int = 10) -> list:
-    """All items of an issue/PR search (GitHub caps search results at 1000)."""
+# What a request can fail with once it has waited as GitHub asked: GitHub out of reach, an answer that is no JSON.
+ERRORS = (OSError, ValueError, RuntimeError, http.client.HTTPException)
+# The searches that did not give all there is, with what they gave all the same: GitHub said `incomplete_results`
+# (it stopped looking before it had looked everywhere), or gave no result at all, or gave fewer items than it counts
+# (`total_count`). A script that must have all of them looks here when it is done, and does not pass for one that
+# collected its source (scan_issues.py and scan_ci.py: `incomplete`, exit 4).
+INCOMPLETE: list = []
+
+
+def search_issues(query: str, per_page: int = 100, max_pages: int = 10, keep: bool = False) -> list:
+    """The items of an issue/PR search, each once (GitHub caps search results at 1000), from its first `max_pages`
+    pages. A search that gave fewer items than GitHub counts for it goes into INCOMPLETE, with what it gave: also
+    one whose count is more than the pages asked for hold. `keep`: a page that cannot be read at all leaves the
+    search a part in the same way, with the pages read before it; without it that error is the caller's."""
     out: list = []
+    seen: set = set()
+    partial, total, failed = False, 0, ""
     for page in range(1, max_pages + 1):
-        d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
-        items = d.get("items", []) if isinstance(d, dict) else []
-        out.extend(items)
-        total = d.get("total_count", 0) if isinstance(d, dict) else 0
+        try:
+            d = get("/search/issues", {"q": query, "per_page": per_page, "page": page})
+        except ERRORS as e:
+            if not keep:
+                raise
+            partial, failed = True, ": %s" % (str(e) or type(e).__name__)
+            break
         time.sleep(search_pause())
+        if not isinstance(d, dict):  # no search result at all
+            partial = True
+            break
+        partial = partial or bool(d.get("incomplete_results"))
+        items = d.get("items") or []
+        for item in items:  # a result that moved to the next page between two requests comes twice
+            key = item.get("id", item.get("number")) if isinstance(item, dict) else None
+            if key is None or key not in seen:
+                seen.add(key)
+                out.append(item)
+        counted = d.get("total_count")
+        total = max(total, counted if isinstance(counted, int) else 0)
         if not items or page * per_page >= total:
             break
+    # However the reading stopped (a short page, an empty one, the last page asked for, a page that failed), fewer
+    # items than GitHub counts are a part.
+    if (partial or len(out) < total) and query not in INCOMPLETE:
+        INCOMPLETE.append(query)
+        counted = total if total or not failed else "an unknown number"
+        print(f"[github] the search did not give all there is ({len(out)} of {counted}{failed}): {query}", file=sys.stderr)
     return out

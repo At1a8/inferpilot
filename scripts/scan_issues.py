@@ -15,6 +15,16 @@ every comment in full (`all_comments`), since a triage reads what was reported, 
 
   scan_issues.py --out issues.json [--md issues.md] [--with-comments] [--no-prs] [--limit N]
   scan_issues.py --issue 38849 --with-comments --out issue.json
+
+GitHub may answer a search in part (`incomplete_results`, fewer items than it counts, a page that cannot be
+read): what was read is kept. Two kinds of search are made, and a part of each is another matter. The searches
+that find the issues: where one did not give all there is, they are listed under `incomplete`, with what was
+found all the same, and the script ends with exit 4: the issues are a part of the open AMD ones, which a scan
+does not take for all of them. The search for an issue's linked PRs: the issue is there whatever that search
+gave, so it is marked (`linked_prs_incomplete`: its linked PRs may lack one, or could not be read), said on
+stderr, and the exit code stays 0, as it does with --issue, where the issue is read by its number. After two
+such requests in a row that failed, GitHub is taken for out of reach: the issues left are marked without being
+asked for, since each would wait as long again.
 """
 from __future__ import annotations
 
@@ -123,6 +133,8 @@ def reply_status(comments: list[dict], reporter: str) -> dict:
 
 
 def linked_prs(repo: str, number: int) -> list[dict]:
+    # (the first page of matches: the pull request that cites the issue is among the first. Where GitHub counts more
+    # than the page holds, the search is a part, and the issue is marked for it. A request that fails is the caller's.)
     items = gh.search_issues(f"repo:{repo} is:pr {number} in:title,body", per_page=50, max_pages=1)
     out = []
     for it in items:
@@ -172,11 +184,11 @@ def collect(repo: str, issue: int | None, limit: int | None) -> list[dict]:
         return [{**gh.get(f"/repos/{repo}/issues/{issue}"), "found_in": "issue"}]
     seen: dict[int, dict] = {}
     for kw in TITLE_KEYWORDS:
-        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:title"):
+        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:title", keep=True):
             seen.setdefault(it["number"], {**it, "found_in": "title"})
     # GitHub's search matches loosely; a body hit counts only where a GPU name is really there
     for kw in BODY_KEYWORDS:
-        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:body"):
+        for it in gh.search_issues(f"repo:{repo} is:issue is:open {kw} in:body", keep=True):
             if it["number"] not in seen and gpu_lines(it.get("body", "")):
                 seen[it["number"]] = {**it, "found_in": "body"}
     items = sorted(seen.values(), key=lambda i: i["number"])
@@ -208,7 +220,9 @@ def main() -> int:
 
     now = dt.datetime.now(dt.timezone.utc)
     items = collect(a.repo, a.issue, a.limit)
+    incomplete = list(gh.INCOMPLETE)  # of the searches that find the issues: the ones made so far
     users, excluded = [], []
+    failed = 0  # requests for an issue's linked pull requests that failed, in a row
     for it in items:
         if "pull_request" in it:
             continue
@@ -219,7 +233,22 @@ def main() -> int:
             excluded.append({k: row[k] for k in ("number", "title", "kind")})
             continue
         if not a.no_prs:
-            row["linked_prs"] = linked_prs(a.repo, row["number"])
+            noted = len(gh.INCOMPLETE)
+            row["linked_prs"] = []
+            # A request that fails leaves the issue without them, and the issue is there all the same. Two in a row:
+            # GitHub is out of reach, and is not asked for each issue left, which would wait as long again every time
+            # (a scan has some fifty of them). Those are marked as these two are.
+            if failed < 2:
+                try:
+                    row["linked_prs"] = linked_prs(a.repo, row["number"])
+                    failed = 0
+                except gh.ERRORS as e:
+                    failed += 1
+                    print(f"[scan_issues] #{row['number']}: its linked PRs could not be read ({str(e) or type(e).__name__})"
+                          + ("; that is two requests in a row: those of the issues left are not asked for" if failed == 2 else ""),
+                          file=sys.stderr)
+            if failed or len(gh.INCOMPLETE) > noted:  # the issue is there all the same; of its pull requests, a part or none
+                row["linked_prs_incomplete"] = True
         if a.with_comments and row["comments"]:
             # One issue is read whole: as many pages as its comment count needs, so that the newest (a maintainer
             # naming the original report, say) is not cut off. A scan of many keeps the default page budget.
@@ -239,11 +268,19 @@ def main() -> int:
 
     out = {"generated_at": now.isoformat(timespec="seconds"), "repo": a.repo,
            "auto_close_rule": f"open issues untouched for {INACTIVE_DAYS} days are closed by a daily 00:00 UTC job",
-           "issues": users, "excluded": excluded}
+           "issues": users, "excluded": excluded, "incomplete": incomplete}
     Path(a.out).write_text(json.dumps(out, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(users))
     print(f"[scan_issues] {len(users)} issue(s), {len(excluded)} excluded -> {a.out}", file=sys.stderr)
+    unsure = [r["number"] for r in users if r.get("linked_prs_incomplete")]
+    if unsure:
+        print("[scan_issues] GitHub did not give all there is of the pull requests that cite %s: the linked PRs listed for "
+              "them may lack one, or were not read (`linked_prs_incomplete`)" % ", ".join("#%d" % n for n in unsure), file=sys.stderr)
+    if incomplete:
+        print(f"[scan_issues] NOT COMPLETE: GitHub did not give all there is for {len(incomplete)} of the searches that find the "
+              f"issues, listed under `incomplete` in {a.out}: the issues found are a part of the open ones (exit 4)", file=sys.stderr)
+        return 4
     return 0
 
 

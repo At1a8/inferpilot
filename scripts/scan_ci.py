@@ -20,6 +20,15 @@ JSON, is reported as not read, never taken for entries.
   scan_ci.py --no-main --out ci.json             # the trackers only
   scan_ci.py --tracker 45847 --out ci.json
   scan_ci.py --file body.md --out ci.json         # offline: a saved issue body
+
+A scan (the first two forms) takes what this writes for the AMD CI as it is, so what could not be read whole is
+listed under `incomplete`, with what was read all the same, and the script then ends with exit 4: the search
+for the open trackers, where GitHub answered it in part (`incomplete_results`, or fewer items than it counts);
+a run's jobs, which come a hundred at a time, where it gave fewer than it counts; a request for one of these
+that failed (a page of the search or of a run's jobs, a workflow's runs), with what was read before it; a
+workflow that has no completed run on main among its last ones; the log of a failing job that could not be read
+(not with --no-logs, which asks for none); and a tracker whose state is in no form this script reads. A tracker named by its number
+(--tracker) or given as a file is what the caller asked for, read or not: `unread` says so, and the exit code is 0.
 """
 from __future__ import annotations
 
@@ -257,8 +266,29 @@ def main_runs(repo: str, workflow: str, history: int) -> list[dict]:
 
 
 def run_jobs(repo: str, run_id: int) -> list[dict]:
-    d = gh.get(f"/repos/{repo}/actions/runs/{run_id}/jobs", {"filter": "latest", "per_page": 100})
-    return [j for j in (d.get("jobs") or []) if not _AGGREGATE.search(j.get("name", ""))]
+    """The jobs of a run's latest attempt, all of them: GitHub gives a hundred at a time, and a job that fails
+    past the first hundred is a job that fails. Fewer jobs than GitHub counts for the run are a part of them,
+    however the reading stopped, a page that cannot be read among it: the run is noted (gh.INCOMPLETE), with
+    the jobs that were read, and the scan does not pass for one that read the CI (exit 4)."""
+    jobs, seen, total, failed = [], set(), 0, ""
+    for page in range(1, 51):
+        try:
+            d = gh.get(f"/repos/{repo}/actions/runs/{run_id}/jobs", {"filter": "latest", "per_page": 100, "page": page})
+        except gh.ERRORS as e:  # a page that cannot be read: the jobs read before it stay, and are a part
+            failed = ": %s" % (str(e) or type(e).__name__)
+            break
+        got = (d.get("jobs") or []) if isinstance(d, dict) else []
+        for j in got:  # a job that moved to the next page between two requests comes twice
+            if j.get("id") is None or j["id"] not in seen:
+                seen.add(j.get("id"))
+                jobs.append(j)
+        counted = d.get("total_count") if isinstance(d, dict) else None
+        total = max(total, counted if isinstance(counted, int) else 0)
+        if not got or len(jobs) >= total:
+            break
+    if failed or len(jobs) < total:
+        gh.INCOMPLETE.append(f"the jobs of run {run_id}: {len(jobs)} of {total if total else 'an unknown number'}{failed}")
+    return [j for j in jobs if not _AGGREGATE.search(j.get("name", ""))]
 
 
 def _run_ref(r: dict | None) -> dict | None:
@@ -270,7 +300,11 @@ def main_status(repo: str, workflows=MAIN_WORKFLOWS, history: int = 10, logs: bo
     fails, when it last passed and what its log says."""
     out = {"workflows": [], "failures": []}
     for wf in workflows:
-        runs = main_runs(repo, wf, history)
+        try:
+            runs = main_runs(repo, wf, history)
+        except gh.ERRORS as e:  # its runs cannot be read: it is noted, and the other workflows are read all the same
+            gh.INCOMPLETE.append(f"the runs of {wf}: {str(e) or type(e).__name__}")
+            continue
         if not runs:
             continue
         latest, jobs = runs[0], {}
@@ -299,7 +333,7 @@ def main_status(repo: str, workflows=MAIN_WORKFLOWS, history: int = 10, logs: bo
                 try:
                     entry.update(parse_log(gh.text(f"/repos/{repo}/actions/jobs/{j['id']}/logs")))
                 except Exception as e:  # a log needs a token; the job and its steps are still known
-                    entry["log_error"] = str(e)[:200]
+                    entry["log_error"] = (str(e) or type(e).__name__)[:200]  # (an error may have no words of its own)
             out["failures"].append(entry)
     return out
 
@@ -307,7 +341,7 @@ def main_status(repo: str, workflows=MAIN_WORKFLOWS, history: int = 10, logs: bo
 def trackers(repo: str, number: int | None) -> list[dict]:
     if number:
         return [gh.get(f"/repos/{repo}/issues/{number}")]
-    return gh.search_issues(f'repo:{repo} is:issue is:open "Failure Tracker" in:title', max_pages=2)
+    return gh.search_issues(f'repo:{repo} is:issue is:open "Failure Tracker" in:title', max_pages=2, keep=True)
 
 
 def to_markdown(result: dict) -> str:
@@ -398,9 +432,27 @@ def main() -> int:
             print(f"[scan_ci] #{it.get('number')}: NOT READ: {tracker['unread']}", file=sys.stderr)
         result["trackers"].append(tracker)
         print(f"[scan_ci] #{it.get('number')}: {len(entries)} tests, {len(clusters)} clusters ({form})", file=sys.stderr)
+    # What a scan takes for the AMD CI as it is, and what of it could not be read whole: the search for the trackers
+    # and the jobs of a run, of which GitHub may give a part; a workflow without a completed run on main; the log
+    # of a failing job, which holds its failed tests and first errors; a tracker's state in a form that is not
+    # read. What was read is written, and is not taken for all of it (exit 4). One tracker that the caller named,
+    # or a file, is read or not, and says so itself (`unread`).
+    result["incomplete"] = list(gh.INCOMPLETE)
+    if not (a.file or a.tracker):
+        if "main" in result:
+            ran = {w["file"] for w in result["main"]["workflows"]}
+            result["incomplete"] += [f"the runs of {wf}: no completed run on main" for wf in (a.workflow or MAIN_WORKFLOWS)
+                                     if wf not in ran and not any(n.startswith(f"the runs of {wf}:") for n in gh.INCOMPLETE)]
+            if not a.no_logs:
+                result["incomplete"] += [f"the log of {f['job']}: {f['log_error']}" for f in result["main"]["failures"] if f.get("log_error")]
+        result["incomplete"] += [f"the state of tracker #{t['number']}: {t['unread']}" for t in result["trackers"] if t.get("unread")]
     Path(a.out).write_text(json.dumps(result, indent=1, ensure_ascii=False))
     if a.md:
         Path(a.md).write_text(to_markdown(result))
+    if result["incomplete"]:
+        print(f"[scan_ci] NOT COMPLETE: not read whole: {'; '.join(result['incomplete'])} (`incomplete` in {a.out}): what is written "
+              "is a part of the AMD CI as it is (exit 4)", file=sys.stderr)
+        return 4
     return 0
 
 

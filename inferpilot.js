@@ -1,7 +1,7 @@
 export const meta = {
   name: 'inferpilot',
-  description: 'InferPilot: the framework agent for open-source LLM inference frameworks on AMD GPUs (sglang first). It turns one task (an upstream feature to bring to AMD, an AMD user issue, a red AMD CI job, a system-level performance gap) into a verified, reviewable pull request: correct first (independent unit gates, G0 and G2 against a same-pattern baseline, G3, the workload stress test, when the task asks, an investigation loop with controls), then fast (equal-budget G5), within the community rules of knowledge/guardrails.md. mode=scan writes the day\'s report on the framework (the AMD CI on main, user issues by priority, upstream changes AMD needs to follow, and the model support dashboard: which sglang features each roadmap model supports on NVIDIA and on AMD, and what changed in it since the previous report) and ranks the tasks in it, changing no code. InferPilot never pushes and never posts upstream: it prepares the branch, the PR body and the reply drafts for a human; what it posts goes to its own repository, only with the user\'s GITHUB_TOKEN: the knowledge a run proved, as a pull request for a human to merge, and a scan\'s daily report, as an issue (when the token cannot write there, a local file for a human to share).',
-  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources, args.since, args.upstream_repos and args.rescan (scan: a report from the last 24 hours makes the run ask before scanning again), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), or "verify" with args.run_dir (feature, perf: Verify and what follows again, on the commit Implement verified, in a run whose Verify ended without a result), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.stress (G3, the workload stress test, a correctness gate that runs only when the task asks, off by default: one long-context stress test, args.client_script on long prompts run back to back for more than 48 hours against one server, once in a run, which needs a server_script and a client_script; a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those words), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a daily report the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
+  description: 'InferPilot: the framework agent for open-source LLM inference frameworks on AMD GPUs (sglang first). It turns one task (an upstream feature to bring to AMD, an AMD user issue, a red AMD CI job, a system-level performance gap) into a verified, reviewable pull request: correct first (independent unit gates, G0 and G2 against a same-pattern baseline, G3, the workload stress test, when the task asks, an investigation loop with controls), then fast (equal-budget G5), within the community rules of knowledge/guardrails.md. mode=scan writes a scan log, the state of the framework as it is now (the AMD CI on main, user issues by priority, the upstream changes of the last 7 days that AMD needs to follow, and the model support dashboard: which sglang features each roadmap model supports on NVIDIA and on AMD) and ranks the tasks in it, changing no code and starting from nothing an earlier scan left. InferPilot never pushes and never posts upstream: it prepares the branch, the PR body and the reply drafts for a human; what it posts goes to its own repository, only with the user\'s GITHUB_TOKEN: the knowledge a run proved, as a pull request for a human to merge, and a scan\'s log, as an issue (when the token cannot write there, a local file for a human to share).',
+  whenToUse: 'Pass args.inferpilot_dir (absolute path of the InferPilot checkout, required) and the task, either as args.request (the user\'s words, any language; the Intake phase turns it into a task definition) or as the task-definition fields of templates/task_definition.md: args.mode (feature | issue | ci | perf | scan), args.task (the upstream PR or design, issue URL, CI job or tracker cluster, or performance goal), args.framework_dir (the framework checkout; for sglang the image\'s /sgl-workspace/sglang by default), args.model_path (required for feature and perf, and for an issue or a ci task that can reach a fix: a fix that changes code the server runs is measured against the base, G2 on gsm8k and G5 on args.client_script; with stop_after at a phase before the fix it needs neither), args.workload (required for perf: the fixed benchmark every measurement uses), args.server_script (required for feature and perf: a script that starts the baseline server; InferPilot sets PORT, HIP_VISIBLE_DEVICES and PYTHONPATH, and EXTRA_ARGS carries the feature flags; or "template", InferPilot\'s templates/harness/server.sh after the model\'s sglang cookbook recipe, only when the user takes it) and args.client_script (required for feature and perf, where G5 measures every change, and for an issue or a ci task that can reach a fix: runs the workload against PORT and writes to OUT_DIR; or "template", InferPilot\'s templates/harness/perf.sh on the task\'s workload, only when the user takes it and gives the whole workload; on it a feature is judged only to be no slower than the baseline, never on its source\'s gain), args.accuracy_script (optional: the user\'s own, run against API_URL with TAG and RESULT_ROOT; without one InferPilot\'s templates/harness/accuracy.sh runs scripts/eval_accuracy.sh), args.harness (values for the templates Setup renders with scripts/harness.py, e.g. {"CONTEXT_LENGTH": 8192}: each parameter takes the task\'s value, else the one the tests of the feature\'s source use, else, for the server, the model\'s sglang cookbook recipe, else the template\'s default), args.goal (what done means), args.framework (default sglang), args.platform, args.gpu_ids, args.container, args.apply_prs (perf: candidate PRs to apply; issue, ci: the open fix PR the run may verify, or none, since a pull request runs its author\'s code on this machine), args.sources and args.upstream_repos (scan: every scan looks at the community as it is, whatever was scanned before and whenever, and reads no earlier scan log; sources says what it collects, by default the AMD CI on main, the open AMD issues and the upstream changes of the last 7 days, and upstream_repos names more repositories to follow; the model support dashboard is made in every scan; what a step could not collect is said in the scan log\'s Notes; every scan\'s log is shared as an issue of its own), args.image (the image a task must run on; by default the newest daily one, and another stops Setup to ask) and args.image_ok, args.bisect_fixed (issue: when the reporter\'s code fails and main does not, find the commit that fixed it), args.confirm_leads (default false: leads, the problems roles met that are not the task\'s, are listed with how to reproduce them; true checks each on the base commit before the report and drafts an issue for those that show there), args.stop_after (a phase title), args.resume_from="implement" with args.run_dir (feature: continue after a human approved design.md), or "verify" with args.run_dir (feature, perf: Verify and what follows again, on the commit Implement verified, in a run whose Verify ended without a result), args.auto_approve_design (feature, default true: a design the architect flags, or L3 work, goes on to Implement and the report says no human approved it; false makes it wait at Design for a human; stop_after still stops), args.held_out, args.guards and args.sweep (performance checks beyond the workload and goal of the task, each off by default: a held-out operating point the gain must also hold at, guard workloads InferPilot picks, and points beyond those of the workload), args.tune (feature, default false: the feature runs at the configuration of the target PR or design; true lets a work package choose its knobs by measurement), args.stress (G3, the workload stress test, a correctness gate that runs only when the task asks, off by default: one long-context stress test, args.client_script on long prompts run back to back for more than 48 hours against one server, once in a run, which needs a server_script and a client_script; a request that asks for a stress test or for a long-context test asks for it, and the Intake sets it from those words), args.output_script (issue, ci: the user\'s own test that compares the outputs of a model that answers no text questions, a diffusion, speech or embedding model: the fix\'s with a baseline\'s, which is the base, or the last commit that served the configuration where the base cannot or where its outputs are the failure being fixed; where the run knows no such commit, the fix\'s outputs are kept and reported, not judged; G2 runs it in gsm8k\'s place, and a task that can reach a fix on such a model without one is asked for it after Setup, since InferPilot has no template for it), args.text_model (issue, ci: true or false, the user\'s word on whether the model answers text questions, where Setup took it for the wrong kind; with true G2 runs gsm8k on it and no output_script is asked for), args.kernel_backend (none | geak | command) with args.kernel_backend_dir (geak: the GEAK checkout, whose kernel lane runs as an outside program) or args.kernel_backend_command (command; for geak it replaces the default command), args.kernel_budget ({budget} in the command). A definition that lacks something its mode needs returns status=needs_input and starts nothing. Every result ends with next, what comes after the run: tell the user next.say; put each question of next.ask to the user, never answering one yourself, then run inferpilot.js again with the same args plus next.rerun_with, its answers filled in from the user\'s (they merge with the answers already given); offer each of next.start (a scan\'s top tasks) as a new run with its args, and start the one the user picks; next.user is what only the user does (the push, a reply to post, a scan log the director could not share). Operator settings: args.exp_root, args.review_model (the reviewer\'s model, where the runtime takes one per call), args.max_fix_rounds, args.max_investigate_rounds, args.max_review_rounds, args.max_work_packages, args.agent_retries, args.agent_timeout_ms.',
   phases: [
     { title: 'Intake', detail: 'intake: turn a request, or a definition with gaps, into a complete task definition; questions when something is missing' },
     { title: 'Setup', detail: 'director: run dir, the task\'s branch in the framework checkout, the server and client scripts, baseline (not in scan)' },
@@ -22,11 +22,11 @@ export const meta = {
     { title: 'Performance', detail: 'perf_engineer: G5 equal-budget A/B and guard workloads' },
     { title: 'Review', detail: 'reviewer: independent review of the diff and its evidence; requested changes come back as work packages' },
     { title: 'PR', detail: 'pr_engineer: hygiene, lint, upstream sync, pr_body.md, exact push command; never pushes' },
-    { title: 'Collect', detail: 'scout: the AMD CI on main, user issues, upstream changes (platform gates, host syncs on request) -> candidates; the model support dashboard brought up to date; asks first when a report from the last 24 hours exists [scan]' },
-    { title: 'Dispatch', detail: 'dispatcher: type, level, priority, dependencies, effort, ranking -> the daily report, with the model support dashboard and the cells of it that changed [scan]' },
+    { title: 'Collect', detail: 'scout: the AMD CI on main, user issues, the upstream changes of the last 7 days (platform gates, host syncs on request) -> candidates; the model support dashboard made from the repository\'s table; every scan scans, from nothing an earlier one left [scan]' },
+    { title: 'Dispatch', detail: 'dispatcher: type, level, priority, dependencies, effort, ranking -> the scan log, with the model support dashboard and the cells of it that differ from the repository\'s table [scan]' },
     { title: 'Spinoff', detail: 'issue_triager: for each problem the run found that is not its own (a failure the baseline shares, or a lead a role reported), the upstream issue that tracks it or an issue draft for a human to file, and the definition that starts it; leads are listed, and checked on the base commit only with confirm_leads [when there are any]' },
     { title: 'Reply', detail: 'issue_triager: the reply draft rewritten from how the run ended; the Triage draft is kept beside it; reviewer: the draft checked against the run, what it finds rewritten once [issue]' },
-    { title: 'Report', detail: 'director: final report for every outcome of a run that has its run directory (for a scan, the daily report, shared as an issue in InferPilot\'s own repository, else by a human), then frees the machine; curator: knowledge updates, proposed as a pull request to InferPilot\'s own repository' },
+    { title: 'Report', detail: 'director: final report for every outcome of a run that has its run directory (for a scan, the scan log, shared as an issue in InferPilot\'s own repository, else by a human), then frees the machine; curator: knowledge updates, proposed as a pull request to InferPilot\'s own repository' },
   ],
 };
 
@@ -131,10 +131,10 @@ const shq = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(
 // ---------------------------------------------------------------------------
 const TASK_KEYS = ['mode', 'task', 'goal', 'framework', 'framework_dir', 'model_path', 'platform', 'gpu_ids',
   'container', 'workload', 'server_script', 'client_script', 'accuracy_script', 'output_script', 'text_model', 'harness', 'apply_prs',
-  'sources', 'since',
+  'sources',
   'stop_after', 'resume_from', 'run_dir',
   'auto_approve_design', 'held_out', 'guards', 'sweep', 'tune', 'stress',
-  'kernel_backend', 'kernel_backend_dir', 'kernel_backend_command', 'kernel_budget', 'rescan', 'upstream_repos',
+  'kernel_backend', 'kernel_backend_dir', 'kernel_backend_command', 'kernel_budget', 'upstream_repos',
   'image', 'image_ok', 'bisect_fixed', 'confirm_leads', 'reported_on'];
 // '' is accepted for the enums so an undecided field costs no schema retry; pick() drops it.
 const TASK_DEF = S({
@@ -155,7 +155,6 @@ const TASK_DEF = S({
   harness: { type: ['object', 'string'] },
   apply_prs: strs,
   sources: strs,
-  since: str,
   stop_after: str,
   resume_from: str,
   run_dir: str,
@@ -744,8 +743,8 @@ function rolePrompt(role, sub, ins, attempt, takesLeads) {
     : `Write artifacts only under RUN_DIR (code changes only in the
 task worktree named in the inputs; a baseline goes to the baseline cache only through scripts/baseline_cache.py).
 Never push, never post on GitHub. The two exceptions go to InferPilot's own repository: the curator's
-knowledge pull request (scripts/propose_knowledge.py) and the director's daily report issue
-(scripts/share_daily_report.py).
+knowledge pull request (scripts/propose_knowledge.py) and the director's scan log issue
+(scripts/share_scan_log.py).
 Framework code runs from the tree under test, the task worktree (or a worktree at the base commit,
 RUN_DIR/base or RUN_DIR/spinoff/base, for a run there): put it first on PYTHONPATH (sglang:
 <tree>/python) for every server, test and benchmark.
@@ -1384,13 +1383,14 @@ const canon = (v, key = '') => JSON.stringify(key === 'harness' ? harnessLines(v
       : key === 'apply_prs' ? listOf(v)
         : TEMPLATED.includes(key) && isTemplate(v) ? TEMPLATE : plain(v));
 const REPORT = S({ report_path: str, summary: str }, ['report_path']);
-// A scan's report always says how its daily report went out: empty strings when it did not.
-const SCAN_REPORT = S({ ...REPORT.properties, daily_report_url: str, daily_report_action: str },
-  ['report_path', 'daily_report_url', 'daily_report_action']);
+// A scan's report always says whether its scan log went out: the issue's URL, an empty string when it did not.
+const SCAN_REPORT = S({ ...REPORT.properties, scan_log_url: str }, ['report_path', 'scan_log_url']);
 const LEARN = S({ updates: arr(S({ file: str, change: str }, ['file'])), skill_status: str, pr_url: str, patch_path: str,
   notes: str }, ['updates']);
-const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy', 'skipped'] }, run_dir: str, candidates_path: str,
-  counts: obj, recent: obj, notes: str, dashboard_outdated: bool }, ['lock', 'run_dir', 'candidates_path']);
+// What the scout says of a scan's collection. A step that failed, or that read a part of its source, does not
+// stop the scan: `notes` says which one and why, and the scan log says in its Notes what it could not see.
+const COLLECT = S({ lock: { type: 'string', enum: ['acquired', 'busy'] }, run_dir: str, candidates_path: str,
+  counts: obj, notes: str }, ['lock', 'run_dir', 'candidates_path']);
 // dispatch.md §6: a task of this many GPU hours or more is long, to start apart from the queue. The estimate
 // decides it even where the dispatcher's own mark disagrees with its numbers.
 const LONG_GPU_H = 6;
@@ -1405,10 +1405,7 @@ const DISPATCH = S({
   queue_path: str,
   top: arr(S({ rank: num, task: str, type: str, level: str, priority: str, source: str,
     effort: S({ agent_h: num, gpu_h: num }), long: bool, task_def: obj }, ['task'])),
-  matrix_changes: num, // the cells of the model support dashboard that changed since the one the scan started from
-  // true where no dashboard was made, because the last report was written with a newer table than this checkout has
-  // (scripts/model_support.py refresh stops, and says to update the checkout): that report is not to be shared
-  dashboard_outdated: bool,
+  matrix_changes: num, // the cells of the model support dashboard that differ from the repository's table, which the scan started from
 }, ['queue_path', 'top']);
 
 // ---------------------------------------------------------------------------
@@ -1529,7 +1526,7 @@ async function finish(status, at) {
       if (C.reply_findings) R.reply_findings = C.reply_findings;
     }
     enter('Report');
-    // A Dispatch that failed or timed out may have left a partial daily report: only a queued scan shares one.
+    // A Dispatch that failed or timed out may have left a partial scan log: only a queued scan shares one.
     // The calls that timed out are not cancelled, and their agents may be at work in the run directory still. A
     // gate or a round that returned without a result, or could not stop what it started, may have left its
     // servers and suites there too (leftRunning). The report is told both, and takes away nothing they may be
@@ -1541,18 +1538,14 @@ async function finish(status, at) {
         // has anything to do with it.
         ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),
         spinoffs: R.spinoffs,
-        // A scan whose checkout is too old for the dashboard has a report without one: nobody shares that.
-        ...(MODE === 'scan' ? { share_daily_report: status === 'queued' && !R.dashboard_outdated,
-          dashboard_outdated: R.dashboard_outdated === true, long_corrected: R.long_corrected || [] } : {}) }),
+        ...(MODE === 'scan' ? { share_scan_log: status === 'queued', long_corrected: R.long_corrected || [] } : {}) }),
       MODE === 'scan' ? SCAN_REPORT : REPORT);
     if (rep) {
       R.report_path = rep.report_path;
       R.summary = rep.summary || '';
     }
-    if (MODE === 'scan') {
-      R.daily_report_url = (rep && rep.daily_report_url) || '';
-      R.daily_report_action = (R.daily_report_url && rep.daily_report_action) || '';
-    }
+    // The issue the scan log is shared in: '' when the director shared none.
+    if (MODE === 'scan') R.scan_log_url = (rep && rep.scan_log_url) || '';
     const learn = await call('curator', 'learn',
       inputs({ status, report_path: R.report_path, phases: R.phases }), LEARN);
     if (learn) {
@@ -1662,20 +1655,15 @@ function nextSteps(status, at) {
     out.say = `A pull request is ready on ${(R.pr && R.pr.branch) || C.branch}: read every changed line, re-run its tests `
       + `and measurements yourself as the report's Before pushing section gives them, then push it.${report}`;
   } else if (status === 'queued') {
-    const shared = !R.daily_report_url ? ''
-      : R.daily_report_action === 'exists'
-        ? ` That day's daily report was shared before this scan: ${R.daily_report_url}; this scan's stays at ${C.run_dir}/daily_report.md.`
-        : ` The daily report is shared: ${R.daily_report_url}.`;
+    // Every scan shares its log, as an issue of its own.
+    const shared = R.scan_log_url ? ` The scan log is shared: ${R.scan_log_url}.` : '';
     const long = R.queue.filter((t) => t.long === true);
     const unknown = R.queue.filter((t) => t.long !== true && gpuHours(t) === null);
     const named = (ts) => ts.map((t) => (t.rank != null ? `#${t.rank}` : t.task)).join(', ');
-    // The daily report carries the model support dashboard whole (section 5); what the user is told is that it moved.
-    // Since what, the section says: the previous report's dashboard, or the repository's where that report had none.
-    const dashboard = R.dashboard_outdated
-      ? ' The daily report has no model support dashboard and was not shared: the last report was written with a newer table of it '
-        + 'than this checkout of InferPilot has.'
-      : R.matrix_changes ? ` The model support dashboard changed in ${R.matrix_changes} `
-        + `${R.matrix_changes === 1 ? 'cell' : 'cells'} (section 5 of the daily report).` : '';
+    // The scan log carries the model support dashboard whole (section 5); what the user is told is how far it
+    // is from the repository's table, which every scan starts from.
+    const dashboard = R.matrix_changes ? ` The model support dashboard differs from the repository's table in ${R.matrix_changes} `
+      + `${R.matrix_changes === 1 ? 'cell' : 'cells'} (section 5 of the scan log).` : '';
     out.say = `${R.queue.length} ${R.queue.length === 1 ? 'task is' : 'tasks are'} ranked in ${C.queue_path}; each starts as a run of its own.`
       + (long.length ? ` ${long.length} of them ${long.length === 1 ? 'is' : 'are'} long (${LONG_GPU_H} GPU hours or more: `
         + `${named(long)}): start each apart from the queue, on a machine and with time of its own.` : '')
@@ -1794,28 +1782,21 @@ function nextSteps(status, at) {
   const user = [];
   if (verified) user.push(`post the verification comment on ${verified}, once you have re-run what it cites: ${R.pr.pr_body_path}`);
   else if (status === 'ready_for_review' && R.pr) user.push(R.pr.push_command || `push ${R.pr.branch}: the report has the command`);
-  if (status === 'queued' && R.dashboard_outdated) {
-    // Not a report to share by hand either: it would put a daily report without the dashboard, or with an older
-    // table of it, in the place of the one the next scan goes on from.
-    user.push(`update the InferPilot checkout (git -C ${INFERPILOT} pull), then scan again with rescan: this scan's daily report has `
-      + 'no model support dashboard, since the last report was written with a newer table of it, and is not to be shared');
-  } else if (status === 'queued' && !R.daily_report_url) {
-    // A director that timed out may still be running, and may still share it.
-    // Whoever shares it must be able to write to the repository: anyone can open an issue there, and the next scan
-    // takes one for a report only when its account can write (daily_report.py latest), as the script does when it
-    // looks for the day's. It is also why the script shared nothing with a token whose account cannot.
-    const who = 'with an account that can write to InferPilot\'s repository (an issue of any other account is no report to the next scan)';
-    // Nothing says that this report may go out: a director that failed or timed out may have left one whose model
-    // support dashboard is missing or does not read back, and no report is shared without it. Whoever shares it
-    // by hand runs the check first; the script that shares it runs the same check.
-    const file = `${C.run_dir}/daily_report.md`;
-    const checked = `once python3 ${INFERPILOT}/scripts/daily_report.py check ${file} passes (no report goes out without its model support `
-      + 'dashboard; exit 7 says how it gets one)';
-    const how = `${who}, ${checked}, as a new issue there, unless that day's is there already; python3 ${INFERPILOT}/scripts/share_daily_report.py `
-      + `${file} does all of it (README step 5)`;
+  if (status === 'queued' && !R.scan_log_url) {
+    // The scan log is a file the director did not share: no token that can open issues there, a check it did not
+    // pass, or GitHub out of reach. The script checks the log again before it posts, and so does whoever shares it
+    // by hand: a director that failed or timed out may have left one whose model support dashboard is missing.
+    const file = `${C.run_dir}/scan_log.md`;
+    const how = `python3 ${INFERPILOT}/scripts/share_scan_log.py ${file} opens an issue with it once GITHUB_TOKEN is set, after `
+      + 'checking it (exit 7 says how a log gets its model support dashboard); by hand, open an issue in InferPilot\'s repository '
+      + `titled as the log's heading, with the file as its text, once python3 ${INFERPILOT}/scripts/scan_log.py check ${file} passes `
+      + '(README step 5)';
+    // The log may be shared all the same: by a director that timed out and is still running, or by one whose post
+    // GitHub took and did not answer. A second issue would say the same: whoever shares it looks first.
+    const look = 'look at the issues of InferPilot\'s repository for one titled as the log\'s heading, and where there is none, share it';
     user.push(TIMED_OUT_CALLS.has('director:report')
-      ? `the director timed out and may still share ${file}: once it has stopped, share it ${how}`
-      : `share ${file} ${how}`);
+      ? `the director timed out and may still share ${file}: once it has stopped, ${look}: ${how}`
+      : `${file} was not shared, as far as the run knows: ${look}: ${how}`);
   }
   if (R.reply_draft_path) {
     const left = R.reply_findings || [];
@@ -1870,7 +1851,7 @@ function nextSteps(status, at) {
 // again only to stop after Diagnose once more. "now" is no place to stop a run that starts over. The file is
 // read once more here: a run that ends inside a phase (Spec asks for another client, Setup for the image)
 // passed no boundary since the operator last wrote to it. Every result that offers a rerun goes through this,
-// the two that are written where they arise as well (askImage, a scan that finds a recent report).
+// the one that is written where it arises as well (askImage).
 function stopHandedOn(rerun) {
   const stopNow = liveStopAfter();
   // A stop the rerun carries from the task's own definition (the rerun after a model mismatch copies the
@@ -4143,24 +4124,12 @@ async function runPerf() {
 
 async function runScan() {
   enter('Collect');
+  // Every scan scans: whatever was scanned before, on this machine or another, a day or an hour ago. It is told of
+  // no earlier scan, takes no window, and asks nothing on that account. `sources` says what it collects: by
+  // default the AMD CI on main, the open AMD issues and the upstream changes. The dashboard is made in every scan.
   const sources = Array.isArray(A.sources) && A.sources.length ? A.sources : ['ci', 'issues', 'upstream'];
-  const rescan = A.rescan === true || String(A.rescan).toLowerCase() === 'true';
-  const col = await call('scout', 'collect', inputs({ sources, since: String(A.since || ''), rescan,
+  const col = await call('scout', 'collect', inputs({ sources,
     upstream_repos: Array.isArray(A.upstream_repos) ? A.upstream_repos : [] }), COLLECT);
-  // One report a day: a scan from the last 24 hours makes the run ask before it starts another.
-  if (col && col.lock === 'skipped' && !rescan) {
-    const r = col.recent || {};
-    const when = r.at || 'the last 24 hours';
-    const where = r.url || r.run_dir || 'this container';
-    note('Collect', 'needs_input', `a scan from ${when} exists: ${where}`);
-    const questions = [{ field: 'rescan', question: `A daily report from ${when} exists (${where}). Scan again anyway?`,
-      why: 'one report a day is enough: another scan repeats the same API calls and agent work', options: [true, false] }];
-    Object.assign(R, { status: 'needs_input', stopped_at: 'Collect', recent: r, questions,
-      next: { say: `A daily report from ${when} exists (${where}); scan again only if a fresh one is needed.`,
-        ask: questions, rerun_with: stopHandedOn({ answers: { rescan: true } }) } });
-    log(`[inferpilot] mode=scan status=needs_input: a scan from ${when} exists (${where})`);
-    return R;
-  }
   if (col && col.lock === 'busy') {
     note('Collect', 'busy', `another InferPilot task holds this machine${col.notes ? `: ${col.notes}` : ''}`);
     return finish('busy', 'Collect');
@@ -4171,18 +4140,14 @@ async function runScan() {
   }
   C.run_dir = col.run_dir;
   C.candidates_path = col.candidates_path;
-  // The model support dashboard as this scan leaves it (scripts/model_support.py): the scout brings it up to date
-  // there, and the dispatcher has it written into the daily report, where it is kept: the next scan goes on from
-  // that report, and no scan writes the repository's table.
+  // The model support dashboard as this scan made it (scripts/model_support.py): from the repository's table, with
+  // the state GitHub has for its pull requests and what the scout decided. The dispatcher has it written into the
+  // scan log. No scan writes the repository's table, and none reads an earlier scan's.
   C.model_support_path = `${col.run_dir}/model_support.json`;
-  // What the scout said of its collection goes on with it: where it left no dashboard, the dispatcher makes one
-  // without the code, and is to know why there is none. Where the scout's own stopped because this checkout's
-  // table is older than the last report's, nobody makes one, whatever the dispatcher returns.
+  // What the scout said of its collection goes on with it: a step that failed, or read a part of its source,
+  // does not stop the scan, and the scan log says in its Notes what it could not see.
   C.scout_notes = String(col.notes || '').trim();
-  C.dashboard_outdated = col.dashboard_outdated === true;
-  if (C.dashboard_outdated) R.dashboard_outdated = true; // for the report of a scan that ends before or in Dispatch too
-  note('Collect', 'pass', `${JSON.stringify(col.counts || {})}${C.dashboard_outdated
-    ? '; model support dashboard: not made, this checkout\'s table is older than the last report\'s' : ''}`);
+  note('Collect', 'pass', JSON.stringify(col.counts || {}));
   if (stopHere('Collect')) return finish('stopped', 'Collect');
 
   enter('Dispatch');
@@ -4193,18 +4158,13 @@ async function runScan() {
   }
   C.queue_path = dp.queue_path;
   const top = (dp.top || []).slice(0, 20);
-  // The dispatcher's files keep its own mark: the report corrects them before the daily report is shared.
+  // The dispatcher's files keep its own mark: the report corrects them before the scan log is shared.
   R.long_corrected = top.filter((t) => t.long !== true && isLong(t)).map((t) => ({ rank: t.rank, task: t.task, gpu_h: gpuHours(t) }));
   R.queue = top.map((t) => (isLong(t) ? { ...t, long: true } : t));
-  // The cells of the model support dashboard that changed since the one the scan started from (the previous report's,
-  // else the repository's), as the dispatcher counted them when it had the dashboard written into the daily report
-  // (section 5).
+  // The cells of the model support dashboard that differ from the repository's table, which the scan started from,
+  // as the dispatcher counted them when it had the dashboard written into the scan log (section 5).
   R.matrix_changes = Number.isFinite(Number(dp.matrix_changes)) ? Math.max(0, Math.round(Number(dp.matrix_changes))) : 0;
-  // No dashboard was made: the last report was written with a newer table than this checkout has, and a scan that
-  // went on without what it has more would share a smaller one in its place. The queue stands; the report is kept.
-  R.dashboard_outdated = dp.dashboard_outdated === true || C.dashboard_outdated === true;
-  note('Dispatch', 'pass', `${(dp.top || []).length} ranked; model support dashboard: ${R.dashboard_outdated
-    ? 'not made, this checkout\'s table is older than the last report\'s' : `${R.matrix_changes} cell(s) changed`}`);
+  note('Dispatch', 'pass', `${(dp.top || []).length} ranked; model support dashboard: ${R.matrix_changes} cell(s) differ from the repository's table`);
   return finish('queued', 'Dispatch');
 }
 

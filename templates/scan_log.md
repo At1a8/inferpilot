@@ -1,0 +1,110 @@
+# InferPilot scan log <YYYY-MM-DD HH:MM:SS> UTC — <framework> main `<sha>`
+
+<!-- mode=scan artifact, shared as an issue titled "InferPilot scan log <YYYY-MM-DD HH:MM:SS> UTC", the
+     heading above up to "UTC": when the scan started. Every scan's log is an issue of its own in
+     InferPilot's repository (scripts/share_scan_log.py, or a human without its token). Public:
+     nothing about the machine, its paths or internal sources. `scripts/scan_log.py check` verifies
+     that, the titles, the model support dashboard and the length: an issue holds 65,536 characters,
+     of which the dashboard takes about 15,000 and some 500 more for each cell that changed, seldom
+     more than 25,000 (`render` prints it), so aim for about 40,000 without it. Every row links to
+     its evidence. The log says how the community is when the scan looks at it: it is compared with
+     no earlier one, and marks no row as new (the mark in section 5's tables is the script's, for a
+     cell that differs from the repository's table). Times are UTC. -->
+
+| Image | Sources |
+|---|---|
+| `<image>` (newest daily: `<newest>`, when this one is older) | ci, issues, upstream |
+
+## Summary
+
+<!-- Three to six lines a reader can act on without scrolling: what blocks AMD now, what to start first. -->
+
+- **CI on main:** <n> AMD jobs failing; <the one that blocks most>.
+- **User issues:** <p0> P0 and <p1> P1; <u> have no reply, <a> auto-close within 7 days.
+- **Upstream:** <m> changes of the last 7 days AMD needs to follow (<f> CUDA-first features, <g> new CUDA-only gates, <d> new models).
+- **Model support:** <n> cells of the dashboard differ from <what `render` prints as `since`: the repository's table, with its day> (section 5); AMD has <a> cells supported and <b> in a pull request, NVIDIA <c> and <e>; <the difference that matters most to AMD, or none>.
+- **Start with:** <rank 1 task>, because <why>.
+
+## 1. CI on main
+
+<!-- ci.json "main": the latest run on main of each AMD workflow and every job failing in it. Class by
+     ci_triage.md §2 when the log or the history shows it, else "unclassified". A code regression names
+     the commit range between its last pass and its first failure. -->
+
+| Workflow | Latest run | Failing jobs |
+|---|---|---|
+| PR Test (AMD) | [<time>](<run URL>) `<sha>` | <n> |
+
+| Job | Failing since | Last passed | Failed tests / first error | Class | Fix PR |
+|---|---|---|---|---|---|
+| [<job>](<job URL>) | <time>, <n> runs | <time, or not in the last n runs> | | code regression / dependency bump / test bug / flaky / infrastructure / unclassified | none / [#<n>](<url>) |
+
+Failure Tracker clusters that main no longer shows: <list, or none>.
+
+## 2. User issues
+
+<!-- Open AMD user issues, prioritized with issue_triage.md §2 against the quarter's AMD roadmap issue;
+     within a priority, the nearest auto-close date first. P2 takes one line each. Fix PR: a linked PR
+     that fixes the issue, one that closes it (`closes` in issues.json) or whose title or description
+     says it fixes this issue; never one that only cites it, such as the change that caused it. -->
+
+### P0: <n>
+
+| Issue | Model / feature | Configuration | Fix PR | Replied | Auto-close |
+|---|---|---|---|---|---|
+| [#<n>](<url>) <title> | | default / cookbook | none / [#<pr>](<url>) | no / yes | <date> |
+
+### P1: <n>
+
+| Issue | Model / feature | Configuration | Fix PR | Replied | Auto-close |
+|---|---|---|---|---|---|
+
+### P2: <n>
+
+- [#<n>](<url>) <title>: <why P2>
+
+## 3. Upstream changes to bring to AMD
+
+<!-- upstream.json, and upstream_<name>.json for each repository in upstream_repos: what the repository's
+     main got in the last 7 days, whenever it was made (`range` in the JSON says from which commit
+     on). Per repository, the changes AMD needs to follow, at most 15 rows; count the rest. Each row
+     names its PR by number and title, the commit's subject without its "(#<n>)": a number alone tells
+     a reader nothing. -->
+
+### <framework>: <n> commits in the last 7 days
+
+| PR | Merged | Kind | What AMD needs | AMD counterpart | Effort |
+|---|---|---|---|---|---|
+| [#<n>](<url>) <title> | <date> | CUDA-first feature / new CUDA-only gate / new model | | | <agent hours> agent h / <GPU hours> GPU h |
+
+## 4. Suggested tasks
+
+<!-- The top 10 of task_queue.md, ranked with dispatch.md §6. -->
+
+| Rank | Task | Source | Type | Level | Priority | Effort |
+|---|---|---|---|---|---|---|
+| 1 | | | | L1 / L2 / L3 | | <agent hours> agent h / <GPU hours> GPU h |
+
+<details><summary>Task definitions: pass one to inferpilot.js as it is</summary>
+
+```json
+{"mode": "issue", "task": "https://github.com/sgl-project/sglang/issues/<n>", "stop_after": "Reproduce"}
+```
+
+</details>
+
+## 5. Model support dashboard
+
+<!-- inferpilot:model-support-dashboard -->
+<!-- Not written by hand. `python3 <inferpilot_dir>/scripts/model_support.py render --state
+     RUN_DIR/model_support.json --into RUN_DIR/scan_log.md` puts the dashboard here, in place of this
+     block: which sglang features each roadmap model supports on NVIDIA and on AMD
+     (knowledge/model_support.md), what differs from the repository's table, which every scan starts
+     from, with each platform's counts, and the tables. It prints `changed`, `since` and `counts` for
+     the Summary's line. A log without it is not shared (`scripts/scan_log.py check`, exit 7). -->
+<!-- /inferpilot:model-support-dashboard -->
+
+## Notes
+
+<!-- What this log could not see, and what to check before acting on it: a tracker days behind main,
+     a log that could not be read, a source that was left out. -->

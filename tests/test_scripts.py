@@ -29,7 +29,6 @@ import audit_platform_gates  # noqa: E402
 import baseline_cache  # noqa: E402
 import check_framework_skills  # noqa: E402
 import latest_image  # noqa: E402
-import daily_report  # noqa: E402
 import leak_scan  # noqa: E402
 import model_support  # noqa: E402
 import find_skill  # noqa: E402
@@ -39,13 +38,13 @@ import propose_knowledge  # noqa: E402
 import run_lock  # noqa: E402
 import scan_ci  # noqa: E402
 import scan_issues  # noqa: E402
+import scan_log  # noqa: E402
 import scan_upstream  # noqa: E402
-import share_daily_report  # noqa: E402
 import weekly_report  # noqa: E402
 
 
 def dashboard(store=None):
-    """The model support dashboard as a scan's daily report carries it: the repository's, written with no network.
+    """The model support dashboard as a scan's scan log carries it: the repository's, written with no network.
     It says when it was made, so no two of them are the same text."""
     dash, state = model_support.refresh(store or model_support.load_store(), github=False)
     return model_support.render(state, dash)
@@ -495,193 +494,22 @@ class WeeklyReportTest(unittest.TestCase):
         self.assertIn("down", err.getvalue())
 
 
-class DailyReportTest(unittest.TestCase):
-    """The scan's daily report: checked before it is shared, found again once shared. Read only."""
-
-    def issue(self, number, date, created="T01:00:00Z", marker=True, author="OWNER", login="maintainer"):
-        return {"number": number, "title": daily_report.title(date), "state": "open", "created_at": date + created,
-                "html_url": "https://github.com/At1a8/inferpilot/issues/%d" % number, "author_association": author,
-                "user": {"login": login}, "body": ("q\n" + daily_report.MARKER) if marker else "unrelated"}
-
-    def github(self, issues, permissions=None, denied=0, owner="Organization"):
-        """daily_report.get scripted: the repository's issues, a page of 100 at a time; whose it is (an
-        organization's, or a person's: "User"); and what an account may do there (admin, write, read, none) for
-        those GitHub answers for. `denied`: the HTTP status it gives a token that may not ask. What was asked for,
-        apart from the issues, is listed."""
-        asked = []
-
-        def get(path):
-            if "/issues?" in path:
-                page = int(path.rsplit("page=", 1)[1])
-                return issues[(page - 1) * 100:page * 100]
-            if "/collaborators/" not in path:
-                asked.append("whose")
-                return {"full_name": "At1a8/inferpilot", "owner": {"login": "At1a8", "type": owner}}
-            login = path.split("/collaborators/")[1].split("/")[0]
-            asked.append(login)
-            if denied or login not in (permissions or {}):
-                raise daily_report.urllib.error.HTTPError("https://api.github.com", denied or 404, "no", {}, None)
-            return {"permission": permissions[login], "user": {"login": login}}
-        return get, asked
-
-    def test_only_an_issue_of_an_account_that_can_write_is_a_report(self):
-        """Anyone can open an issue in a public repository, titled and marked like a report, of any date, and change
-        it afterwards. A scan goes on from the report it finds, and its model support dashboard is kept in the
-        reports alone: an issue of an account that cannot write to the repository is no report, whatever it says.
-        Who that is GitHub says: the owner; every collaborator of a repository a person owns; and in an
-        organization's, of its members and the collaborators those it has given the right, which is not every one."""
-        theirs = [self.issue(30, "2099-01-01", author="NONE", login="stranger"), self.issue(29, "2026-11-28", author="CONTRIBUTOR", login="helper"),
-                  self.issue(28, "2026-11-27", author="FIRST_TIME_CONTRIBUTOR", login="newcomer"),
-                  {k: v for k, v in self.issue(27, "2026-11-26").items() if k != "author_association"},
-                  self.issue(26, "2026-11-25", author="MEMBER", login="colleague"),       # of the organization, with no right here
-                  self.issue(25, "2026-11-24", author="COLLABORATOR", login="triager"),   # let in to triage
-                  self.issue(24, "2026-11-23", author="COLLABORATOR", login="reader"),
-                  {**self.issue(23, "2026-11-22", author="COLLABORATOR"), "user": None}]
-        may = {"colleague": "none", "triager": "read", "reader": "read", "committer": "write", "admin": "admin"}
-        self.assertEqual(sorted(daily_report.WRITERS), ["COLLABORATOR", "MEMBER", "OWNER"])
-        for author, login, counts in (("OWNER", "owner", True), ("MEMBER", "committer", True), ("COLLABORATOR", "admin", True),
-                                      ("COLLABORATOR", "committer", True), ("MEMBER", "unknown-to-github", False)):
-            get, asked = self.github(theirs + [self.issue(8, "2026-11-21", author=author, login=login), self.issue(7, "2026-11-20")], may)
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 8 if counts else 7, (author, login))
-            self.assertEqual(asked, ["whose", "colleague", "triager", "reader"] + ([] if author == "OWNER" else [login]),
-                             "whose repository it is, once; the owner is not asked about, a stranger neither, and each of the others once")
-        get, asked = self.github(theirs, may)
-        with mock.patch.object(daily_report, "get", get):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot"), {}, "none of them is a report")
-            self.assertEqual(daily_report.shared("At1a8/inferpilot"), [])
-        # Asked once for each account, however many issues it opened.
-        twice = [self.issue(9, "2026-11-22", author="MEMBER", login="committer"), self.issue(8, "2026-11-21", author="MEMBER", login="committer")]
-        get, asked = self.github(twice, may)
-        with mock.patch.object(daily_report, "get", get):
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [9, 8])
-        self.assertEqual(asked, ["whose", "committer"])
-        # A repository that a person owns has the owner and collaborators, who all can write: nobody is asked about,
-        # with whatever token, or with none.
-        mine = [self.issue(9, "2026-11-22", author="COLLABORATOR", login="triager"), self.issue(8, "2026-11-21", author="NONE", login="stranger"),
-                self.issue(7, "2026-11-20")]
-        for status in (0, 401, 403):
-            get, asked = self.github(mine, may, status, owner="User")
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose"]), status)
-        # (Only a collaborator is taken so: whatever else GitHub calls an account there is asked about.)
-        get, asked = self.github(mine + [self.issue(6, "2026-11-19", author="MEMBER", login="colleague")], may, owner="User")
-        with mock.patch.object(daily_report, "get", get):
-            self.assertEqual(([r["number"] for r in daily_report.shared("At1a8/inferpilot")], asked), ([9, 7], ["whose", "colleague"]))
-        # GitHub answers a token that can itself write there. Without one it does not say: the account is not known
-        # to write, its issue is no report, and that is said once. It stops nothing: whether a scan's report is then
-        # to be scanned again is the user's to judge.
-        for status in (401, 403):
-            get, asked = self.github(twice + [self.issue(5, "2026-11-19", author="COLLABORATOR", login="admin"), self.issue(4, "2026-11-18")], may, status)
-            with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()) as err:
-                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot")], [4], status)
-            self.assertEqual(err.getvalue().count("GitHub does not say what an account may do in At1a8/inferpilot (HTTP %d" % status), 1,
-                             "said once, for however many accounts")
-            self.assertIn("a member's or a collaborator's is not counted", err.getvalue())
-            get, asked = self.github(twice, may, status)
-            with mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
-                self.assertEqual((daily_report.main(["latest", "--repo", "At1a8/inferpilot"]), out.getvalue().strip()), (0, "{}"),
-                                 "the command answers: none that it can count")
-        # Whatever an account is called: what was asked about it is kept apart from what was asked about the
-        # repository, so that no account's name passes for an answer.
-        for login in ("status", "owner", "account", "said"):
-            named = [self.issue(9, "2026-11-22", author="MEMBER", login=login), self.issue(4, "2026-11-18")]
-            for status in (401, 403):
-                get, asked = self.github(named, may, status)
-                with mock.patch.object(daily_report, "get", get), redirect_stderr(io.StringIO()):
-                    self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, (login, status))
-            get, asked = self.github(named, {login: "read"})
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, login)
-            get, asked = self.github(named, {login: "write"})
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9, login)
-        # Only a plain yes is a yes.
-        for answer in ("write ", "WRITE", "maintain", 1, None):
-            get, asked = self.github(named, {named[0]["user"]["login"]: answer})
-            with mock.patch.object(daily_report, "get", get):
-                self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 4, answer)
-        # GitHub that does not answer at all is no answer: the reports cannot be read.
-        get, asked = self.github(twice, may, 502)
-        with mock.patch.object(daily_report, "get", get), self.assertRaises(daily_report.urllib.error.HTTPError):
-            daily_report.latest("At1a8/inferpilot")
-
-    def test_the_last_reports_shared_are_given_newest_first_each_as_a_file(self):
-        """The newest report is not always one a scan's dashboard can go on from: a scan whose Dispatch failed
-        shares none, but a human may share what it left. The reports before it are there to fall back on."""
-        def other(n, day):
-            return {"number": n, "title": "a pull request", "pull_request": {}, "body": daily_report.MARKER, "created_at": "2026-11-%02dT00:00:00Z" % day}
-
-        late = self.issue(120, "2026-11-20", created="T09:00:00Z")  # of the 20th, shared after the one of the 22nd
-        late["created_at"] = "2026-11-24T09:00:00Z"
-        issues = [late, self.issue(119, "2026-11-23")] + [other(1000 + k, 23) for k in range(98)] \
-            + [self.issue(8, "2026-11-22"), self.issue(7, "2026-11-21", author="NONE", login="stranger")]
-        get, asked = self.github(issues)
-        with mock.patch.object(daily_report, "get", get):
-            got = daily_report.shared("At1a8/inferpilot")
-            self.assertEqual([(r["date"], r["number"]) for r in got], [("2026-11-23", 119), ("2026-11-22", 8), ("2026-11-20", 120)],
-                             "every page, the latest date first")
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 2)], [119, 8])
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(daily_report, "get", get), redirect_stdout(io.StringIO()) as out:
-            rc = daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", str(Path(d, "shared")), "--limit", "2"])
-            listed = json.loads(out.getvalue())
-            self.assertEqual((rc, [(r["date"], Path(r["path"]).name, "body" in r) for r in listed]),
-                             (0, [("2026-11-23", "2026-11-23_119.md", False), ("2026-11-22", "2026-11-22_8.md", False)]))
-            self.assertEqual(sorted(f.name for f in Path(d, "shared").iterdir()), ["2026-11-22_8.md", "2026-11-23_119.md"])
-            self.assertEqual(Path(listed[0]["path"]).read_text(encoding="utf-8"), "q\n" + daily_report.MARKER)
-        with mock.patch.object(daily_report, "get", side_effect=OSError("down")), redirect_stdout(io.StringIO()) as out, \
-                redirect_stderr(io.StringIO()) as err:
-            self.assertEqual((daily_report.main(["shared", "--repo", "At1a8/inferpilot", "--out-dir", "/nowhere/at/all"]), out.getvalue()), (1, ""))
-            self.assertIn("down", err.getvalue())
-
-    def test_the_issues_are_read_as_far_as_a_report_among_the_last_can_be(self):
-        """The issues come newest first, a hundred at a time, and a repository has any number of them. An issue
-        opened before a day is no report of that day or of a later one: once the last reports asked for are found
-        and the issues go back beyond the day of the oldest of them, no issue further on can be among them."""
-        def other(n, day):
-            return {"number": n, "title": "an issue", "body": "", "created_at": "2026-%02d-%02dT00:00:00Z" % (10 + (day > 0), day or 31)}
-
-        calls = []
-
-        def paged(issues):
-            get, _asked = self.github(issues)
-            return lambda path: calls.append(path) or get(path)
-
-        # Two reports on the first page, then pages of other issues, all opened in November: for the last two reports
-        # the first page is enough only when it goes back beyond the day of the older one.
-        reports = [self.issue(9, "2026-11-25"), self.issue(8, "2026-11-24")]
-        issues = reports + [other(1000 + k, 24) for k in range(98)] + [other(2000 + k, 23) for k in range(100)] + [other(3000 + k, 0) for k in range(150)]
-        for limit, pages_read, numbers in ((2, 2, [9, 8]), (1, 1, [9]), (3, 4, [9, 8]), (0, 4, [9, 8])):  # (latest asks for one)
-            del calls[:]
-            with mock.patch.object(daily_report, "get", paged(issues)):
-                self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", limit)], numbers, limit)
-            self.assertEqual(len(calls), pages_read, "the last %d: %s" % (limit, calls))
-        # A report shared late, opened after newer ones and dated before them, is found on the way: the reading does
-        # not stop at the first page that holds a report of an older day.
-        late = self.issue(120, "2026-11-20")
-        late["created_at"] = "2026-11-26T09:00:00Z"
-        with mock.patch.object(daily_report, "get", paged([late] + [other(1000 + k, 25) for k in range(99)] + reports)):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot")["number"], 9)
-        # As many pages as it is given, and no more: what it found among them is the answer.
-        del calls[:]
-        with mock.patch.object(daily_report, "get", paged(issues)):
-            self.assertEqual([r["number"] for r in daily_report.shared("At1a8/inferpilot", 3, pages=2)], [9, 8])
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(daily_report.latest("At1a8/inferpilot", pages=1)["number"], 9)
+class ScanLogTest(unittest.TestCase):
+    """A scan's log: checked before it is shared. The check reads no network."""
 
     def test_repo_from_url(self):
         for url in ("https://github.com/At1a8/inferpilot.git", "git@github.com:At1a8/inferpilot.git", "https://github.com/At1a8/inferpilot"):
-            self.assertEqual(daily_report.repo_from_url(url), "At1a8/inferpilot")
-        self.assertEqual(daily_report.repo_from_url("https://gitlab.com/a/b.git"), "")
+            self.assertEqual(scan_log.repo_from_url(url), "At1a8/inferpilot")
+        self.assertEqual(scan_log.repo_from_url("https://gitlab.com/a/b.git"), "")
 
     def test_a_private_detail_stops_the_report(self):
         body = "| 1 | fix X | see rocm.docs.amd.com |\nlocal models `/data/models/some-model`\nhost gpu-node-7\nsee confluence"
-        self.assertEqual([l.split(":")[0] for l in daily_report.leaks(body, "gpu-node-7")], ["2", "3", "4"])
-        self.assertEqual(daily_report.leaks("| 1 | GLM crashes with --dcp-size 8 | #41299 |", "gpu-node-7"), [])
+        self.assertEqual([l.split(":")[0] for l in scan_log.leaks(body, "gpu-node-7")], ["2", "3", "4"])
+        self.assertEqual(scan_log.leaks("| 1 | GLM crashes with --dcp-size 8 | #41299 |", "gpu-node-7"), [])
 
     def test_a_sibling_machine_and_a_storage_root_stop_the_report(self):
         body = "ran on gpu-node-8\nweights in /models/x\nok"
-        self.assertEqual([l.split(":")[0] for l in daily_report.leaks(body, "gpu-node-7")], ["1", "2"])
+        self.assertEqual([l.split(":")[0] for l in scan_log.leaks(body, "gpu-node-7")], ["1", "2"])
 
     def test_a_pull_request_or_issue_by_its_number_alone_stops_the_report(self):
         body = "\n".join([
@@ -700,31 +528,30 @@ class DailyReportTest(unittest.TestCase):
             "| [#50620](https://github.com/sgl-project/sglang/pull/50620) :rocket: Fuse the draft softmax and sample | 2026-11-19 |",
             "2) #50124 [Perf] decode: Copy the top logprobs to the host once per step",
         ])
-        self.assertEqual([l.split(":")[0] for l in daily_report.untitled(body)], ["1", "3", "4", "8", "9", "10", "11", "12"])
+        self.assertEqual([l.split(":")[0] for l in scan_log.untitled(body)], ["1", "3", "4", "8", "9", "10", "11", "12"])
 
     def test_check_exit_codes(self):
-        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        template = (Path(__file__).resolve().parent.parent / "templates" / "scan_log.md").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as d:
             leaky, untitled, long, bare, filled = (Path(d) / n for n in ("leaky.md", "untitled.md", "long.md", "bare.md", "filled.md"))
-            leaky.write_text(daily_report.MARKER + "\nweights in /data/models/x\n" + dashboard())
-            untitled.write_text(daily_report.MARKER + "\n| [#48414](https://github.com/sgl-project/sglang/pull/48414) | 2026-11-16 |\n"
+            leaky.write_text("weights in /data/models/x\n" + dashboard())
+            untitled.write_text("| [#48414](https://github.com/sgl-project/sglang/pull/48414) | 2026-11-16 |\n"
                                 + dashboard())
-            long.write_text(daily_report.MARKER + "\n" + dashboard() + "\n" + "x" * (daily_report.ISSUE_LIMIT + 1))
+            long.write_text(dashboard() + "\n" + "x" * (scan_log.ISSUE_LIMIT + 1))
             bare.write_text(template)
             filled.write_text(model_support.BLOCK.sub(lambda m: dashboard(), template))
-            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(daily_report.main(["check", str(filled)]), 0,
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(scan_log.main(["check", str(filled)]), 0,
                                  "the template is public-safe and titled, and with its dashboard written in it may be shared")
-                self.assertEqual(daily_report.main(["check", str(leaky)]), 3)
-                self.assertEqual(daily_report.main(["check", str(untitled)]), 5)
-                self.assertEqual(daily_report.main(["check", str(bare)]), 7, "the template's block for the dashboard is not one")
-                self.assertEqual(daily_report.main(["check", str(long)]), 4)
-            self.assertIn('"marker": true', out.getvalue())
+                self.assertEqual(scan_log.main(["check", str(leaky)]), 3)
+                self.assertEqual(scan_log.main(["check", str(untitled)]), 5)
+                self.assertEqual(scan_log.main(["check", str(bare)]), 7, "the template's block for the dashboard is not one")
+                self.assertEqual(scan_log.main(["check", str(long)]), 4)
             self.assertIn("scripts/model_support.py render", err.getvalue(), "the report is told how to get its dashboard")
 
     def test_a_report_without_a_dashboard_that_reads_back_is_not_shared(self):
-        whole = daily_report.MARKER + "\n# InferPilot daily report 2026-11-30 — sglang main `6d7573d3bf`\n\n" + dashboard() + "\n"
-        self.assertEqual((daily_report.check(whole)["dashboard"], daily_report.verdict(daily_report.check(whole))), ("", 0))
+        whole = "# InferPilot scan log 2026-11-30 — sglang main `6d7573d3bf`\n\n" + dashboard() + "\n"
+        self.assertEqual((scan_log.check(whole)["dashboard"], scan_log.verdict(scan_log.check(whole))), ("", 0))
         row = next(line for line in whole.splitlines() if line.startswith("| ↳ AMD |"))
         cell = "[#44666](https://redirect.github.com/sgl-project/sglang/pull/44666)"
         for what, body in (("no dashboard", model_support.BLOCK.sub("", whole)),
@@ -733,36 +560,11 @@ class DailyReportTest(unittest.TestCase):
                            ("a cell rewritten in words", whole.replace(cell, "yes, since October", 1)),
                            ("the time it was read gone", whole.replace("pulls=2026-11-25T00:00:00Z ", ""))):
             with redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(daily_report.verdict(daily_report.check(body)), 7, what)
+                self.assertEqual(scan_log.verdict(scan_log.check(body)), 7, what)
             self.assertIn("model support dashboard", err.getvalue(), what)
         # what a reader may do to it: the words around the tables are not what the next scan reads
         reworded = whole.replace("Nothing is run for it.", "Nothing was run.")
-        self.assertEqual(daily_report.verdict(daily_report.check(reworded)), 0)
-
-    def test_latest_finds_the_newest_shared_report(self):
-        items = [self.issue(9, "2026-11-07", marker=False), {"number": 4, "title": "a PR", "pull_request": {}, "body": daily_report.MARKER},
-                 self.issue(8, "2026-11-06"), self.issue(6, "2026-11-05")]
-        with mock.patch.object(daily_report, "get", return_value=items):
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual((got["date"], got["number"], got["created_at"]), ("2026-11-06", 8, "2026-11-06T01:00:00Z"))
-        self.assertIsInstance(got["age_hours"], float)
-        now = daily_report.dt.datetime(2026, 11, 7, 0, 30, tzinfo=daily_report.dt.timezone.utc)
-        self.assertEqual(daily_report.age_hours("2026-11-06T01:00:00Z", now), 23.5)
-        with mock.patch.object(daily_report, "get", return_value=[]):
-            self.assertEqual(daily_report.latest("At1a8/inferpilot"), {})
-
-    def test_latest_reads_with_github_token_alone(self):
-        seen = []
-
-        def urlopen(req, timeout=0):
-            seen.append(req.get_header("Authorization"))
-            return io.BytesIO(b"[]")
-
-        with mock.patch.object(daily_report.urllib.request, "urlopen", urlopen):
-            for env in ({"GITHUB_TOKEN": "g", "GH_TOKEN": "h"}, {"GH_TOKEN": "h"}):
-                with mock.patch.dict(os.environ, env, clear=True):
-                    daily_report.latest("At1a8/inferpilot")
-        self.assertEqual(seen, ["Bearer g", None])
+        self.assertEqual(scan_log.verdict(scan_log.check(reworded)), 0)
 
     def test_a_root_this_machine_mounts_storage_on_is_local_whatever_its_name(self):
         with tempfile.TemporaryDirectory() as d:
@@ -770,10 +572,10 @@ class DailyReportTest(unittest.TestCase):
             mounts.write_text("overlay / overlay rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 /lustre ext4 rw 0 0\n"
                               "/dev/sdb1 /etc/hosts ext4 rw 0 0\n/dev/sdc1 /var xfs rw 0 0\nnfs:/v /gpfs/x nfs rw 0 0\n"
                               "/dev/sdd1 /fast\\040disk ext4 rw 0 0\n")
-            self.assertEqual(daily_report.mounted_roots(str(mounts)), ("fast disk", "gpfs", "lustre"),
+            self.assertEqual(scan_log.mounted_roots(str(mounts)), ("fast disk", "gpfs", "lustre"),
                              "the kernel's \\040 read as the space it stands for; not the system's own: /etc, /proc, /var")
-            self.assertEqual(daily_report.mounted_roots(str(Path(d) / "none")), ())
-        local = daily_report.local_paths(("lustre", "fast disk"))
+            self.assertEqual(scan_log.mounted_roots(str(Path(d) / "none")), ())
+        local = scan_log.local_paths(("lustre", "fast disk"))
         for line in ("weights in /lustre/models/x", "weights in /" + "srv/models/x", "weights in /fast disk/x", "model_path=/lustre",
                      "model_path=/" + "data"):
             self.assertTrue(local.search(line), line)
@@ -782,167 +584,14 @@ class DailyReportTest(unittest.TestCase):
 
     def test_a_secret_stops_the_report_and_is_listed_redacted(self):
         token = "ghp_" + "A1b2" * 9
-        found = daily_report.leaks("ok\nCI said: export GITHUB_TOKEN=%s for the job\n" % token)
+        found = scan_log.leaks("ok\nCI said: export GITHUB_TOKEN=%s for the job\n" % token)
         self.assertEqual(len(found), 1)
         self.assertTrue(found[0].startswith("2: ") and "<secret>" in found[0] and token not in found[0], found[0])
-        self.assertEqual(daily_report.verdict(daily_report.check("a key %s here\n" % token)), 3)
-
-    def test_latest_pages_until_a_report_and_takes_the_latest_date(self):
-        prs = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": daily_report.MARKER} for k in range(100)]
-        late = self.issue(8, "2026-11-22", created="T09:00:00Z")
-        newest = self.issue(7, "2026-11-23", created="T01:00:00Z")
-        with mock.patch.object(daily_report, "get", side_effect=[prs, [late, newest]]) as get:
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual(get.call_count, 2, "a page of pull requests alone holds no report: the next page is read")
-        self.assertEqual((got["date"], got["number"]), ("2026-11-23", 7), "the latest date, though the older report was shared later")
-        # Nor is the first page that holds a report the last word. The issues come in the order they were opened
-        # in: a report of the 20th shared late sits before the one of the 22nd, a page further on.
-        fill = [{"number": 100 + k, "title": "a PR", "pull_request": {}, "body": "", "created_at": "2026-11-24T00:00:00Z"} for k in range(99)]
-        stale = {**self.issue(120, "2026-11-20"), "created_at": "2026-11-24T09:00:00Z"}
-        with mock.patch.object(daily_report, "get", side_effect=[[stale] + fill, [newest, late]]) as get:
-            got = daily_report.latest("At1a8/inferpilot")
-        self.assertEqual((get.call_count, got["number"], got["date"]), (2, 7, "2026-11-23"))
-        # (An issue that does not say when it was opened is none to stop at: the reading goes on.)
-        undated = [{k: v for k, v in f.items() if k != "created_at"} for f in fill]
-        with mock.patch.object(daily_report, "get", side_effect=[[stale] + undated, [newest, late]]) as get:
-            self.assertEqual((daily_report.latest("At1a8/inferpilot")["number"], get.call_count), (7, 2))
+        self.assertEqual(scan_log.verdict(scan_log.check("a key %s here\n" % token)), 3)
 
     def test_it_never_writes(self):
-        src = (Path(__file__).resolve().parent.parent / "scripts" / "daily_report.py").read_text()
+        src = (Path(__file__).resolve().parent.parent / "scripts" / "scan_log.py").read_text()
         self.assertNotRegex(src, r"method=|\"POST\"|\"PATCH\"|\"PUT\"|\"DELETE\"")
-
-
-class ShareDailyReportTest(unittest.TestCase):
-    """The daily report as an issue in InferPilot's repository, with GITHUB_TOKEN; GitHub is mocked."""
-
-    REPORT = (daily_report.MARKER + "\n# InferPilot daily report 2026-11-23 — sglang main `2be81e0ddc`\n\n"
-              "| [#48414](https://github.com/sgl-project/sglang/pull/48414) [Feat] kimi_k3: Merge the Day-0 branch | 2026-11-16 |\n\n"
-              "## 5. Model support dashboard\n\n" + dashboard() + "\n")
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.report = Path(tmp.name) / "daily_report.md"
-
-    def share(self, body=None, token="t", shared=None, post=None, flags=(), after=None, writer=True):
-        """after: what the repository's issues show when they are read again after a post GitHub did not answer.
-        writer: whether the token's account can write to the repository, or what asking GitHub raises."""
-        self.report.write_text(self.REPORT if body is None else body)
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
-        if token:
-            env["GITHUB_TOKEN"] = token
-        posted = []
-
-        def fake_post(repo, title, text, tok):
-            posted.append((repo, title, text, tok))
-            if isinstance(post, Exception):
-                raise post
-            return {"number": 7, "html_url": "https://github.com/At1a8/inferpilot/issues/7"}
-
-        self.lookups = mock.MagicMock(side_effect=[shared or {}] + ([] if after is None else [after]))
-        self.asked = mock.MagicMock(side_effect=[writer] if isinstance(writer, Exception) else None, return_value=writer)
-        with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out, \
-                redirect_stderr(io.StringIO()) as err, mock.patch.object(daily_report, "latest", self.lookups), \
-                mock.patch.object(share_daily_report, "can_write", self.asked), \
-                mock.patch.object(share_daily_report, "post", side_effect=fake_post):
-            rc = share_daily_report.main([str(self.report), "--repo", "At1a8/inferpilot", *flags])
-        return rc, out.getvalue(), err.getvalue(), posted
-
-    def test_an_account_that_cannot_write_to_the_repository_opens_no_issue(self):
-        """GitHub lets any account open an issue in a public repository. The next scan takes an issue for a report
-        only when its account can write there, and so does this script when it looks for the day's report: an
-        issue of another account would be opened again by every scan of the day, and after a post GitHub did not
-        answer. Nothing is opened, and the report stays a file for someone who can."""
-        rc, out, err, posted = self.share(writer=False)
-        self.assertEqual((rc, out, posted), (2, "", []))
-        self.assertIn("not shared; the account of GITHUB_TOKEN cannot write to At1a8/inferpilot, and only an issue of an account "
-                      "that can is a report to the next scan (README step 1). Have someone who can share it by hand", err)
-        self.asked.assert_called_once_with("At1a8/inferpilot")
-        # Not asked where nothing is opened: without a token, for a dry run, for a report that is shared already.
-        day = {"date": "2026-11-23", "number": 7, "url": "https://github.com/At1a8/inferpilot/issues/7", "body": self.REPORT}
-        for kwargs in ({"token": ""}, {"flags": ["--dry-run"]}, {"shared": day}):
-            self.share(writer=False, **kwargs)
-            self.asked.assert_not_called()
-        # GitHub cannot be asked: nothing is opened either, and a token it refuses is a token that cannot share.
-        down = share_daily_report.urllib.error.URLError("timed out")
-        denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 401, "Bad credentials", {}, None)
-        for writer, code in ((down, 1), (denied, 2)):
-            rc, out, err, posted = self.share(writer=writer)
-            self.assertEqual((rc, out, posted), (code, "", []), writer)
-            self.assertIn("cannot read At1a8/inferpilot with GITHUB_TOKEN", err)
-
-    def test_whether_an_account_can_write_is_what_github_says_of_the_repository(self):
-        for answer, can in (({"permissions": {"push": True, "pull": True}}, True), ({"permissions": {"push": False, "pull": True}}, False),
-                            ({"permissions": {"triage": True}}, False), ({}, False), ({"permissions": None}, False)):
-            with mock.patch.object(daily_report, "get", return_value=answer) as get:
-                self.assertIs(share_daily_report.can_write("At1a8/inferpilot"), can, answer)
-            get.assert_called_once_with("/repos/At1a8/inferpilot")
-
-    def test_what_is_checked_is_what_is_posted(self):
-        checked = []
-        check = daily_report.check
-        with mock.patch.object(daily_report, "check", side_effect=lambda body, host="": checked.append(body) or check(body, host)):
-            rc, out, err, posted = self.share()
-        self.assertEqual((rc, checked), (0, [posted[0][2]]), "the body read once is the one checked and the one posted")
-        self.assertEqual(posted[0][3], "t", "posted with GITHUB_TOKEN")
-
-    def test_a_post_github_did_not_answer_is_looked_up_before_anything_else(self):
-        timeout = share_daily_report.urllib.error.URLError("timed out")
-        day = {"date": "2026-11-23", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9"}
-        rc, out, err, posted = self.share(post=timeout, after=day)
-        self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"]), (0, "created", day["url"]), "opened all the same")
-        rc, out, err, posted = self.share(post=timeout, after={})
-        self.assertEqual((rc, out), (1, ""))
-        self.assertIn("share it by hand", err)
-        rc, out, err, posted = self.share(post=timeout, after=share_daily_report.urllib.error.URLError("down"))
-        self.assertEqual((rc, out), (6, ""), "cannot tell")
-        self.assertIn("before sharing it by hand", err)
-        truncated = share_daily_report.http.client.IncompleteRead(b"{")
-        self.assertEqual(self.share(post=truncated, after=day)[0], 0, "a truncated answer is no answer either")
-        self.assertEqual(self.share(post=timeout, after=truncated)[0], 6, "nor one read back truncated")
-        self.assertEqual(self.share(shared=truncated)[0::3], (1, []), "the first lookup cut short posts nothing")
-        bad_gateway = share_daily_report.urllib.error.HTTPError("https://api.github.com", 502, "Bad Gateway", {}, None)
-        self.assertEqual(self.share(post=bad_gateway, after=day)[0], 0, "a 5xx is no answer either")
-        invalid = share_daily_report.urllib.error.HTTPError("https://api.github.com", 422, "Unprocessable", {}, None)
-        self.assertEqual((self.share(post=invalid)[0], self.lookups.call_count), (1, 1), "a 4xx is GitHub's answer: no second look")
-
-    def test_a_checked_report_becomes_the_days_issue(self):
-        rc, out, err, posted = self.share()
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["url"], "https://github.com/At1a8/inferpilot/issues/7")
-        self.assertEqual(posted, [("At1a8/inferpilot", "InferPilot daily report 2026-11-23", self.REPORT, "t")],
-                         "titled as daily_report.py latest reads it back, the whole file as the body")
-
-    def test_that_days_report_shared_already_is_not_posted_again_with_or_without_a_token(self):
-        day = {"date": "2026-11-23", "number": 5, "url": "https://github.com/At1a8/inferpilot/issues/5"}
-        for token in ("t", ""):
-            rc, out, err, posted = self.share(token=token, shared=day)
-            self.assertEqual((rc, json.loads(out)["action"], json.loads(out)["url"], posted), (0, "exists", day["url"], []), err)
-        rc, out, err, posted = self.share(shared={**day, "date": "2026-11-22"})
-        self.assertEqual((rc, len(posted)), (0, 1), "the day before's report does not stop today's")
-
-    def test_a_report_older_than_the_latest_shared_is_not_posted(self):
-        newer = {"date": "2026-11-24", "number": 9, "url": "https://github.com/At1a8/inferpilot/issues/9"}
-        rc, out, err, posted = self.share(shared=newer)
-        self.assertEqual((rc, out, posted), (1, "", []))
-        self.assertIn("newer than this one of 2026-11-23", err)
-
-    def test_nothing_is_posted_without_a_token_or_a_clean_report(self):
-        self.assertEqual(self.share(token="")[0::3], (2, []))
-        self.assertEqual(self.share(body=self.REPORT + "weights in /data/models/x\n")[0::3], (3, []))
-        self.assertEqual(self.share(body=self.REPORT + "| [#46784](https://github.com/sgl-project/sglang/pull/46784) | x |\n")[0::3], (5, []))
-        self.assertEqual(self.share(body=model_support.BLOCK.sub("", self.REPORT))[0::3], (7, []), "no model support dashboard")
-        self.assertEqual(self.share(body=self.REPORT.replace(daily_report.MARKER, ""))[0::3], (1, []), "no marker")
-        self.assertEqual(self.share(body=self.REPORT.replace("# InferPilot daily report 2026-11-23", "# Report"))[0::3], (1, []))
-        rc, out, err, posted = self.share(flags=["--dry-run"])
-        self.assertEqual((rc, json.loads(out)["title"], posted), (0, "InferPilot daily report 2026-11-23", []))
-
-    def test_a_token_that_cannot_open_issues_is_named(self):
-        denied = share_daily_report.urllib.error.HTTPError("https://api.github.com", 403, "Forbidden", {}, None)
-        rc, out, err, posted = self.share(post=denied)
-        self.assertEqual((rc, out, self.lookups.call_count), (2, "", 1))
-        self.assertIn("GITHUB_TOKEN cannot open issues", err)
-        self.assertIn("share it by hand", err)
 
 
 class ModelSupportTest(unittest.TestCase):
@@ -1252,7 +901,7 @@ class ModelSupportTest(unittest.TestCase):
         # The previous report's: its cells, and the time and commits it was read at.
         earlier, s = model_support.start(self.tiny(kimi_amd_pd="open #20", glm_amd_pd="draft #30"))
         earlier.as_of = {"pulls": "2026-11-29T06:00:00Z", "commits": {"o/fw": "c" * 40}}
-        report = "# InferPilot daily report 2026-11-29\n\n" + model_support.render(s, earlier)
+        report = "# InferPilot scan log 2026-11-29\n\n" + model_support.render(s, earlier)
         dash, state = model_support.start(store, report)
         self.assertEqual((state["base_from"], self.text(dash, "kimi_amd_pd"), self.text(dash, "glm_amd_pd")),
                          ("the previous report", "open #20", "draft #30"))
@@ -1576,7 +1225,7 @@ class ModelSupportTest(unittest.TestCase):
         self.assertIn("#50 is merged on GitHub", got["notes"][0])
         self.assertEqual(model_support.skip_leads(state, ["L2"], "a follow-up fix"), ["L3"])
         self.assertEqual(state["leads"][1]["decided"], "skipped: a follow-up fix")
-        # The reason goes into the daily report as it is, and an issue has a length: a cell is not set without one,
+        # The reason goes into the scan log as it is, and an issue has a length: a cell is not set without one,
         # nor with one that is longer than a line of the report's table.
         for bad in (dict(model="GLM-6"), dict(platform="Intel"), dict(feature="DCP"), dict(text="maybe"), dict(leads=["L9"]),
                     dict(why=" \n"), dict(why="w" * (model_support.WHY_MAX + 1))):
@@ -2025,7 +1674,7 @@ class ModelSupportTest(unittest.TestCase):
         # Through the files, as a scan does it: refresh writes the scan's dashboard, set and render read it again.
         with tempfile.TemporaryDirectory() as d:
             for name, text in (("store.json", json.dumps(self.TINY)), ("previous.md", report),
-                               ("daily_report.md", "# InferPilot daily report\n\n## 5. Model support dashboard\n\n## Notes\n")):
+                               ("scan_log.md", "# InferPilot scan log\n\n## 5. Model support dashboard\n\n## Notes\n")):
                 Path(d, name).write_text(text, encoding="utf-8")
             scan = str(Path(d, "model_support.json"))
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
@@ -2033,8 +1682,8 @@ class ModelSupportTest(unittest.TestCase):
                                                      "--previous", str(Path(d, "previous.md"))]), 0, err.getvalue())
                 self.assertEqual(model_support.main(["set", "--state", scan, "--model", "glm", "--platform", "amd", "--feature", "pd", "--cell", "",
                                                      "--why", "nothing found", "--no-github"]), 0, err.getvalue())
-                self.assertEqual(model_support.main(["render", "--state", scan, "--into", str(Path(d, "daily_report.md"))]), 0, err.getvalue())
-            written = Path(d, "daily_report.md").read_text(encoding="utf-8")
+                self.assertEqual(model_support.main(["render", "--state", scan, "--into", str(Path(d, "scan_log.md"))]), 0, err.getvalue())
+            written = Path(d, "scan_log.md").read_text(encoding="utf-8")
             self.assertIn("<!-- leads: grown:2026-11-25T00:00:00Z@%s=" % ("a" * 40), written, "the cells that stay to read are in the report")
             self.assertEqual(len(model_support.start(self.tiny(), written)[1]["grown"]["keys"]), 8)
         # A shallow checkout that has the report's commit and not the table's older one has not read them whole.
@@ -2290,12 +1939,12 @@ class ModelSupportTest(unittest.TestCase):
         earlier.as_of = {"pulls": "2026-11-28T06:00:00Z", "commits": {"o/fw": "c" * 40}}
         s["leads"] = [{"id": "L1", "kind": "opened", "ref": "#70", "as": "open #70", "title": "t", "date": "", "url": "",
                        "cells": [{"model": "glm", "platform": "amd", "feature": "sp", "cell": "✗"}]}]
-        good = "# InferPilot daily report 2026-11-28\n\n" + model_support.render(s, earlier)
-        partial = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        good = "# InferPilot scan log 2026-11-28\n\n" + model_support.render(s, earlier)
+        partial = (Path(__file__).resolve().parent.parent / "templates" / "scan_log.md").read_text(encoding="utf-8")
         before = "# a report from before the dashboard\n"
         older_d, s_older = model_support.start(self.tiny(kimi_amd_pd="closed #20"))
         older_d.as_of = {"pulls": "2026-11-26T06:00:00Z", "commits": {"o/fw": "c" * 40}}
-        older = "# InferPilot daily report 2026-11-26\n\n" + model_support.render(s_older, older_d)
+        older = "# InferPilot scan log 2026-11-26\n\n" + model_support.render(s_older, older_d)
         to_come = good.replace("pulls=2026-11-28T06:00:00Z", "pulls=2099-01-01T00:00:00Z")
         self.assertNotEqual(to_come, good)
         for reports, started, cell, notes in (
@@ -2470,9 +2119,9 @@ class ModelSupportTest(unittest.TestCase):
         self.assertLessEqual(len(model_support.render(s, big)), model_support.BLOCK_MAX)
 
     def test_the_commands(self):
-        template = (Path(__file__).resolve().parent.parent / "templates" / "daily_report.md").read_text(encoding="utf-8")
+        template = (Path(__file__).resolve().parent.parent / "templates" / "scan_log.md").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as d:
-            store, state, report = (str(Path(d, n)) for n in ("store.json", "model_support.json", "daily_report.md"))
+            store, state, report = (str(Path(d, n)) for n in ("store.json", "model_support.json", "scan_log.md"))
             Path(store).write_text(json.dumps(self.TINY), encoding="utf-8")
             Path(report).write_text(template, encoding="utf-8")
 
@@ -2524,7 +2173,7 @@ class ModelSupportTest(unittest.TestCase):
                 self.assertEqual(Path(report).read_text(encoding="utf-8"), want)
                 self.assertEqual(run("check", report, "--store", store)[0], 0)
             # The repository's file is edited by hand only, and save writes it again as it is kept. No scan writes it:
-            # the dashboard is kept in the daily reports, so save takes no scan's dashboard.
+            # the dashboard is kept in the scan logs, so save takes no scan's dashboard.
             self.assertEqual(run("save", "--store", store)[0], 0)
             self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
             with self.assertRaises(SystemExit, msg="a scan's dashboard is not written to the repository's file"):
@@ -2552,7 +2201,7 @@ class ModelSupportTest(unittest.TestCase):
 
     def test_the_section_is_public_and_takes_what_the_report_leaves_it(self):
         block = dashboard()
-        self.assertEqual((daily_report.leaks(block), daily_report.untitled(block)), ([], []))
+        self.assertEqual((scan_log.leaks(block), scan_log.untitled(block)), ([], []))
         self.assertLess(len(block), 17000, "the template and the dispatcher give the dashboard about 15,000 characters of the issue")
         self.assertNotIn("https://github.com/", block,
                          "a plain link adds a mention to each pull request it names, upstream, in every report: the dashboard's go "
@@ -3744,11 +3393,11 @@ class ProposeKnowledgeTest(unittest.TestCase):
         self.body.write_text("KI-001: weights in /fastvault/private-model, dcp 8\n")
         # the machine the run is on mounts storage on /fastvault
         with mock.patch.object(propose_knowledge, "mounted_roots", return_value=("fastvault",)), \
-                mock.patch.object(daily_report, "LOCAL", daily_report.local_paths(("fastvault",))):
+                mock.patch.object(scan_log, "LOCAL", scan_log.local_paths(("fastvault",))):
             self.assertEqual(self.propose(token="")[0], 3, "the description names a path of the machine")
         self.assertIn('\nmounts ["fastvault"]\n', "\n" + saved.read_text(), "the clean change is kept, with what is local there")
         # the machine it is proposed from does not
-        self.assertEqual(daily_report.leaks(self.body.read_text()), [], "the test meant a path that is not local here")
+        self.assertEqual(scan_log.leaks(self.body.read_text()), [], "the test meant a path that is not local here")
         rc, _, err = self.propose(api=self.github([]), extra=["--patch", str(saved)])
         self.assertEqual(rc, 3, err)
         self.assertIn("/fastvault/private-model", err)

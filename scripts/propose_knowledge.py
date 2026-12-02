@@ -11,7 +11,7 @@ the pull request targets main and a human merges it. Once it is open, those file
 checkout, so later runs read knowledge/ as merged, not as proposed; a re-run updates the same branch
 and pull request. It pushes with GITHUB_TOKEN, the token every GitHub script of InferPilot uses, which needs
 Contents and Pull requests: read and write on this repository (README step 1). The repository is public: added lines or a body that name a
-local path, this machine or an internal site stop it, as in scripts/daily_report.py. Without the token,
+local path, this machine or an internal site stop it, as in scripts/scan_log.py. Without the token,
 or on any failure, the changes stay where they are. Standard library and git only.
 
 Once the lines it adds and the paths it touches name nothing local, the patch is also written to
@@ -48,7 +48,7 @@ import urllib.request
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from daily_report import default_repo, leaks, local_paths, mounted_roots, this_host  # noqa: E402
+from scan_log import default_repo, leaks, local_paths, mounted_roots, this_host  # noqa: E402
 
 INFERPILOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKER = "<!-- inferpilot:knowledge -->"

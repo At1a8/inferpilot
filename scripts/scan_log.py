@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Check a scan's log before it is shared. It reads no network and posts nothing: the log goes to InferPilot's
+repository as an issue through scripts/share_scan_log.py, or by a human's hand.
+
+    python3 scripts/scan_log.py check RUN_DIR/scan_log.md   # public-safe, titled and short enough?
+
+check: exit 3 when a line holds a secret (a token or key by its form) or names a local path (under one of the usual
+roots or one this machine mounts storage on, or the root itself), this machine or a sibling, or the company's network
+(the lines are listed, a secret redacted), exit 5 when a table row or list item names a pull request or issue by its
+number alone, without its title (the lines are listed), exit 7 when the log has no model support dashboard that
+reads back whole (scripts/model_support.py render writes it), exit 4 when the body is longer than a GitHub issue
+allows. Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import model_support  # noqa: E402
+
+ISSUE_LIMIT = 65536  # characters GitHub accepts in an issue body
+# The system's own top-level directories, whatever is mounted on them (a host's /var, a container's /etc/hosts).
+SYSTEM_ROOTS = {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32", "media", "proc", "run", "sbin", "snap",
+                "sys", "usr", "var"}
+
+
+def mounted_roots(mounts: str = "/proc/self/mounts") -> tuple:
+    """The top-level directories storage is mounted on here (/kmd2, /nfs_shared1, ...), whatever their names."""
+    try:
+        with open(mounts, encoding="utf-8") as f:
+            points = [fields[1] for fields in (line.split() for line in f) if len(fields) > 1]
+    except OSError:
+        return ()
+    # The kernel writes a space, a tab or a backslash in a mount point as an octal escape (/fast\040disk).
+    points = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), p) for p in points]
+    return tuple(sorted({p.split("/")[1] for p in points if p.startswith("/")} - SYSTEM_ROOTS - {""}))
+
+
+def local_paths(roots: tuple = ()) -> re.Pattern:
+    """Paths under a local root, or the root itself: the usual names, and the roots given (those this machine
+    mounts storage on)."""
+    return re.compile(r"(?<![\w.-])/(?:data\d*|mnt|home|root|workspace|sgl-workspace|apps|shared|nfs\w*|kmd\d*|scratch"
+                      r"|raid\w*|work|export|models|opt|tmp|srv%s)(?:/|(?![\w-]))|confluence|jira\."
+                      % "".join("|" + re.escape(r) for r in roots), re.I)
+
+
+LOCAL = local_paths(mounted_roots())
+# The company's network, which tests/test_hygiene.py keeps out of this repository with the same patterns: a
+# host of amd.com that is not public, an internal site, a private network address.
+AMD_HOST = re.compile(r"\b[a-z0-9][a-z0-9.-]*\.amd\.com\b", re.I)
+# Public, or named on purpose: the LLM gateway Claude Code runs on.
+PUBLIC_AMD = {"www.amd.com", "rocm.docs.amd.com", "rocm.blogs.amd.com", "instinct.docs.amd.com", "llm-api.amd.com"}
+INTERNAL_SITE = re.compile(r"\b(?:confluence|jira)\.[a-z0-9-]+\.[a-z]|\b[a-z0-9-]+\.(?:atlassian\.net|sharepoint\.com)\b"
+                           # a host under .internal, in lower case; not an import (from google.protobuf.internal import x),
+                           # self.unique_id.internal or grpc.StatusCode.INTERNAL
+                           r"|(?<![\w.])(?<!from )(?<!import )(?-i:(?:[a-z0-9-]+\.)+internal)\b", re.I)
+PRIVATE_IP = re.compile(r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?!\d|\.\d)")
+# A secret by its form, or a variable given one, which tests/test_hygiene.py keeps out of this repository too.
+SECRET = re.compile(r"ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gh[ousr]_[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_-]{16,}"
+                    r"|\bsk-[A-Za-z0-9_-]{32,}|AKIA[0-9A-Z]{16}|\bhf_[A-Za-z0-9]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+                    r"|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}"
+                    # the gateway's key as its header carries it
+                    r"|Ocp-Apim-Subscription-Key[\"']?\s*[:=]\s*[\"']?[0-9a-fA-F]{32}"
+                    # a variable that holds a key, given a value rather than <your key> or $ANOTHER
+                    r"|\b(?:LLM_GATEWAY_KEY|JUDGE_KEY|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CURSOR_API_KEY"
+                    r"|OPENAI_API_KEY|HF_TOKEN|GH_TOKEN|GITHUB_TOKEN|INFERPILOT_REPO_TOKEN)[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9_\-./+]{16,}")
+# A row or item the template opens with [#<n>](<url>) <title>, written without the title: at any indentation and
+# after any list marker, the link (or a bare #<n>) is followed only by the end of its cell or item, *new*, or a
+# colon before a space or the end (a title may open with :rocket:).
+UNTITLED = re.compile(r"^[ \t]*(?:\|\s*|(?:[-*+]|\d+[.)])\s+)(?:\[#\d+\]\([^)\s]*\)|#\d+)\s*(?:\*new\*\s*)?(?:\||:(?:\s|$)|$)")
+
+
+def repo_from_url(url: str) -> str:
+    """owner/name of a GitHub remote URL (https or ssh), '' for anything else."""
+    m = re.match(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$", url.strip())
+    return m.group(1) if m else ""
+
+
+def default_repo() -> str:
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        url = subprocess.run(["git", "-C", here, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+    return repo_from_url(url)
+
+
+def this_host() -> str:
+    """This machine's name without its domain: a mention of the full name holds it too."""
+    return socket.gethostname().split(".")[0]
+
+
+@functools.lru_cache(maxsize=None)
+def machine_names(host: str):
+    """This machine's name, and the stem its cluster's siblings share (node-m01-13: node-m01-12 too)."""
+    stem = host
+    while re.search(r"[-_.][a-z]?\d+$", stem, re.I):
+        stem = re.sub(r"[-_.][a-z]?\d+$", "", stem, flags=re.I)
+    if stem != host and len(stem) >= 8:
+        return re.compile(r"(?<![a-z0-9-])%s(?:[-_.][a-z]?\d+)*(?![a-z0-9-])" % re.escape(stem), re.I)
+    return re.compile(r"(?<![a-z0-9-])%s(?![a-z0-9-])" % re.escape(host), re.I)
+
+
+def machine(line: str, host: str) -> bool:
+    """Whether a line names this machine (inside a word too) or a sibling in its cluster."""
+    return bool(host) and (host.lower() in line.lower() or bool(machine_names(host).search(line)))
+
+
+def network(line: str) -> bool:
+    """Whether a line names the company's network: an internal site or host, a private address."""
+    return bool(INTERNAL_SITE.search(line) or PRIVATE_IP.search(line)
+                or any(m.group(0).lower() not in PUBLIC_AMD for m in AMD_HOST.finditer(line)))
+
+
+def leaks(body: str, host: str = "", local: re.Pattern | None = None) -> list:
+    """Lines that would make something private public: a secret, local paths, this machine or a sibling, the
+    company's network. A secret is listed redacted, so that the listing does not spread it. `local`: the paths
+    that are local on the machine a text comes from (local_paths of its roots), when that is not this one."""
+    out = []
+    for n, line in enumerate(body.splitlines(), 1):
+        if SECRET.search(line) or (local or LOCAL).search(line) or network(line) or machine(line, host):
+            out.append("%d: %s" % (n, SECRET.sub("<secret>", line).strip()[:160]))
+    return out
+
+
+def untitled(body: str) -> list:
+    """Lines that name a pull request or issue by its number alone where the template gives its title too."""
+    return ["%d: %s" % (n, line.strip()[:160]) for n, line in enumerate(body.splitlines(), 1) if UNTITLED.match(line)]
+
+
+def check(body: str, host: str = "") -> dict:
+    """What stands between a scan log and its sharing; `dashboard` says why its model support dashboard does not
+    read back, '' when it does."""
+    return {"leaks": leaks(body, host), "untitled": untitled(body), "dashboard": model_support.problem(body),
+            "chars": len(body), "limit": ISSUE_LIMIT}
+
+
+def verdict(r: dict) -> int:
+    """check's exit code for what check() found, 0 when the log may be shared; the findings go to stderr."""
+    if r["leaks"]:
+        print("scan_log: not public-safe; it holds a secret or names something local or internal:\n  "
+              + "\n  ".join(r["leaks"]), file=sys.stderr)
+        return 3
+    if r["untitled"]:
+        print("scan_log: these name a pull request or issue by its number alone; write each as [#<n>](<url>) <title>:\n  "
+              + "\n  ".join(r["untitled"]), file=sys.stderr)
+        return 5
+    if r["dashboard"]:
+        print("scan_log: %s; every scan log carries it: write it into the log with scripts/model_support.py render "
+              "--state <the scan's model_support.json> --into <the log> (refresh --out makes that file where the scan "
+              "left none)" % r["dashboard"], file=sys.stderr)
+        return 7
+    if r["chars"] > ISSUE_LIMIT:
+        print("scan_log: %d characters, more than an issue's %d; shorten it" % (r["chars"], ISSUE_LIMIT), file=sys.stderr)
+        return 4
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Check a scan's log before it is shared. It reads no network and posts nothing.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check", help="is the log public-safe, every pull request and issue titled, its model support "
+                                     "dashboard there, short enough for an issue?")
+    c.add_argument("file")
+    a = ap.parse_args(argv)
+    r = check(open(a.file, encoding="utf-8").read(), this_host())
+    print(json.dumps(r, indent=1))
+    return verdict(r)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
