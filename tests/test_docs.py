@@ -291,6 +291,7 @@ class CiExistingFixTest(unittest.TestCase):
                 # the word decides when it names a pull request or says none, and one of the two only
                 ("const none = said.some((w) => /^\"?none\"?$/i.test(w));", "the word none is not read as the user's refusal"),
                 ("const worded = none ? !byUser.length : byUser.length > 0;", "an answer that names nothing is taken for none"),
+                ("const decided = worded && !unplaced.length;", "a word that could not be placed decides"),
                 # a word that names its repository is not held against a pull request the triage gave by its number alone
                 ("const unplaced = byUser.filter((ref) => ref.lastIndexOf('#') > 0 && !usable.some((p) => samePr(ref, p))\n"
                  "    && usable.some((p) => !p.repo && p.pr === numberOf(ref)));",
@@ -580,7 +581,8 @@ class ExistingFixFailsTest(unittest.TestCase):
                 ("    const wantsTime = v.all_pass !== true && Number(v.needs_min) > 0 && !(v.failures || []).some((f) => f.blocking !== false);\n"
                  "    if (wantsTime && (leftOn || unconfirmed)) {", "a round held for what it left is investigated as a failure, or passes on "
                                                                     "failures that do not block with gates it never ran"),
-                # a pass that is refused is asked whether it cleaned up: no script for a model with no text answers, no comparison, no score
+                ("    if (!passedRound) await refused();", "a failed round is not asked whether it cleaned up"),
+                # a pass that is refused is asked the same: no script for a model with no text answers, no comparison, no score
                 ("    if (C.server_code_changed && outputsLacking()) {\n      await refused();", "a refused pass is taken for a round that cleaned up"),
                 ("      && (comparisonFailed || !(/^pass\\b/i.test(compared) || keptOutputs))) {\n      await refused();",
                  "a pass without its output comparison is taken for a round that cleaned up"),
@@ -643,6 +645,8 @@ class ExistingFixFailsTest(unittest.TestCase):
                  "a run that asks after the reproduction says that nothing but main has run"),
                 ("${status === 'ready_for_review' ? \"; once the run's own pull request is open, add its link to that comment\" : ''}",
                  "the user is told to link a pull request the run does not have"),
+                ("const ver = await verifyLoop(extraGates, existing);\n  if (!ver.ok) return failed(ver, 'Verify');",
+                 "a failure that is not the pull request's is decided against it"),
                 # every check a trusted measurement failed, by its own name, and none that was not judged
                 ("if (existing && perf.trusted && perf.failed.length) {", "a measurement that was not trusted is decided against the pull request, "
                                                                           "or a slower guard workload is not"),
@@ -920,6 +924,7 @@ class RecheckOnMainTest(unittest.TestCase):
                 ("const left = String(rc.left_running || '').trim();", "the pull request is prepared next to what the check could not stop"),
                 ("const inTree = (p) => p.startsWith(`${C.run_dir}/recheck/`) && !/(^|\\/)\\.\\.(\\/|$)/.test(p);",
                  "a gate that ran the fixed tree passes for main"),
+                ("ownTest && !inTree(test) &&", "a failing test collected from the task worktree passes for main's"),
                 ("const lacks = [!sha && 'the commit of main it ran on', !evidence && 'the runs it rests on',", "a bare answer drops a verified fix"),
                 ("C.recheck = R.recheck = {", "the report and the reply have only a note's 600 characters of the check"),
                 ("const gpus = await call('verify_engineer', 'gpus', inputs({ round: 'recheck', env_record: envRecord }), RECHECK_CLEANUP,\n"
@@ -1066,6 +1071,8 @@ class G2NumbersTest(unittest.TestCase):
                  "Setup cannot return the accuracy of the baseline"),
                 ("const measured = fix ? [] : (C.baseline_accuracy || []);", "a fix is held to a baseline Setup does not measure for it, or a feature to none"),
                 ("if (!fix && !measured.length) return", "a feature is accepted where Setup returned no accuracy of the baseline"),
+                ("const missing = measured.map((b) => b.set).filter((set) => !names.includes(set));\n  if (missing.length) return",
+                 "a set Setup measured the baseline on is left out of the round's numbers"),
                 ("if (!fix && !setup) return `${name}: Setup measured no baseline of it, and the round gives one (${s.base})`;",
                  "a baseline Setup did not measure is compared with"),
                 ("const G2_SAME = 0.0005;", "a baseline score that is points off counts as Setup's"),
@@ -1076,6 +1083,7 @@ class G2NumbersTest(unittest.TestCase):
                  ".filter(Boolean) : [];", "a feature goes on from a Setup that leaves G2 nothing to hold the change to"),
                 # Setup's record is taken whole or not at all
                 ("const flaw = baselineFlaw(recorded);\n  C.baseline_accuracy = flaw ? [] :", "an entry of the baseline's record that is wrong is dropped, and the rest kept"),
+                ("if (!isFraction(b.score)) return `${set}: its score is no fraction between 0 and 1", "a percentage passes for a score of the baseline"),
                 ("if (!(Number.isInteger(b.questions) && b.questions > 0)) {", "a set of the baseline need not say how large it is"),
                 ("a task's own accuracy script has to give each set's size and answers in its results (templates/task_definition.md §1.1)",
                  "a task that brings its own script is not told what the script lacks"),
@@ -1091,6 +1099,7 @@ class G2NumbersTest(unittest.TestCase):
                  "a part of a set of the harness passes for its baseline"),
                 # a set is G2's or an accuracy item of the acceptance matrix's: by name, not by exclusion
                 ("const ACCURACY_GATE = /^(G2|ACC-[\\w.-]+)$/i;", "a set can be reported under a gate that says nothing of accuracy"),
+                ("if (!ACCURACY_GATE.test(gate)) {", "a stability failure that does not block excuses a loss of accuracy"),
                 # a report-only item listed as failed without blocking stops nothing; gsm8k and a set of G2's own are none
                 ("if (gate.toUpperCase() !== 'G2' && excused.has(gate) && !(ourAccuracy && name.toLowerCase() === 'gsm8k')) continue;",
                  "a report-only item that left a question unanswered stops the run, or gsm8k is excused as one"),
@@ -1101,8 +1110,9 @@ class G2NumbersTest(unittest.TestCase):
                 ("if (s.base_answered != null) {", "a baseline that was cut short passes for a fix without one"),
                 ("if (noBase) return `${name}: it gives a score of the baseline, and says that there is none (${noBase})`;",
                  "a baseline score stands next to a reason why there is none"),
-                # with InferPilot's harness, every set whole
+                # with InferPilot's harness, gsm8k and every set whole
                 ("ourAccuracy = !own(C.accuracy_script);", "the run does not know whose accuracy script it measures with"),
+                ("if (ourAccuracy && !names.includes('gsm8k')) {", "another set stands in gsm8k's place"),
                 ("const total = ourAccuracy && known ? G2_TOTALS[name.toLowerCase()] : 0;\n"
                  "    if (total && asked !== total) return", "a part of a set passes for the set, or a task's own script is held to the harness's sets"),
                 # the budget is a point, or the one the round says the task names for the set
@@ -1118,6 +1128,7 @@ class G2NumbersTest(unittest.TestCase):
                 ("if (baseCommit && sameCommit(baseCommit, commit)) return `the baseline it names is the change's own commit (${commit})`;",
                  "a baseline measured on the change itself is taken for a baseline"),
                 ("const isFraction = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 1;", "a percentage passes for a score"),
+                ("if (!isFraction(s.fix)) return", "an accepted round gives no score of the change"),
                 ("if (Number(s.answered) !== asked) {", "a set the change did not answer whole has a score"),
                 ("if (Number(s.base_answered) !== asked) return", "a baseline that did not answer the set whole is compared with"),
                 ("if (!noBase) return `${name}: it gives no score of the baseline, and no reason why there is none (g2.no_baseline)`;",
@@ -1694,6 +1705,8 @@ class StressGateTest(unittest.TestCase):
                                                                         "it after rows that a note cuts"),
                 ("        + `${C.design_path}. The rows (legacy_gates has them whole): ${legacy.join('; ')}`);\n",
                  "the stop does not name the rows it stops for"),
+                # and the rows are whole in the result and for the report
+                ("      C.legacy_gates = R.legacy_gates = legacy;\n", "the rows are cut with the note, in the result or for the report"),
                 ("${legacy.join('; ')}`);\n      return finish('blocked', 'Design');\n    }\n"
                  "    if (!approved || approved.gate_ok !== true",
                  "the run goes on to implement against criteria it does not verify, or the stop comes after the gate of the design")):
@@ -1790,7 +1803,9 @@ class StressGateTest(unittest.TestCase):
                 # "passed" for "pass"
                 ("    const stressPassed = /^pass(?:ed|es|ing)?\\b/i.test(stressGate);\n"
                  "    const stressFailed = /^fail(?:ed|s|ing|ures?)?\\b/i.test(stressGate);\n",
-                 "a G3 that ran for two days is refused over the form of its word, or a result that begins with neither word is taken")):
+                 "a G3 that ran for two days is refused over the form of its word, or a result that begins with neither word is taken"),
+                ("      const why = `stress is on, and the round was accepted without G3's result: G3 is ${stressGate ? `\"${stressGate}\"` "
+                 ": 'not reported'}`\n", "the stop does not say what the round reported of G3")):
             self.assertIn(line, src, broken)
         loop = src[src.index("\nasync function verifyLoop("):]
         self.assertLess(loop.index("if (STRESS && (v.all_pass === true"), loop.index("note('Verify', 'pass',"),
@@ -1967,6 +1982,8 @@ class StressGateTest(unittest.TestCase):
                  "      GRANTED_MS[grantKey] = Math.max(GRANTED_MS[grantKey] || 0, ordinary * 60000);\n    } else {\n"
                  "      GRANTED_MS[grantKey] = grant * 60000;\n    }",
                  "a GPU check or the check on the latest main gets the days of G3, or no longer has a round's ordinary grant"),
+                ("const timeoutFor = (role, sub) => GRANTED_MS[`${role}:${sub}`] || GRANTED_MS[role] || defaultTimeout(role, sub);",
+                 "a call's own grant no longer comes before the role's"),
                 ("if (again || TIMEOUT_GIVEN) return { r, earlier, needs, limit, short: again ? 'the limit it asked for' : "
                  "'agent_timeout_ms' };", "a timeout the user gave no longer stays the limit, or more time is given twice"),
                 ("const MAX_CALL_MS = TIMEOUT_GIVEN ? AGENT_TIMEOUT_MS : STRESS ? STRESS_ROUND_MS : MAX_GRANT * 2 * AGENT_TIMEOUT_MS;",
@@ -2396,10 +2413,12 @@ class FixAccuracyTest(unittest.TestCase):
             phases = [p.lower() for p in re.findall(r"'(\w+)'", re.search(r"\n  %s: \[(.*?)\]," % mode, stops).group(1))]
             self.assertEqual(re.findall(r"'(\w+)'", listed), phases[:phases.index("implement")],
                              "%s: a run that stops before Implement has no fix, and one that reaches it has" % mode)
+        self.assertIn("const fixes = !!BEFORE_A_FIX[mode] && !BEFORE_A_FIX[mode].includes(stop);", src)
         self.assertIn("if (fixes && !a.model_path) {\n    ask('model_path',", src)
         self.assertIn("const fix = (MODE === 'issue' || MODE === 'ci') && !!C.model_path;\n"
                       "  if ((MODE === 'feature' || MODE === 'perf' || fix) && !C.accuracy_script) {", src,
                       "a fix G2 will measure may start without the accuracy script")
+        self.assertIn("if (fix && !C.server_script) {", src, "or without a server script to serve it with")
 
     def test_no_fix_starts_without_a_model(self):
         """A stop before the fix lets a run start without one; the route can skip that stop's phase (an existing
@@ -2723,7 +2742,8 @@ class ModelWordTest(unittest.TestCase):
                  "a value that is neither true nor false, or no word at all, is read as one of them"),
                 ("if (BEFORE_A_FIX[mode] && a.text_model != null && a.text_model !== '' && modelWord(a.text_model) === null) {",
                  "a value that is neither is not asked about, and Setup's word stands without a word of it"),
-                # only the caller gives the word: not a task a scan offers
+                # only the caller gives the word: not the Intake's definition, not a task a scan offers
+                ("pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model'))", "the Intake's reading of the model goes into the run's record"),
                 (".filter(([k]) => k !== 'text_model' && !(k === 'apply_prs' && ['ci', 'issue'].includes(String(def.mode).trim().toLowerCase()))));",
                  "a scan says what a model is in the user's place"),
                 # nor does the Intake ask against it
@@ -2987,6 +3007,7 @@ class CiAccuracyProblemTest(unittest.TestCase):
             self.assertIn(field, body, "CLASSIFY does not take %s" % field)
         for said, why in (
                 ("const accClaim = accFailure ? String(cl.accuracy_claim || '').trim() : '';", "the score to restore is not read"),
+                ("if (!handOver && accFailure && !accClaim) {", "an accuracy failure goes on without the score its fix must restore"),
                 ("if (!handOver && accClaim) C.accuracy_claim = accClaim;", "the claim does not reach the verify engineer"),
                 ("const claimGate = String((v.gates || {}).accuracy_claim || '').trim();",
                  "the score to restore is read from G2, which also holds gsm8k against the base"),
@@ -3242,6 +3263,7 @@ class CiOnMainTest(unittest.TestCase):
         for said, why in (
                 ("const onMain = String(cl.on_main || 'fails').trim().toLowerCase();", "an answer without on_main is not a failure of main"),
                 ("if (onMain === 'not_run' && !handOver) {", "a lane this machine cannot be is classified from a run elsewhere"),
+                ("if (onMain === 'passes' && !handOver) {", "a green rerun here ends a failure of the CI's own as nothing to fix"),
                 ("if (unchecked) C.unchecked = R.unchecked = unchecked;", "an exit before the fix loses the part of the task that was not run"),
                 ("const unchecked = String(cl.unchecked || '').trim();", "a task of which a part was not run is called resolved"),
                 ("inputs({ time_limit_min: minutes(timeoutFor('ci_guardian', 'classify')) }), CLASSIFY);",
@@ -3852,6 +3874,11 @@ class TriageCasesTest(unittest.TestCase):
                 ("const pinned = MEASURED_WITH.filter((k) => !['model_path', 'text_model'].includes(k) && A[k]); // a word pins nothing\n"
                  "  if (elsewhere) {\n    R.model_mismatch = elsewhere;",
                  "a problem on another model or configuration is reproduced on what the run is set up with, whoever chose it"),
+                # a task without a model is asked for what it pins, not for a model; one that pins nothing, for the GPUs Setup chose
+                (": pinned.length ? pinned.map((k) => ({ field: k, question: `The task's ${k} (${given(k)}) is another `",
+                 "a task without a model is asked for a model"),
+                (": [{ field: 'gpu_ids', question: `Which GPUs should the run use for ${elsewhere} (HIP numbers)? Setup chose ${C.gpu_ids} `",
+                 "a run Setup alone set up for another configuration reproduces on GPUs that do not fit"),
                 # an input given as an object is shown as it was given
                 ("const given = (k) => JSON.stringify((typeof A[k] === 'string' ? A[k] : JSON.stringify(A[k])).slice(0, 120));",
                  "a workload or a harness given as an object is shown as [object Object]"),
