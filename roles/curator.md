@@ -59,7 +59,7 @@ scan's model support dashboard.
    gives it under `files`; else give `why` in `notes`: the next scan gives its table again. An
    answer with `action: none` had nothing to propose, and one with `action: kept` found this run's
    pull request open already and left it as it is: neither is a failure, and `kept` gives the pull
-   request to return as `pr_url`.
+   request to return as `pr_url`, with the `files` it has.
    Exit 3: remove from your edits and the description what it lists (a line, or a file's path), then run
    it again; a `knowledge.patch` from before those edits is `knowledge.patch.earlier` by then, and not
    this change. The same when it can make no patch of the change and says why (exit 1): a file that is not

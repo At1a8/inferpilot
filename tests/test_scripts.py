@@ -3479,8 +3479,9 @@ class ProposeKnowledgeTest(unittest.TestCase):
         def opened(*files):
             def api(method, path, token="", data=None):
                 calls.append(method)
-                if "/pulls/12/files" in path:
-                    return [{"filename": f} for f in files]
+                if "/pulls/12/files" in path:  # a hundred at a time, as GitHub gives them
+                    page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+                    return [{"filename": f} for f in files[(page - 1) * 100:page * 100]]
                 return [{"number": 12, "html_url": "https://github.com/At1a8/inferpilot/pull/12"}] if method == "GET" else {}
             return api
 
@@ -3488,10 +3489,14 @@ class ProposeKnowledgeTest(unittest.TestCase):
         rc, out, err = self.propose(api=opened("knowledge/dispatch.md", self.TABLE), extra=["--table", state], body=False)
         self.assertEqual((rc, json.loads(out), calls), (0, {
             "action": "kept", "url": "https://github.com/At1a8/inferpilot/pull/12", "number": 12, "branch": branch[:-1],
-            "files": ["knowledge/dispatch.md", self.TABLE],
-            "table": {"proposed": True, "cells": ["PD · Kimi-K3.1 · AMD"], "read": self.READ, "time_kept_for": []}}, ["GET", "GET"]), err)
+            "files": ["knowledge/dispatch.md", self.TABLE], "table": {"proposed": True}}, ["GET", "GET"]), err)
         self.assertEqual((self.show(branch + "knowledge/dispatch.md"), self.show(branch + self.TABLE)), ("dcp 8: a row\n", self.given()),
                          "the branch still has both")
+        # (Of the table it says that the pull request has it, and not what the scan gives: the table there was not
+        # read again, and may be an edit by hand. And it reads every page of the files: the table may be the 101st.)
+        many = ["knowledge/kernels/k%03d.md" % n for n in range(100)] + [self.TABLE]
+        rc, out, err = self.propose(api=opened(*many), extra=["--table", state], body=False)
+        self.assertEqual((rc, len(json.loads(out)["files"]), json.loads(out)["table"]), (0, 101, {"proposed": True}), err)
         # One that was opened without the table says so: for a scan that gives none, with why; for one that gives
         # one (main had another table then), that the pull request is left without it.
         rc, out, err = self.propose(api=opened("knowledge/dispatch.md"), extra=["--table", self.scan("undecided.json", lead=True)], body=False)

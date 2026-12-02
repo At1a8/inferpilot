@@ -43,8 +43,8 @@ of it is printed under `table`: `proposed` true with the cells that changed, the
 the cells it keeps its time for, or false with `why`. A scan that gives no table, with no other change, proposes
 nothing (`action: none`); so does a run without the token, whose next scan gives its table again. Run again with
 nothing changed under knowledge/ while this run's pull request is open, it leaves that as it is and answers for
-it (`action: kept`, with its `files` and whether the table is among them): an earlier attempt of the run opened
-it, with what the curator had changed then.
+it (`action: kept`, with its `files`, and under `table` only whether the table is among them): an earlier attempt
+of the run opened it, with what the curator had changed then.
 """
 from __future__ import annotations
 
@@ -475,6 +475,17 @@ def open_pull(repo: str, branch: str, token: str) -> dict | None:
     return found[0] if found else None
 
 
+def pull_files(repo: str, number: int, token: str) -> list:
+    """The paths a pull request changes, all of them: GitHub gives a hundred at a time."""
+    out, page = [], 1
+    while True:
+        got = api("GET", "/repos/%s/pulls/%d/files?per_page=100&page=%d" % (repo, number, page), token)
+        out += [f.get("filename", "") for f in got]
+        if len(got) < 100:
+            return sorted(out)
+        page += 1
+
+
 def open_pr(repo: str, branch: str, title: str, body: str, token: str) -> dict:
     text = body.rstrip() + "\n\n" + MARKER + "\n"
     found = open_pull(repo, branch, token)
@@ -639,17 +650,15 @@ def main(argv=None) -> int:
             # opened it (the curator's call is tried again when its answer fails), and what the curator had changed
             # then has been put back in the checkout since. It is left as it is and answered for, with what it has:
             # a table pushed alone over its branch would take those changes out of it, and an answer of `none`
-            # would lose the pull request for the run's result.
+            # would lose the pull request for the run's result. Of the table it says whether the pull request has
+            # it, and no more: what that table holds was not read again, and may be an edit by hand.
             found = open_pull(repo, branch, token)
             if found:
-                had = sorted(f.get("filename", "") for f in api("GET", "/repos/%s/pulls/%d/files?per_page=100" % (repo, found["number"]), token))
-                if TABLE not in had:
-                    table = {"proposed": False, "why": table.get("why") or ["this run's pull request is open without the table, "
-                                                                            "and is left as it is"]}
-                elif not table["proposed"]:
-                    table = {"proposed": True}
+                had = pull_files(repo, found["number"], token)
                 print(json.dumps({"action": "kept", "url": found.get("html_url", ""), "number": found["number"], "branch": branch,
-                                  "files": had, "table": table}, indent=1))
+                                  "files": had, "table": {"proposed": True} if TABLE in had else {
+                                      "proposed": False, "why": table.get("why") or ["this run's pull request is open without "
+                                                                                     "the table, and is left as it is"]}}, indent=1))
                 return 0
         if not files and not scan:  # nothing under knowledge/, and a scan that gives no table
             print(json.dumps({"action": "none", "reason": "no changes under knowledge/", "table": table}))
