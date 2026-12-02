@@ -42,8 +42,9 @@ then gives none; nor does it where the table's new lines or its section would na
 of it is printed under `table`: `proposed` true with the cells that changed, the time the table is read as of and
 the cells it keeps its time for, or false with `why`. A scan that gives no table, with no other change, proposes
 nothing (`action: none`); so does a run without the token, whose next scan gives its table again. Run again with
-the table alone while this run's pull request is open, it leaves that as it is (`action: kept`): an earlier
-attempt opened it, with what the curator had changed then.
+nothing changed under knowledge/ while this run's pull request is open, it leaves that as it is and answers for
+it (`action: kept`, with its `files` and whether the table is among them): an earlier attempt of the run opened
+it, with what the curator had changed then.
 """
 from __future__ import annotations
 
@@ -332,6 +333,13 @@ def with_renumbering(body: str, mapping: dict) -> str:
         pairs, ", ".join(mapping))
 
 
+def note_room(diff: str, body: str) -> int:
+    """The most a description grows by where known issues of the patch are numbered against main (with_renumbering):
+    the note that names them, and their numbers in the description's own words."""
+    new = [m[0] for m in KI_HEADING.findall(added(diff))]
+    return 80 + sum(3 * len(ki) + 21 for ki in new) + 2 * len(KI_REF.findall(body)) if new else 0
+
+
 def roots_of(line: str) -> tuple:
     """The directories a saved patch says the machine that made it mounts storage on."""
     try:
@@ -609,8 +617,10 @@ def main(argv=None) -> int:
                 given, why, kept = model_support.table_from(base, *scan)
                 if given is not None:
                     # A description has a length (GitHub's, for an issue and for a pull request): the section takes
-                    # what the curator's words leave of it, the mark and a note on renumbered known issues counted.
-                    words = model_support.table_words(*scan, kept, min(model_support.BLOCK_MAX, ISSUE_LIMIT - len(body) - len(MARKER) - 1000))
+                    # what the curator's words leave of it, with the mark and the most a note on renumbered known
+                    # issues can come to, so that nothing is pushed for a description GitHub then refuses.
+                    words = model_support.table_words(*scan, kept, min(
+                        model_support.BLOCK_MAX, ISSUE_LIMIT - len(body) - len(MARKER) - 8 - note_room(diff, body)))
                     adds = set(model_support.store_text(given).splitlines()) - set(model_support.store_text(base).splitlines())
                     local = named("\n".join(sorted(adds)) + "\n" + words)
                     if not words:
@@ -624,6 +634,23 @@ def main(argv=None) -> int:
             else:
                 table = {"proposed": True, "cells": [model_support.cell_name(scan[0], c["key"]) for c in model_support.changes(scan[1], scan[0])],
                          "read": given.as_of["pulls"], "time_kept_for": kept}
+        if a.table and not files and not a.dry_run and token and repo:
+            # Nothing changed under knowledge/, and this run's pull request is open: an earlier attempt of the run
+            # opened it (the curator's call is tried again when its answer fails), and what the curator had changed
+            # then has been put back in the checkout since. It is left as it is and answered for, with what it has:
+            # a table pushed alone over its branch would take those changes out of it, and an answer of `none`
+            # would lose the pull request for the run's result.
+            found = open_pull(repo, branch, token)
+            if found:
+                had = sorted(f.get("filename", "") for f in api("GET", "/repos/%s/pulls/%d/files?per_page=100" % (repo, found["number"]), token))
+                if TABLE not in had:
+                    table = {"proposed": False, "why": table.get("why") or ["this run's pull request is open without the table, "
+                                                                            "and is left as it is"]}
+                elif not table["proposed"]:
+                    table = {"proposed": True}
+                print(json.dumps({"action": "kept", "url": found.get("html_url", ""), "number": found["number"], "branch": branch,
+                                  "files": had, "table": table}, indent=1))
+                return 0
         if not files and not scan:  # nothing under knowledge/, and a scan that gives no table
             print(json.dumps({"action": "none", "reason": "no changes under knowledge/", "table": table}))
             return 0
@@ -641,16 +668,6 @@ def main(argv=None) -> int:
                       ", from any InferPilot checkout," if saved else ", from this checkout,", shlex.quote(a.run_dir),
                       shlex.quote(a.body), later), file=sys.stderr)
             return 2
-        if scan and not files:
-            # The table alone, and this run's pull request is open: an earlier attempt of the run opened it, with what
-            # the curator had changed then, and those changes have been put back in the checkout since. A table
-            # pushed alone over that branch would take them out of the pull request.
-            found = open_pull(repo, branch, token)
-            if found:
-                print(json.dumps({"action": "kept", "url": found.get("html_url", ""), "number": found["number"], "branch": branch,
-                                  "reason": "this run's pull request is open, and nothing changed under knowledge/ since: it is "
-                                            "left as it is"}, indent=1))
-                return 0
         sha, mapping, refused = commit_branch(a.inferpilot_dir, branch, diff, title, run,
                                               a.push_url or "https://github.com/%s.git" % repo, token, scan)
         if refused:

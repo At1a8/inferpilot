@@ -593,6 +593,7 @@ ZWSP = "\u200b"  # a zero-width space: nothing to see, and what it stands in is 
 # After a letter or a digit an @ is an address and GH- the end of a word. After anything else they are marks: an
 # underscore may close an emphasis there, and what follows it then begins a text of its own to GitHub.
 _REF = re.compile(r"#(?=\d)|(?<![A-Za-z0-9])GH-(?=\d)|(?<![A-Za-z0-9])@(?=[A-Za-z0-9])", re.I)
+_GH = re.compile(r"(?<![A-Za-z0-9])GH-(?=\d)", re.I)  # the one of them that a branch's name may hold (_ENTRY)
 _GITHUB = re.compile(r"\b(?:https?://(?:www\.)?|www\.)github\.com/", re.I)  # www. alone is a link to GitHub too
 
 
@@ -1591,7 +1592,9 @@ def table_words(dash: Dashboard, state: dict, kept: list, room: int = BLOCK_MAX)
             "time, those of this scan among them." % "; ".join(kept)] if kept else []
     for rows in ([""] + changed_rows(done, state, dash, whole=False),
                  ["", "Changed: %s." % "; ".join(cell_name(dash, c["key"]) for c in done)], []):
-        text = "\n".join(head + rows + tail) + "\n"
+        # A branch may be named GH-123, which GitHub reads as #123 of the repository it is posted in: marked as
+        # `public` marks it. (Not so in the scan log's tables, which a scan reads back.)
+        text = _GH.sub(lambda m: m.group(0) + ZWSP, "\n".join(head + rows + tail) + "\n")
         if len(text) <= room:
             return text
     return ""
@@ -1656,9 +1659,11 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
     # says the pull request itself merged into (one that reached main with its side branch keeps that base). No
     # other lead says so: what a listing gives as merged may have merged into any branch. And those the cell has on
     # main already: a scan found them there once, and the lead that said so is decided and gone.
-    # (Not those the cell has as a reader wrote them, GitHub not read: that word is what GitHub is now asked about.)
+    # (Not those the cell has as a reader wrote them, GitHub not read, unless the table the scan started from had them
+    # on main: a reader's word that no one read is what GitHub is now asked about.)
     as_written = (state.get("unread") or {}).get("/".join(key), [])
-    landed = {l["ref"] for l in listed.values() if l.get("landed")} | {ref(e) for e in was if on_main(e) and ref(e) not in as_written}
+    landed = ({l["ref"] for l in listed.values() if l.get("landed")} | {ref(e) for e in was if on_main(e) and ref(e) not in as_written}
+              | {ref(e) for e in dash.cells_from(state.get("base", {})).get(key, []) if on_main(e)})
     unread = [] if github else [ref(e) for e in entries if "number" in e]  # kept as written: GitHub was not read for them
     for n, e in enumerate(entries if github else []):
         if "number" not in e:
