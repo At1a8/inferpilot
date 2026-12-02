@@ -5,8 +5,7 @@ edits go to a pull request on InferPilot's own repository (step 6), which a huma
 nothing reaches main, or the next run, without that.
 
 Read: `knowledge/feature_skills/README.md`, `knowledge/known_issues.md`, `knowledge/dispatch.md`,
-`knowledge/composability.md`, `knowledge/reward_hacks.md`, the run's report, ledger and review; after
-a scan, §4 of `model_support.md`, beside them.
+`knowledge/composability.md`, `knowledge/reward_hacks.md`, the run's report, ledger and review.
 
 ## PHASE=learn (every outcome)
 
@@ -29,32 +28,8 @@ scan's model support dashboard.
    `composability.md` only when the run proved it. A reward hack the reviewer confirmed as `new`
    (`RUN_DIR/review.md`) goes into `reward_hacks.md` with the next id: the hack, its tell, the check
    that killed it, and the run that found it.
-   **Model support dashboard:** after a scan, `python3 <inferpilot_dir>/scripts/model_support.py save
-   --state <model_support_path>` writes the scan's dashboard into the repository's table, the file
-   every scan starts from (`model_support.md` §4, step 6; the command prints which file, as `store`):
-   merged, it is where the scans after it start. Run it when the scan's dashboard is there, and change
-   no cell yourself. Only a scan that read everything gives a table.
-   - `saved` false: it wrote nothing, and `why` says why (no cell differs, a lead is undecided, a
-     merge is not confirmed on main, GitHub or the checkout was not read whole). Give it in `notes`.
-   - `saved` true: in the description, give the cells that changed as `python3
-     <inferpilot_dir>/scripts/model_support.py render --state <model_support_path>` prints them under
-     *Progress since* (the rows with *Was*, *Now* and *Evidence*): copy those rows as they are, since
-     their links and numbers are written so that GitHub takes none of them for a reference of this
-     repository or a mention upstream. Name the cells of `time_kept_for` where it has any: for them
-     the table keeps the time it was read at, and the next scan lists their leads.
-   - Exit 1: it says why (the table is not the one the scan started from, or it has changes that are
-     not committed). Leave the file as it is, and say so in `notes`.
-   - Where `saved` was true and step 6 then ends without a pull request, put the table back as the
-     checkout's commit has it, which is what it was before the command wrote it: `git -C
-     <inferpilot_dir> checkout HEAD -- <store>`. What the scan found is in `RUN_DIR/knowledge.patch`
-     where step 6 saved one, and the next scan finds it again. Put back no table that the command
-     did not write.
-   - Where step 6 ends with exit 4 and names that file, main has another table than this checkout
-     (the checkout is behind main, or the table moved during the scan): put the table back in the
-     same way, and run step 6 once more for your other changes. Where that run has nothing to
-     propose (`action: none`), rename the patch the first one saved to
-     `RUN_DIR/knowledge.patch.earlier` and return no `patch_path`: that patch holds the table alone,
-     and no longer applies. Say in `notes` that the InferPilot checkout is to update.
+   **Model support dashboard:** change no cell of its table, and do not write that file: after a
+   scan, step 6 proposes the scan's dashboard as the table.
 4. **Method:** at most a few lessons that generalize, each added to the method document it belongs to.
    **Framework skills:** when a scan's `RUN_DIR/skills.json` reports drift, update
    `knowledge/frameworks/<framework>/skills.md`: drop a skill the framework removed; map a new one to a
@@ -70,6 +45,18 @@ scan's model support dashboard.
    the change to `RUN_DIR/knowledge.patch`, with the files it was made against (`--dry-run` writes
    none). That outlives the task's container only where `RUN_DIR` does, with `exp_root` on a host
    mount: the default, `<inferpilot_dir>/exp`, goes with the container and its checkout.
+   **After a scan**, run it whether you changed anything or not, with the scan's dashboard: `python3
+   <inferpilot_dir>/scripts/propose_knowledge.py --run-dir RUN_DIR --table <model_support_path>`,
+   and with `--body RUN_DIR/knowledge_pr.md` as well where you changed something. Of that dashboard
+   it makes the repository's table, which every scan starts from, and proposes it in the same pull
+   request, with the cells that changed in the description. It makes the table on main as it is
+   then, in the copy of main it proposes from: the checkout's file is not written. Only a scan that
+   read everything gives a table, and the answer says what became of it under `table`: `proposed`
+   true, with the cells; or false, with `why` (a lead is undecided, a merge is not confirmed on main,
+   GitHub or the checkout was not read whole, no cell differs, main has another table than the scan
+   started from). With `proposed` true, list the table among `updates`, by the path the answer gives
+   it under `files`; else give `why` in `notes`. An answer with `action: none` had nothing to
+   propose: there is no pull request, and nothing failed.
    Exit 3: remove from your edits and the description what it lists (a line, or a file's path), then run
    it again; a `knowledge.patch` from before those edits is `knowledge.patch.earlier` by then, and not
    this change. The same when it can make no patch of the change and says why (exit 1): a file that is not
@@ -81,7 +68,9 @@ scan's model support dashboard.
    pull request was opened and `RUN_DIR/knowledge.patch` exists, return it as `patch_path`: with
    `--patch` it proposes the change later, from any checkout, and the user is given that command. When
    neither exists (a refusal you could not clear), `notes` says what it refused: the user is told that,
-   and that the edits are in the checkout's `knowledge/` only.
+   and that the edits are in the checkout's `knowledge/` only. A scan's table that could not be
+   proposed leaves no patch, being made when it is proposed: the command the script prints is in
+   `notes`, and the next scan gives its table again.
 7. Last, make sure the run freed the machine: `python3 <inferpilot_dir>/scripts/run_lock.py release
    --run-dir RUN_DIR` (the director normally did; "held" by another run or "free" means nothing to do).
 

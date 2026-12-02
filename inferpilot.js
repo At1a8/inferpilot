@@ -1600,10 +1600,12 @@ function nextSteps(status, at) {
     // after it: it is pasted as it stands.
     user.push(`propose the curator's knowledge changes, which the run did not (${R.knowledge_notes || 'see the curator\'s notes'}),`
       + ` from an InferPilot checkout, with the command below. Unless exp_root is on a host mount, ${C.run_dir} goes with the`
-      + ' task\'s container: copy it out first, under the same name, which the branch takes, and give the command\'s three'
+      + ' task\'s container: copy it out first, under the same name, which the branch takes, and give the command\'s'
       + ' paths as they are in the copy:\n'
       + `    python3 scripts/propose_knowledge.py --run-dir ${shq(C.run_dir)}`
-      + ` --body ${shq(`${C.run_dir}/knowledge_pr.md`)} --patch ${shq(R.knowledge_patch)}`);
+      + ` --body ${shq(`${C.run_dir}/knowledge_pr.md`)} --patch ${shq(R.knowledge_patch)}`
+      // After a scan, with its dashboard: the same command then proposes the table that scan gives, where it gives one.
+      + `${MODE === 'scan' && C.model_support_path ? ` --table ${shq(C.model_support_path)}` : ''}`);
   } else if ((R.knowledge_updates || []).some((u) => u && /(^|\/)knowledge\//.test(String(u.file || '')))) {
     user.push(`the curator's knowledge changes were not proposed and no patch of them was saved (${R.knowledge_notes || 'the curator gave no reason'}):`
       + ` they are only in ${INFERPILOT}/knowledge (git -C ${shq(INFERPILOT)} status -- knowledge), which goes with the task's container:`
@@ -3790,8 +3792,9 @@ async function runScan() {
   C.candidates_path = col.candidates_path;
   // The model support dashboard as this scan made it (scripts/model_support.py): from the repository's table, with
   // the state GitHub has for its pull requests and what the scout decided. The dispatcher has it written into the
-  // scan log, and the curator into the repository's table, for its pull request: the table moves when a human
-  // merges that, and no scan reads an earlier scan's dashboard.
+  // scan log. Where the scan read everything, the curator's pull request proposes it as the repository's table
+  // (scripts/propose_knowledge.py --table, which makes the table on main and writes no checkout): the table moves
+  // when a human merges that, and no scan reads an earlier scan's dashboard.
   C.model_support_path = `${col.run_dir}/model_support.json`;
   // What the scout said of its collection goes on with it: a step that failed, or read a part of its source,
   // does not stop the scan, and the scan log says in its Notes what it could not see.

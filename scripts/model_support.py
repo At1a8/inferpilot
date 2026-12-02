@@ -9,13 +9,10 @@ from the repository's table, and its scan log carries it.
     python3 scripts/model_support.py skip --state RUN_DIR/model_support.json --lead L2 L5 --why "about GLM-5.2, which has no row"
     python3 scripts/model_support.py render --state RUN_DIR/model_support.json --into RUN_DIR/scan_log.md
     python3 scripts/model_support.py check RUN_DIR/scan_log.md
-    python3 scripts/model_support.py save --state RUN_DIR/model_support.json
     python3 scripts/model_support.py save
 
 refresh: starts from the repository's table (knowledge/model_support.json), as every scan does, and writes the
-scan's dashboard (--out). The table is the file as the checkout's commit has it: a change to it that is not
-committed, an edit by hand or what another run has written and not proposed yet, is no scan's start, and the
-dashboard says so. (--previous starts it from the dashboard of a report instead, the first one given that has
+scan's dashboard (--out). (--previous starts it from the dashboard of a report instead, the first one given that has
 one; no scan gives one.) It gives every pull request a cell cites as open, draft
 or closed the state GitHub has now, and lists leads, which only a reader can decide: pull requests opened since then,
 and with --repo-dir (a checkout of the framework at its current main) commits merged since then, whose title names a
@@ -28,11 +25,13 @@ what it has: the dashboard says what it could not read, and a scan's log carries
 --no-github reads no pull request on purpose, and ends with exit 0.
 set: one cell of the scan's dashboard, in the dashboard's notation, with what shows it (--why, one line of 400
 characters at most: the report gives it as it is). A pull request takes the state GitHub has, whatever the cell says
-of it (--no-github keeps it as written); one a lead found as a commit of main may be written as on main, and a
-number GitHub has no pull request for is refused. Of each lead named with --lead, and of each whose pull request the
-cell now cites, it decides this cell: a lead is decided with the last of the cells it lists. It prints the cell as
-the report will give it: `was`, as the scan started with it, and `changed`. set, skip and render take the scan's
-dashboard one at a time (a lock file beside it): commands sent together do not overwrite one another.
+of it (--no-github keeps it as written, and so does a GitHub that cannot be read: the scan's dashboard says which
+those are, and gives the repository no table while a cell has one); one a lead found as a commit of main may be
+written as on main, and a number GitHub has no pull request for is refused. Of each lead named with --lead, and of
+each whose pull request the cell now cites, it decides this cell: a lead is decided with the last of the cells it
+lists. It prints the cell as the report will give it: `was`, as the scan started with it, and `changed`. set, skip
+and render take the scan's dashboard one at a time (a lock file beside it): commands sent together do not overwrite
+one another.
 skip: leads that change no cell, or whose other cells stay as they are, with why: the lead is decided whole. A lead
 neither set nor skipped is not lost: the report names it, and the next scan, which starts from the table again, finds
 it again.
@@ -43,23 +42,21 @@ section back, under its heading or before its Notes), and prints what the report
 `since` and `counts`; without it the section is printed.
 check: exit 7 when a report has no dashboard that reads back, which a report must have to be shared
 (scripts/scan_log.py check asks the same).
-save --state: writes a scan's dashboard into knowledge/model_support.json, the definition and the table every scan
-starts from: the scan's cells, and the time and the commits it read at. That is the curator's change, which goes
-into the run's pull request: the table moves when a human merges it, and no scan reads another's dashboard before
-that. Only a scan that read everything gives a table: GitHub and the framework's checkout read for all the
-dashboard needs, every lead decided and none dropped, and every merge a cell moved with confirmed on main by a
-reader. Any other scan leaves the file as it is, as does one that changed no cell, and `why` says which it was.
-Where a reader set a cell to something else than supported after the scan had taken its pull request's merge for
-support, no lead was listed for that cell: the cells go in, and the table keeps the time and the commits it was
-read at, so that the next scan lists them (`time_kept_for`). It refuses a scan that did not start from the table
-as it is now, and a table with changes that are not committed (exit 1). It prints what it did: `saved`, `cells`,
-`read`, `why`, `time_kept_for`. Without --state it writes the file again as it is kept, a cell on a line, after an
-edit by hand (a new row or column, with its cells).
+save: writes knowledge/model_support.json again as it is kept, a cell on a line, after an edit by hand (a new row or
+column, with its cells). No scan writes that file: it is the definition, and the table every scan starts from. What
+a scan finds beyond it is in that scan's report, and is found again by the next one until the table has it.
+
+The table moves with a pull request. A scan's curator runs scripts/propose_knowledge.py --table, which makes the
+table of the scan's dashboard (table_from, below) on main as it is then, in the copy of main it proposes from, and
+puts it into the run's pull request: a human merges it, and no checkout's file is written for it. Only a scan that
+read everything gives a table: it started from the table main has, GitHub and the framework's checkout were read
+for all the dashboard needs, every lead is decided and none was dropped, every merge a cell moved with is
+confirmed on main by a reader, every pull request a reader wrote into a cell was read on GitHub, and a cell
+differs. Any other scan gives none, and that command says why.
 
 It reads GitHub through _github, which reads GITHUB_TOKEN, and posts nothing. Exit 1 when a file cannot be read or
-written, or save is given a scan that did not start from the table or a table with changes that are not
-committed, 2 when set is given a model, platform, feature or cell it cannot read, 4 when refresh could not read
-all it needs. Standard library only.
+written, 2 when set is given a model, platform, feature or cell it cannot read, 4 when refresh could not read all it
+needs. Standard library only.
 """
 from __future__ import annotations
 
@@ -421,51 +418,13 @@ class Dashboard:
                 for m, rows in d.items() for p, row in rows.items() for f, entries in row.items() if entries}
 
 
-def load_store(path=STORE) -> Dashboard:
+def load_store(path=STORE, where: str = "") -> Dashboard:
+    """The table in a file. `where`: what to call it, when its path says nothing of it (the table on main, in a copy)."""
     try:
         d = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        raise Unreadable("%s cannot be read: %s" % (path, e))
-    return Dashboard(d, str(path))
-
-
-def committed(path) -> str | None:
-    """A file as the commit its checkout is at has it. None where that cannot be told: no git, no checkout, a file
-    the commit does not have."""
-    p = Path(path).resolve()
-    try:
-        r = subprocess.run(["git", "-C", str(p.parent), "show", "HEAD:./%s" % p.name], capture_output=True)
-    except OSError:
-        return None
-    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
-
-
-def uncommitted(path) -> bool:
-    """Whether the table has changes its checkout's commit does not: an edit by hand, or what a run's curator has
-    written and not proposed yet (save --state). False where that cannot be told."""
-    head = committed(path)
-    try:
-        return head is not None and head != Path(path).read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return head is not None
-
-
-UNCOMMITTED = ("The table in this checkout has changes that are not committed (an edit by hand, or what a run has not proposed "
-               "yet): this scan starts from the table as the checkout's commit has it.")
-
-
-def scan_start(path=STORE) -> tuple:
-    """The table a scan starts from, and whether the checkout's file is another: the file as the checkout's commit
-    has it. A change that is not committed is no scan's start. The curator of a run that has ended writes its
-    scan's table there before it proposes it, after the run freed the machine: a scan that started then would go
-    on from that one's dashboard, which no human has merged. And an edit by hand that is in no commit is in no
-    other checkout: the same scan would give another log there."""
-    if not uncommitted(path):
-        return load_store(path), False
-    try:
-        return Dashboard(json.loads(committed(path)), "%s, as its commit has it," % path), True
-    except (ValueError, TypeError) as e:
-        raise Unreadable("%s, as its commit has it, cannot be read: %s" % (path, e))
+        raise Unreadable("%s cannot be read: %s" % (where or path, e))
+    return Dashboard(d, where or str(path))
 
 
 def store_text(dash: Dashboard) -> str:
@@ -681,6 +640,23 @@ def named(dash: Dashboard, l: dict) -> str:
     return l["as"] if l["kind"] in ("check", "revert", "pin") else entry_text(parse_entry(l["as"], dash.repos), dash.linked)
 
 
+def cell_name(dash: Dashboard, key) -> str:
+    """A cell as a line names it: PD · Kimi-K3.1 · AMD."""
+    return " · ".join((dash.name("feature", key[2]), dash.name("model", key[0]), dash.name("platform", key[1])))
+
+
+def changed_rows(changed: list, state: dict, dash: Dashboard, whole: bool = True) -> list:
+    """The cells that changed as a table: what each was, what it is now, and what shows it (evidence)."""
+    out = ["| Feature | Model | Platform | Was | Now | Evidence |", "|---|---|---|---|---|---|"]
+    for c in changed:
+        m, p, f = c["key"]
+        out.append("| %s | %s | %s | %s | %s | %s |" % (
+            dash.name("feature", f), dash.name("model", m), dash.name("platform", p),
+            cell_text(c["was"], "; ", dash.linked) or "empty", cell_text(c["now"], "; ", dash.linked) or "empty",
+            evidence(c, state, dash, whole=whole)))
+    return out
+
+
 def signed(n: int) -> str:
     return " (%+d)" % n if n else ""
 
@@ -779,14 +755,7 @@ def _render(state: dict, dash: Dashboard, level: int) -> str:
             "%d%s" % (cur[p["id"]][s], signed(cur[p["id"]][s] - old[p["id"]][s])) for s in STATUSES)))
     out.append("")
     if changed and level < 2:
-        out += ["| Feature | Model | Platform | Was | Now | Evidence |", "|---|---|---|---|---|---|"]
-        for c in changed:
-            m, p, f = c["key"]
-            out.append("| %s | %s | %s | %s | %s | %s |" % (
-                dash.name("feature", f), dash.name("model", m), dash.name("platform", p),
-                cell_text(c["was"], "; ", dash.linked) or "empty", cell_text(c["now"], "; ", dash.linked) or "empty",
-                evidence(c, state, dash, whole=level == 0)))
-        out.append("")
+        out += changed_rows(changed, state, dash, whole=level == 0) + [""]
     elif changed and level == 2:
         out += ["Changed: %s." % "; ".join(" · ".join((dash.name("feature", f), dash.name("model", m), dash.name("platform", p)))
                                          for m, p, f in (c["key"] for c in changed)), ""]
@@ -1533,29 +1502,29 @@ def checkpoint(as_of: dict) -> dict:
 
 
 def table_from(store: Dashboard, dash: Dashboard, state: dict) -> tuple:
-    """The repository's table as a scan gives it (save --state): the scan's cells, and the time and the commits it
-    read at. With it, why the scan gives none (then the table is the store's, unchanged), and the cells for which
-    the table keeps the time it was read at.
+    """The repository's table as a scan gives it, for the pull request that proposes it (scripts/propose_knowledge.py
+    --table, which calls this with main's table): the scan's cells, and the time and the commits it read at. With
+    it, why the scan gives none (the table is then None), and the cells for which the table keeps the time it was
+    read at.
 
     Only a scan that read everything gives a table: the table says up to when all was read, and what a later scan
-    lists begins there. So GitHub and the framework's checkout were read for all the dashboard needs, every lead
-    is decided and none was dropped, and every merge a cell moved with is confirmed on main by a reader.
+    lists begins there. So the scan started from this table (`store`) as it is now, GitHub and the framework's
+    checkout were read for all the dashboard needs, every lead is decided and none was dropped, every merge a cell
+    moved with is confirmed on main by a reader, and every pull request a reader wrote into a cell was read on
+    GitHub. A scan that changed no cell gives none either: the table would move for its time alone.
 
-    One thing such a scan may still not have read. Where it took a pull request's merge for support before it
-    listed its leads, the cell took no lead, being supported; a reader who then set it to something else leaves a
-    cell whose other pull requests nobody was shown. The cells go in, and the table keeps the time and the commits
-    it was read at: the next scan lists the leads of that cell, and those this scan decided once more.
-
-    A scan that did not start from this table as it is now is refused: its cells are those of another table, and
-    would put out what this one has got since."""
+    One thing such a scan may still not have read. A cell that counted as supported when the leads were listed,
+    in the table or by a merge the scan took for support, took no lead but a revert's or a pin's. Where a reader
+    then set it to something else, the other pull requests and commits for that cell since the table was read
+    were shown to nobody. The cells go in, and the table keeps the time and the commits it was read at: the next
+    scan lists the leads of that cell, and those this scan decided once more."""
     same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)  # noqa: E731
     if (state.get("base_from") != "the repository's table" or not same(state.get("base"), store.cells_json())
             or not same({**dash.definition(), "as_of": None}, {**store.definition(), "as_of": None})
             or not same(checkpoint(state.get("base_as_of") or {}), checkpoint(store.as_of))):
-        raise Unreadable("%s is not the table this scan started from (it started from %s, read %s): the scan's cells would "
-                         "put out what the table has got since. Scan again, from the table as it is" % (
-                             store.where, state.get("base_from") or "no table", spoken((state.get("base_as_of") or {}).get("pulls", ""))))
-    cell = lambda k: " · ".join((dash.name("feature", k[2]), dash.name("model", k[0]), dash.name("platform", k[1])))  # noqa: E731
+        return None, ["%s is not the table this scan started from (it started from %s, read %s): the scan's cells would put "
+                      "out what that table has got since" % (store.where, state.get("base_from") or "no table", spoken(
+                          (state.get("base_as_of") or {}).get("pulls", "")))], []
     done, at, why = changes(state, dash), dash.as_of.get("at"), []
     if not at or dash.as_of["pulls"] != at:
         why.append("GitHub was not read for all the dashboard needs")
@@ -1566,20 +1535,50 @@ def table_from(store: Dashboard, dash: Dashboard, state: dict) -> tuple:
         why.append("%d lead%s undecided%s%s" % (
             len(left) + dropped, " is" if len(left) + dropped == 1 else "s are", ": " + ", ".join(l["id"] for l in left) if left else "",
             " (%d of them beyond those a dashboard keeps)" % dropped if dropped else ""))
-    waiting = [cell(c["key"]) for c in done if c["unconfirmed"]]
+    waiting = [cell_name(dash, c["key"]) for c in done if c["unconfirmed"]]
     if waiting:
         why.append("no reader confirmed on main what the merge of a pull request was taken to mean for %s" % "; ".join(waiting))
+    unread = state.get("unread") or {}
+    if unread:
+        why.append("GitHub was not read for %s: a reader wrote them, and they are as written" % "; ".join(
+            "%s of %s" % (", ".join(refs), cell_name(dash, name.split("/"))) for name, refs in sorted(unread.items())))
+    if not why and not done:
+        why.append("no cell differs from the table")
     if why:
-        return copy.deepcopy(store), why, []
+        return None, why, []
     table = copy.deepcopy(store)
     for c in done:
         table.put(c["key"], c["now"])
-    took = {(e["model"], e["platform"], e["feature"]) for e in state.get("log", [])
-            if e.get("by") == "refresh" and e.get("confirm") and status(parse_cell(e["now"], dash.repos)) == "supported"}
-    kept = [k for k in dash.keys() if k in took and status(dash.cell(k)) != "supported"]
+    base = dash.cells_from(state.get("base", {}))
+
+    def listed(key) -> list:
+        """The cell as it was when the leads were listed: with the states of its pull requests, before any reader."""
+        moved = [e["now"] for e in state.get("log", []) if e.get("by") == "refresh" and (e["model"], e["platform"], e["feature"]) == key]
+        return parse_cell(moved[-1], dash.repos) if moved else base.get(key, [])
+    # (still_open: a cell that is supported, or to which the feature does not apply, takes no lead of a pull request)
+    kept = [k for k in dash.keys() if status(listed(k)) in ("supported", "na") and status(dash.cell(k)) not in ("supported", "na")]
     if not kept:
         table.as_of = {"pulls": dash.as_of["pulls"], "commits": dict(dash.as_of["commits"])}
-    return table, [], [cell(k) for k in kept]
+    return table, [], [cell_name(dash, k) for k in kept]
+
+
+def table_words(dash: Dashboard, state: dict, kept: list, whole: bool = True) -> str:
+    """The table a scan gives, as the pull request that proposes it describes it: the cells that changed, each as
+    section 5 of the scan log gives it, and what the table keeps. Not `whole`: without the words of a pull request's
+    title and of a reader, for a description that must not carry them. Like that section it is written for an
+    issue or a pull request of InferPilot's repository: every pull request is a link through the redirect, and
+    nothing in it is a reference of that repository or a mention upstream (public)."""
+    done = changes(state, dash)
+    lines = ["### `knowledge/model_support.json`: the model support dashboard's table", "",
+             "The table as the scan gives it: %d cell%s changed since the table was read (%s)%s." % (
+                 len(done), "" if len(done) == 1 else "s", spoken((state.get("base_as_of") or {}).get("pulls", "")),
+                 "" if kept else ", and it is now as read %s" % spoken(dash.as_of["pulls"])), ""]
+    lines += changed_rows(done, state, dash, whole)
+    if kept:
+        lines += ["", "The table keeps the time and the commits it was read at. %s counted as supported when the scan listed its "
+                  "leads, so no lead was listed for it, and a reader then set it otherwise: the next scan lists the leads "
+                  "since that time, those of this scan among them." % "; ".join(kept)]
+    return "\n".join(lines) + "\n"
 
 
 def to_json(dash: Dashboard, state: dict) -> dict:
@@ -1593,7 +1592,7 @@ def read_state(path: str) -> tuple:
         raise Unreadable("%s cannot be read: %s" % (path, e))
     dash = Dashboard(d, str(path))
     return dash, {k: d[k] for k in ("base", "base_as_of", "base_from", "log", "leads", "pulls", "notes", "grown", "dropped",
-                                    "generated_at") if k in d}
+                                    "unread", "generated_at") if k in d}
 
 
 def write_state(path: str, dash: Dashboard, state: dict) -> None:
@@ -1642,6 +1641,7 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
     # other lead says so: what a listing gives as merged may have merged into any branch. And those the cell has on
     # main already: a scan found them there once, and the lead that said so is decided and gone.
     landed = {l["ref"] for l in listed.values() if l.get("landed")} | {ref(e) for e in was if on_main(e)}
+    unread = [] if github else [ref(e) for e in entries if "number" in e]  # kept as written: GitHub was not read for them
     for n, e in enumerate(entries if github else []):
         if "number" not in e:
             continue
@@ -1655,9 +1655,11 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
                     raise Unreadable("%s is no pull request on GitHub (HTTP %d): check the number; --no-github keeps a cell as "
                                      "written" % (name, err.code))
                 notes.append("GitHub could not be read for %s (HTTP %d): it is kept as written" % (name, err.code))
+                unread.append(ref(e))
                 continue
             except GITHUB_ERRORS as err:
                 notes.append("GitHub could not be read for %s (%s): it is kept as written" % (name, one_line(err) or type(err).__name__))
+                unread.append(ref(e))
                 continue
         entries[n] = as_github_has_it(e, pull, e.get("repo", "") in dash.pins)
         if on_main(e) and entries[n]["kind"] == "merged" and not on_main(entries[n]) and ref(e) in landed:
@@ -1666,6 +1668,16 @@ def set_cell(dash: Dashboard, state: dict, model: str, platform: str, feature: s
             notes.append("%s is %s on GitHub: written as `%s`" % (ref(e), pull["state"], entry_text(entries[n])))
     entries = normalize(entries)
     dash.put(key, entries)
+    # The pull requests this cell holds as a reader wrote them, as of this setting of it: nothing reads a merged
+    # entry again, so a scan with one of them gives the repository no table (table_from). Set again with GitHub
+    # read, the cell has none.
+    as_written = state.setdefault("unread", {})
+    as_written.pop("/".join(key), None)
+    unread = [r for r in unread if r in {ref(e) for e in entries if "number" in e}]
+    if unread:
+        as_written["/".join(key)] = unread
+    if not as_written:
+        del state["unread"]
     # Recorded also where the cell stays as it was: a reader has confirmed it.
     state.setdefault("log", []).append({"model": key[0], "platform": key[1], "feature": key[2], "was": cell_text(was),
                                         "now": cell_text(entries), "why": why, "by": "set"})
@@ -1765,19 +1777,14 @@ def main(argv=None) -> int:
     c = sub.add_parser("check", help="does a report carry a dashboard that reads back?")
     c.add_argument("file")
     c.add_argument("--store", default=str(STORE))
-    v = sub.add_parser("save", help="the repository's table as a scan found it (--state), for the curator's pull request; "
-                                    "without it, the file again as it is kept after an edit by hand")
-    v.add_argument("--state", default="", help="the scan's dashboard, RUN_DIR/model_support.json")
+    v = sub.add_parser("save", help="after an edit by hand: write the repository's file again as it is kept, a cell on a line")
     v.add_argument("--store", default=str(STORE))
     a = ap.parse_args(argv)
     try:
         if a.cmd == "refresh":
             # A report that is not there keeps its place: the first one given is the previous report.
             previous = [Path(f).read_text(encoding="utf-8") if Path(f).is_file() else "" for f in a.previous]
-            store, other = scan_start(a.store)
-            dash, state = refresh(store, previous, a.repo_dir, not a.no_github)
-            if other:
-                state["notes"].append(UNCOMMITTED)
+            dash, state = refresh(load_store(a.store), previous, a.repo_dir, not a.no_github)
             with held(a.out):
                 write_state(a.out, dash, state)
             print(worklist(dash, state))
@@ -1800,29 +1807,10 @@ def main(argv=None) -> int:
             got = read_report(text, load_store(a.store))
             print(json.dumps({"pulls": got["as_of"]["pulls"], "cells": len(got["seen"]), "leads": len(got["leads"])}))
             return 0
-        if a.cmd == "save" and not a.state:  # after an edit by hand: the file as it is kept, a cell on a line
+        if a.cmd == "save":  # after an edit by hand: the file as it is kept, a cell on a line. No scan writes it.
             dash = load_store(a.store)
             Path(a.store).write_text(store_text(dash), encoding="utf-8")
             print(json.dumps({"store": a.store, "cells": len(dash.cells)}))
-            return 0
-        if a.cmd == "save":  # a scan's table, for the curator's pull request: no scan reads it before it is merged
-            if uncommitted(a.store):
-                # What is written is put back, where it is not proposed, as the commit has it: that must be what it was.
-                raise Unreadable("%s has changes that are not committed (an edit by hand, or what a run has not proposed yet): a "
-                                 "scan's table is written onto the table as the checkout's commit has it. Commit them or take "
-                                 "them out, and the next scan gives its table" % a.store)
-            store = load_store(a.store)
-            dash, state = read_state(a.state)
-            table, why, kept = table_from(store, dash, state)
-            cell = lambda k: " · ".join((store.name("feature", k[2]), store.name("model", k[0]), store.name("platform", k[1])))  # noqa: E731
-            differ = [k for k in store.keys() if cell_text(store.cell(k)) != cell_text(table.cell(k))]
-            if not why and not differ:  # a table with the same cells is left alone, the time it was read at with it
-                why = ["no cell differs from the table"]
-            if not why:
-                Path(a.store).write_text(store_text(table), encoding="utf-8")
-            print(json.dumps({"store": a.store, "saved": not why, "cells": [] if why else [cell(k) for k in differ],
-                              "read": (store if why else table).as_of["pulls"], "why": why,
-                              "time_kept_for": [] if why else kept}, ensure_ascii=False))
             return 0
         with held(a.state):  # from the reading to the writing: see held
             dash, state = read_state(a.state)

@@ -111,17 +111,14 @@ Every scan makes the dashboard anew, and its scan log carries it whole (section 
 them) and the table every scan starts from. No scan reads the dashboard of an earlier report: a scan
 looks at the community as it is, and starts from nothing an earlier one left but what a human merged.
 What a scan finds beyond the table shows in its report, and a scan that read everything proposes its
-dashboard as the table, with the pull request its curator opens (step 6): the table moves when that
-is merged, and until then the next scan finds the same again. Somebody may also edit the file (a row,
-a column, a cell) and have `python3 scripts/model_support.py save` write it as it is kept. The further
-main has moved from the table, the more a scan has to read again. `scripts/model_support.py` does what
-needs no judgement:
+dashboard as the table, with the pull request its curator opens (step 6). No scan writes the file: the
+table moves when that pull request is merged, and until then the next scan finds the same again.
+Somebody may also edit the file (a row, a column, a cell) and have `python3 scripts/model_support.py
+save` write it as it is kept. The further main has moved from the table, the more a scan has to read
+again. `scripts/model_support.py` does what needs no judgement:
 
-1. **Start** (`refresh`). From the repository's table, as of the day the table says it was read, and
-   as the checkout's commit has it: a change to the file that is not committed (an edit by hand, or
-   what another run's curator has written and not proposed yet) is no scan's start, and the
-   dashboard says so. Two scans of the same main give the same dashboard, in any container and
-   whatever was scanned before.
+1. **Start** (`refresh`). From the repository's table, as of the day the table says it was read. Two
+   scans of the same main give the same dashboard, in any container and whatever was scanned before.
    What a scan reports as changed is changed against the table. (The script can start from the
    dashboard of a report instead, `--previous`, with what that takes: a report is gone on from only
    when it reads whole, and not when a newer table wrote it. No scan gives it one.)
@@ -188,24 +185,28 @@ needs no judgement:
    stand, and a link to github.com goes through the redirect like the dashboard's own.
    `scripts/scan_log.py check` does not let a scan log be shared without a dashboard that reads back
    whole.
-6. **Table** (`save --state`). The curator has the scan's dashboard written into `model_support.json`,
-   and proposes it with the run's other changes to `knowledge/`, in one pull request to InferPilot's
-   repository: the scan's cells, and the time and the commits it read at. Merged, it is the table the
-   scans after it start from, and what they give as changed is changed since then. Only a scan that
-   read everything gives a table, since the table says up to when all was read and a later scan
-   lists what happened after: GitHub and the checkout read for all the dashboard needs, every lead
-   decided and none dropped, every merge a cell moved with confirmed on main by a reader (step 2).
-   Any other scan leaves the table as it is, and so does one that changed no cell: what it found is
-   in its log, and the next scan finds it again. One thing such a scan may not have read: where a
-   reader set a cell to something else than supported after `refresh` had taken its pull request's
-   merge for support, no lead was listed for that cell. Its cells go in, and the table keeps the time
-   and the commits it was read at, so that the next scan lists them. A scan that did not start from
-   the table as it is now is refused, and so is a table with changes that are not committed. A pull
-   request that is not merged moves nothing: the next scan starts from the same table and proposes
-   what it finds, the earlier one's cells among them, so the newest is the one to merge. Where no
-   pull request is opened, the curator puts the table back as the commit has it; and a table made
-   against another one than main has is not proposed (`scripts/propose_knowledge.py`, exit 4): git
-   would merge the two where they changed other lines, and the time would cover rows no scan read.
+6. **Table** (`scripts/propose_knowledge.py --table`). After a scan the curator gives the scan's
+   dashboard to the script that opens its pull request, which makes the repository's table of it:
+   the scan's cells, and the time and the commits it read at. The table is made on main as it is
+   then, in the copy of main the script proposes from, and goes into the run's one pull request,
+   with the cells that changed in the description. No checkout's `model_support.json` is written for
+   it, so no scan starts from a table that no human merged. Merged, it is the table the scans after
+   it start from, and what they give as changed is changed since then. Only a scan that read
+   everything gives a table, since the table says up to when all was read and a later scan lists
+   what happened after: it started from the table main has, GitHub and the checkout were read for
+   all the dashboard needs, every lead is decided and none was dropped, every merge a cell moved
+   with is confirmed on main by a reader (step 2), and every pull request a reader wrote into a cell
+   was read on GitHub. Any other scan gives none, and so does one that changed no cell: what it
+   found is in its log, and the next scan finds it again. One thing such a scan may not have read: a
+   cell that counted as supported when the leads were listed took none (step 3), and where a reader
+   then set it to something else, the pull requests and commits for it since the table was read
+   were shown to nobody. Its cells go in, and the table keeps the time and the commits it was read
+   at, so that the next scan lists them. An edit of the table by hand in the curator's checkout is
+   proposed as it is, like any change there, and the scan then gives none. A pull request that is
+   not merged moves nothing: the next scan starts from the same table and proposes what it finds,
+   the earlier one's cells among them, so the newest is the one to merge. Without a token that can
+   write to InferPilot's repository nothing is proposed, and nothing is written: the script prints
+   the command that proposes the table later, of the same dashboard.
 
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
@@ -291,7 +292,8 @@ Notes on single cells, of the same day:
   more, no scan reads everything, and none gives a table: the table then moves by hand again (the
   leads read, the cells and `as_of` edited, `save`). A table that is merged while the leads are few
   keeps them few (10 after six days, on 2026-12-01). To have a table carry the leads its scan did not
-  decide, as a report's dashboard can (`--previous`), is not built.
+  decide, as a report's dashboard can (`--previous`), is not built. Nor does a scan that changed no
+  cell move the table's time: the leads it decided are listed again until a cell changes.
 - **A pull request that left its cell.** One that closed beside another one of its cell is dropped
   from the cell (§3), and a table without it no longer has it read: reopened, it is found again only
   where it would be found new, which a pull request opened before the table was read is not.

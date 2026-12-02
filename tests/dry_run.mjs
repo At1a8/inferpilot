@@ -319,8 +319,14 @@ const scenarios = [
     check(opened.result.next.user.some((u) => u.endsWith('pull/7')) && !opened.result.next.user.some((u) => u.includes('--patch'))
       && opened.result.knowledge_patch === '', 'a pull request that is open needs no patch proposed');
     check(say.includes(`Unless exp_root is on a host mount, ${RUN} goes with the task's container: copy it out first, under the same name,`
-      + ' which the branch takes, and give the command\'s three paths as they are in the copy'),
+      + ' which the branch takes, and give the command\'s paths as they are in the copy'),
       `the user is told the run directory may not outlive the container, and what the command needs of a copy: ${say}`);
+    // After a scan the same command carries the scan's dashboard: it then proposes the table that scan gives, too.
+    const scanned = await run({ mode: 'scan', framework_dir: '' }, { 'curator:learn': () => ({ updates, pr_url: '',
+      patch_path: `${RUN}/knowledge.patch`, notes: 'GITHUB_TOKEN is not set' }) });
+    const table = (scanned.result.next.user || []).find((u) => u.includes('knowledge.patch')) || '';
+    check(table.endsWith(`--run-dir ${RUN} --body ${RUN}/knowledge_pr.md --patch ${RUN}/knowledge.patch --table ${RUN}/model_support.json`)
+      && !say.includes('--table'), `a scan's saved patch is proposed with the scan's dashboard, and no other task's is: ${table}`);
     const odd = await run({ mode: 'feature', task: 't' }, { 'curator:learn': () => ({ updates, pr_url: '',
       patch_path: `${RUN}/my runs/it's; echo x.patch`, notes: 'GITHUB_TOKEN is not set' }) });
     const quoted = (odd.result.next.user || []).find((u) => u.includes('--patch')) || '';
@@ -5480,10 +5486,11 @@ const scenarios = [
       const c = r.calls.find((x) => x.key === key);
       check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
     }
-    // The curator, the one role that changes knowledge/, has what the scan found written into the repository's table
-    // and proposes it: the table moves when a human merges that, and the scans after it start from there.
+    // The curator, the one role that changes knowledge/, gives the scan's dashboard to the script that opens its pull
+    // request, which makes the repository's table of it on main: the table moves when a human merges that, the scans
+    // after it start from there, and no role writes the checkout's table.
     for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
-      ['director', 'model_support.py render'], ['curator', 'model_support.py save --state <model_support_path>']]) {
+      ['director', 'model_support.py render'], ['curator', 'propose_knowledge.py --run-dir RUN_DIR --table <model_support_path>']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
     }

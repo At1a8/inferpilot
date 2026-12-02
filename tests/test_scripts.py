@@ -1826,6 +1826,7 @@ class ModelSupportTest(unittest.TestCase):
         busy = model_support.urllib.error.HTTPError("https://api.github.com", 503, "Unavailable", {}, None)
         got = model_support.set_cell(dash, state, "glm", "amd", "pd", "open #999", "its test passes", fetch=self.github({999: busy}))
         self.assertEqual((got["cell"], got["notes"]), ("open #999", ["GitHub could not be read for o/fw#999 (HTTP 503): it is kept as written"]))
+        self.assertEqual(state["unread"], {"glm/amd/pd": ["#999"]}, "and the scan's state says that nobody read it")
         self.assertEqual(model_support.set_cell(dash, state, "glm", "amd", "pd", "#999", "read on main", github=False)["cell"], "#999",
                          "and the reader's word stands where GitHub is not asked")
 
@@ -1883,9 +1884,11 @@ class ModelSupportTest(unittest.TestCase):
                                      fetch=self.github({62: down}))
         self.assertEqual(got["cell"], "draft #62 into miles", "the base the reader gave is not dropped for one nobody read")
         self.assertRegex(got["notes"][0], r"^GitHub could not be read for o/fw#62 \(.*timed out.*\): it is kept as written$")
+        self.assertEqual(state["unread"], {"glm/amd/pd": ["#62"]}, "the scan's state says which pull requests no one read: it gives no table")
         got = model_support.set_cell(dash, state, "glm", "amd", "pd", "draft #62", "ready since",
                                      fetch=self.github({62: self.pull(62, "open", base="miles")}))
         self.assertEqual((got["cell"], state["pulls"]["o/fw#62"].get("partial")), ("open #62 into miles", None))
+        self.assertNotIn("unread", state, "set again with GitHub read, the cell holds nothing as written")
         # What was read is not asked for again; and with github false, each pull request is kept as written,
         # whatever was read of it before.
         state["pulls"]["o/fw#20"] = self.pull(20, "draft")
@@ -1893,6 +1896,13 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual((got["cell"], got["notes"]), ("draft #20", ["#20 is draft on GitHub: written as `draft #20`"]))
         got = model_support.set_cell(dash, state, "kimi", "amd", "pd", "#20", "the reader's word, GitHub not asked", github=False)
         self.assertEqual((got["cell"], got["notes"]), ("#20", []))
+        # One that left its cell is not in it: written as closed and not read, beside one GitHub gives as open again.
+        got = model_support.set_cell(dash, state, "glm", "amd", "sp", "✗; closed #30; closed #31", "two attempts",
+                                     fetch=self.github({30: down, 31: self.pull(31, "open")}))
+        self.assertEqual((got["cell"], state["unread"]), ("✗; open #31", {"kimi/amd/pd": ["#20"]}))
+        with tempfile.TemporaryDirectory() as d:
+            model_support.write_state(str(Path(d, "scan.json")), dash, state)
+            self.assertEqual(model_support.read_state(str(Path(d, "scan.json")))[1]["unread"], state["unread"], "kept with the scan's dashboard")
 
     def test_words_from_outside_cannot_end_the_dashboard(self):
         """A pull request's title is anyone's to write, and the report gives it. One that holds the dashboard's closing
@@ -2182,64 +2192,34 @@ class ModelSupportTest(unittest.TestCase):
                 self.assertEqual(run("render", "--state", state, "--into", report)[0], 0)
                 self.assertEqual(Path(report).read_text(encoding="utf-8"), want)
                 self.assertEqual(run("check", report, "--store", store)[0], 0)
-            # The repository's file after an edit by hand: save writes it again as it is kept.
+            # The repository's file is edited by hand only, and save writes it again as it is kept. No scan writes it:
+            # its table moves with the curator's pull request, made on main (propose_knowledge.py --table), so save
+            # takes no scan's dashboard.
             self.assertEqual(run("save", "--store", store)[0], 0)
             self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
-            # A scan that did not read everything gives no table: this one read no pull request and no checkout.
-            rc, out, err = run("save", "--state", state, "--store", store)
-            self.assertEqual((rc, json.loads(out)), (0, {
-                "store": store, "saved": False, "cells": [], "read": "2026-11-25T00:00:00Z", "time_kept_for": [],
-                "why": ["GitHub was not read for all the dashboard needs",
-                        "the framework's checkout was not read for all the dashboard needs"]}), err)
+            with self.assertRaises(SystemExit, msg="a scan's dashboard is not written to the repository's file"):
+                run("save", "--state", state, "--store", store)
             self.assertEqual(Path(store).read_text(encoding="utf-8"), model_support.store_text(model_support.Dashboard(self.TINY)))
-            # One that did: the table is its dashboard, here with the cell a reader set, as of when it was read.
-            whole = json.loads(Path(state).read_text(encoding="utf-8"))
-            at = whole["as_of"]["at"]
-            whole["as_of"].update(pulls=at, commits_at=at)
-            Path(state).write_text(json.dumps(whole), encoding="utf-8")
-            rc, out, err = run("save", "--state", state, "--store", store)
-            self.assertEqual((rc, json.loads(out)), (0, {"store": store, "saved": True, "cells": ["PD · Kimi-K3.1 · AMD"],
-                                                         "read": at, "why": [], "time_kept_for": []}), err)
-            table = model_support.load_store(store)
-            self.assertEqual((self.text(table, "kimi_amd_pd"), table.as_of, Path(store).read_text(encoding="utf-8")),
-                             ("open #20", {"pulls": at, "commits": self.TINY["as_of"]["commits"]}, model_support.store_text(table)))
-            # The same scan again: the table is no longer the one it started from, and nothing is written over it.
-            rc, out, err = run("save", "--state", state, "--store", store)
-            self.assertEqual((rc, out), (1, ""))
-            self.assertIn("is not the table this scan started from", err)
-            # A scan that started from the table as it is now, read everything and changed no cell leaves the file alone.
-            again = str(Path(d, "again.json"))
-            self.assertEqual(run("refresh", "--store", store, "--no-github", "--out", again)[0], 0)
-            whole = json.loads(Path(again).read_text(encoding="utf-8"))
-            whole["as_of"].update(pulls=whole["as_of"]["at"], commits_at=whole["as_of"]["at"])
-            Path(again).write_text(json.dumps(whole), encoding="utf-8")
-            before = Path(store).stat().st_mtime_ns
-            rc, out, err = run("save", "--state", again, "--store", store)
-            self.assertEqual((rc, json.loads(out)["saved"], json.loads(out)["why"], json.loads(out)["read"], Path(store).stat().st_mtime_ns),
-                             (0, False, ["no cell differs from the table"], at, before), err)
-            self.assertEqual(run("save", "--state", str(Path(d, "nothing.json")), "--store", store)[0], 1)
             self.assertEqual(run("render", "--state", str(Path(d, "nothing.json")))[0], 1)
 
     def test_a_scan_that_read_everything_gives_the_table_that_the_curator_proposes(self):
-        """save --state: the scan's cells and the time it read at, for the pull request that moves the table. The table
-        says up to when everything was read, so only a scan that read everything gives one: any other leaves it as it
-        is, and says why."""
+        """table_from: the scan's cells and the time it read at, for the pull request that moves the table
+        (scripts/propose_knowledge.py --table). The table says up to when everything was read, so only a scan that read
+        everything gives one: any other gives none, and says why."""
         store = self.tiny()
         dash, state = model_support.start(store)
-        self.assertTrue(model_support.refresh_pulls(dash, state, self.github({
-            20: self.pull(20, "open"), 21: self.pull(21, "merged", at="2026-11-28"), 14: self.pull(14, base="miles"),
-            13: self.pull(13, "closed")})))
+        github = self.github({20: self.pull(20, "open"), 21: self.pull(21, "merged", at="2026-11-28"), 14: self.pull(14, base="miles"),
+                              13: self.pull(13, "closed")})
+        self.assertTrue(model_support.refresh_pulls(dash, state, github))
         at = "2026-12-01T13:39:27Z"
         read = {"pulls": at, "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40}, "commits_at": at, "at": at}
         dash.as_of = dict(read)
         cells = lambda d: {k: model_support.cell_text(v) for k, v in d.cells.items()}  # noqa: E731
         # A merge that took a ✗ off its cell on GitHub's word alone: until a reader confirms it on main, no table.
-        table, why, kept = model_support.table_from(store, dash, state)
-        self.assertEqual((why, kept, cells(table), table.as_of),
-                         (["no reader confirmed on main what the merge of a pull request was taken to mean for SP · Kimi-K3.1 · AMD"],
-                          [], cells(store), store.as_of))
+        self.assertEqual(model_support.table_from(store, dash, state), (
+            None, ["no reader confirmed on main what the merge of a pull request was taken to mean for SP · Kimi-K3.1 · AMD"], []))
         # Confirmed: the table is the scan's dashboard, as of the time and the commits the scan read at.
-        model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", github=False)
+        model_support.set_cell(dash, state, "kimi", "amd", "sp", "#21", "test/amd/test_kimi_sp.py runs it on MI355X", fetch=github)
         table, why, kept = model_support.table_from(store, dash, state)
         self.assertEqual((why, kept, cells(table)), ([], [], cells(dash)))
         self.assertEqual((self.text(table, "kimi_amd_pd"), self.text(table, "kimi_amd_sp")), ("open #20", "#21"))
@@ -2247,7 +2227,8 @@ class ModelSupportTest(unittest.TestCase):
         self.assertEqual(self.text(store, "kimi_amd_pd"), "draft #20", "the table it was given is not changed")
         self.assertEqual(cells(model_support.Dashboard(json.loads(model_support.store_text(table)))), cells(table), "kept as a file, it reads back")
         # What a scan did not read, each alone: a lead nobody decided, leads beyond those a dashboard keeps (no reader
-        # was shown them), GitHub or the checkout not read whole, no checkout at all.
+        # was shown them), GitHub or the checkout not read whole, no checkout at all, a pull request that a reader
+        # wrote into a cell while GitHub was not read for it.
         lead = {"id": "L1", "kind": "opened", "ref": "#62", "as": "open #62", "title": "t", "date": "", "url": "", "cells": []}
         for change, said in (
                 (lambda d, s: s.update(leads=[dict(lead)]), "1 lead is undecided: L1"),
@@ -2255,74 +2236,65 @@ class ModelSupportTest(unittest.TestCase):
                 (lambda d, s: s.update(leads=[dict(lead)], dropped=2), "3 leads are undecided: L1 (2 of them beyond those a dashboard keeps)"),
                 (lambda d, s: d.as_of.update(pulls="2026-11-25T00:00:00Z"), "GitHub was not read for all the dashboard needs"),
                 (lambda d, s: d.as_of.update(commits_at="2026-11-25T00:00:00Z"), "the framework's checkout was not read for all the dashboard needs"),
-                (lambda d, s: d.as_of.pop("commits_at"), "the framework's checkout was not read for all the dashboard needs")):
+                (lambda d, s: d.as_of.pop("commits_at"), "the framework's checkout was not read for all the dashboard needs"),
+                (lambda d, s: model_support.set_cell(d, s, "glm", "amd", "pd", "open #50; open #51", "two attempts", github=False),
+                 "GitHub was not read for #50, #51 of PD · GLM-5.3-Flash · AMD: a reader wrote them, and they are as written")):
             d2, s2 = copy.deepcopy(dash), copy.deepcopy(state)
             change(d2, s2)
-            table, why, kept = model_support.table_from(store, d2, s2)
-            self.assertEqual((why, kept, cells(table), table.as_of), ([said], [], cells(store), store.as_of), said)
+            self.assertEqual(model_support.table_from(store, d2, s2), (None, [said], []), said)
         decided = {**copy.deepcopy(state), "leads": [{**lead, "decided": "skipped: about another model"}]}
         self.assertEqual(model_support.table_from(store, dash, decided)[1], [], "a lead that is decided keeps no table back")
-        # One thing a scan that read everything may not have read. It took the merge for support before it listed its
-        # leads, so the cell took none; a reader then found it reachable only. The cells go in, and the table keeps the
-        # time it was read at: the next scan lists the leads of that cell.
+        # Nor does a scan that changed no cell: the table would move for its time alone.
+        same, s0 = model_support.start(store)
+        same.as_of = dict(read)
+        self.assertEqual(model_support.table_from(store, same, s0), (None, ["no cell differs from the table"], []))
+        # One thing a scan that read everything may not have read. A cell that counted as supported when the leads
+        # were listed took none: by a merge the scan took for support, which a reader then finds reachable only; or in
+        # the table already, which a reader then empties for a revert. The cells go in, and the table keeps the time
+        # it was read at: the next scan lists the leads of those cells.
         d3, s3 = copy.deepcopy(dash), copy.deepcopy(state)
-        model_support.set_cell(d3, s3, "kimi", "amd", "sp", "(#21)", "merged, and no test or recipe runs it", github=False)
+        model_support.set_cell(d3, s3, "kimi", "amd", "sp", "(#21)", "merged, and no test or recipe runs it", fetch=github)
         table, why, kept = model_support.table_from(store, d3, s3)
         self.assertEqual((why, kept, self.text(table, "kimi_amd_sp"), self.text(table, "kimi_amd_pd"), table.as_of),
                          ([], ["SP · Kimi-K3.1 · AMD"], "(#21)", "open #20", store.as_of))
-        # A scan that did not start from the table as it is now is refused: another cell, another row, another time
-        # or commit it was read at, when its commits were read.
+        d4, s4 = copy.deepcopy(dash), copy.deepcopy(state)
+        model_support.set_cell(d4, s4, "kimi", "nvidia", "pd", "", "a commit of main reverts the pull request it cited", fetch=github)
+        table, why, kept = model_support.table_from(store, d4, s4)
+        self.assertEqual((why, kept, self.text(table, "kimi_nvidia_pd"), table.as_of), ([], ["PD · Kimi-K3.1 · NVIDIA"], "", store.as_of))
+        # A scan that did not start from the table as it is now gives none: another cell, another row, another time
+        # or commit it was read at, when its commits were read. Nor one that started from a report.
         tiny = json.loads(json.dumps(self.TINY))
         as_of = tiny["as_of"]
         for moved in (self.tiny(kimi_amd_pd="open #20"), model_support.Dashboard({**tiny, "retired": ["a row that was taken out"]}),
                       model_support.Dashboard({**tiny, "as_of": {**as_of, "pulls": "2026-11-26T00:00:00Z"}}),
                       model_support.Dashboard({**tiny, "as_of": {**as_of, "commits": {**as_of["commits"], "o/fw": "d" * 40}}}),
-                      model_support.Dashboard({**tiny, "as_of": {**as_of, "commits_at": "2026-11-24T00:00:00Z"}})):
-            with self.assertRaisesRegex(model_support.Unreadable, "is not the table this scan started from"):
-                model_support.table_from(moved, dash, state)
-        same = model_support.Dashboard({**tiny, "as_of": {**as_of, "commits_at": as_of["pulls"]}})
-        self.assertEqual(model_support.table_from(same, dash, state)[1], [], "the commits' time written out is the same table")
-        with self.assertRaisesRegex(model_support.Unreadable, "it started from the previous report"):
-            model_support.table_from(store, dash, {**state, "base_from": "the previous report"})
-
-    @unittest.skipUnless(shutil.which("git"), "needs git")
-    def test_a_scan_starts_from_the_table_as_the_checkouts_commit_has_it(self):
-        """A change to the table that is not committed is no scan's start: an edit by hand, or the table the curator of
-        a run that has ended wrote and has not proposed yet. Nor is a scan's table written onto one."""
-        def run(*argv):
-            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-                rc = model_support.main(list(argv))
-            return rc, out.getvalue(), err.getvalue()
-
-        with tempfile.TemporaryDirectory() as d:
-            store, state = str(Path(d, "model_support.json")), str(Path(d, "scan.json"))
-            Path(store).write_text(model_support.store_text(self.tiny()), encoding="utf-8")
-            self.assertEqual((model_support.committed(store), model_support.uncommitted(store)), (None, False), "no checkout: it cannot be told")
-            git("init", "-q", cwd=d)
-            git("add", "model_support.json", cwd=d)
-            git("commit", "-q", "-m", "the table", cwd=d)
-            self.assertEqual((model_support.committed(store), model_support.uncommitted(store)), (model_support.store_text(self.tiny()), False))
-            written = model_support.store_text(self.tiny(kimi_amd_pd="open #20"))
-            Path(store).write_text(written, encoding="utf-8")
-            self.assertTrue(model_support.uncommitted(store))
-            rc, out, err = run("refresh", "--store", store, "--no-github", "--out", state)
-            self.assertEqual(rc, 0, err)
-            started = json.loads(Path(state).read_text(encoding="utf-8"))
-            self.assertEqual((started["base"]["kimi"]["amd"]["pd"], started["cells"]["kimi"]["amd"]["pd"]), (["draft #20"], ["draft #20"]),
-                             "from the table as the commit has it")
-            self.assertIn(model_support.UNCOMMITTED, started["notes"])
-            self.assertIn("  note     The table in this checkout has changes that are not committed", out)
-            self.assertIn("- The table in this checkout has changes that are not committed", run("render", "--state", state)[1],
-                          "and the scan log says so")
-            rc, out, err = run("save", "--state", state, "--store", store)
-            self.assertEqual((rc, out), (1, ""))
-            self.assertIn("has changes that are not committed", err)
-            self.assertEqual(Path(store).read_text(encoding="utf-8"), written, "left as it is: it is somebody's")
-            # Put back as the commit has it, which is how a table that was written and not proposed is put back.
-            git("checkout", "HEAD", "--", "model_support.json", cwd=d)
-            self.assertEqual(run("refresh", "--store", store, "--no-github", "--out", state)[0], 0)
-            self.assertNotIn(model_support.UNCOMMITTED, json.loads(Path(state).read_text(encoding="utf-8"))["notes"])
-            self.assertEqual(json.loads(run("save", "--state", state, "--store", store)[1])["saved"], False)
+                      model_support.Dashboard({**tiny, "as_of": {**as_of, "commits_at": "2026-11-24T00:00:00Z"}}, "the table on main")):
+            table, why, kept = model_support.table_from(moved, dash, state)
+            self.assertEqual((table, kept, len(why)), (None, [], 1))
+            self.assertRegex(why[0], r"^%s is not the table this scan started from \(it started from the repository's table, read "
+                                     r"2026-11-25 00:00 UTC\)" % moved.where)
+        written_out = model_support.Dashboard({**tiny, "as_of": {**as_of, "commits_at": as_of["pulls"]}})
+        self.assertEqual(model_support.table_from(written_out, dash, state)[1], [], "the commits' time written out is the same table")
+        self.assertIn("it started from the previous report", model_support.table_from(store, dash, {**state, "base_from": "the previous report"})[1][0])
+        # As the pull request that proposes it describes it: the cells that changed as section 5 of the scan log gives
+        # them, each pull request a link through the redirect and no bare #n; without the words of a title or of a
+        # reader where those must stay out; and what the table keeps.
+        link = "[#20](%s20)" % self.LINK
+        words = model_support.table_words(dash, state, [])
+        self.assertTrue(words.startswith(
+            "### `knowledge/model_support.json`: the model support dashboard's table\n\nThe table as the scan gives it: 2 cells changed "
+            "since the table was read (2026-11-25 00:00 UTC), and it is now as read 2026-12-01 13:39 UTC.\n\n"
+            "| Feature | Model | Platform | Was | Now | Evidence |\n|---|---|---|---|---|---|\n"
+            "| PD | Kimi-K3.1 | AMD | draft %s | open %s | %s pull request 20: ready for review |\n" % (link, link, link)), words)
+        self.assertIn("pull request 21: merged 2026-11-28; test/amd/test_kimi_sp.py runs it on MI355X |\n", words)
+        self.assertNotRegex(words, r"(?<![\w`/\[])#\d", "no bare #n: in a pull request of InferPilot's repository it would be that repository's")
+        short = model_support.table_words(dash, state, [], whole=False)
+        self.assertIn("| PD | Kimi-K3.1 | AMD | draft %s | open %s | %s: ready for review |\n" % (link, link, link), short)
+        self.assertNotIn("test_kimi_sp.py", short)
+        keeps = model_support.table_words(d3, s3, ["SP · Kimi-K3.1 · AMD"])
+        self.assertIn("2 cells changed since the table was read (2026-11-25 00:00 UTC).\n", keeps)
+        self.assertIn("\nThe table keeps the time and the commits it was read at. SP · Kimi-K3.1 · AMD counted as supported when the scan "
+                      "listed its leads,", keeps)
 
     def test_a_dashboard_that_cannot_be_read_says_why(self):
         for change, said in ((lambda d: d.update(schema=2), "schema 2"), (lambda d: d["repos"].pop(""), "no framework repository"),
@@ -3238,15 +3210,15 @@ class ProposeKnowledgeTest(unittest.TestCase):
         self.show = lambda ref: subprocess.run(["git", "--git-dir", str(self.origin), "show", ref],
                                                capture_output=True, text=True).stdout
 
-    def propose(self, token="t", api=None, extra=(), inferpilot=None):
+    def propose(self, token="t", api=None, extra=(), inferpilot=None, body=True):
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
         if token:
             env["GITHUB_TOKEN"] = token
         with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out, \
                 redirect_stderr(io.StringIO()) as err, mock.patch.object(propose_knowledge, "api", side_effect=api):
-            rc = propose_knowledge.main(["--run-dir", str(self.run), "--body", str(self.body), "--repo", "At1a8/inferpilot",
-                                         "--inferpilot-dir", str(inferpilot or self.inferpilot), "--push-url", str(self.origin),
-                                         *extra])
+            rc = propose_knowledge.main(["--run-dir", str(self.run), *(["--body", str(self.body)] if body else []),
+                                         "--repo", "At1a8/inferpilot", "--inferpilot-dir", str(inferpilot or self.inferpilot),
+                                         "--push-url", str(self.origin), *extra])
         return rc, out.getvalue(), err.getvalue()
 
     @staticmethod
@@ -3276,42 +3248,172 @@ class ProposeKnowledgeTest(unittest.TestCase):
         body = calls[1][2]["body"]
         self.assertTrue(body.startswith("KI-002: GLM-5.3") and "KI-001 is KI-002 here" in body, body)
 
-    def test_a_table_made_against_another_table_than_mains_is_not_proposed(self):
-        """The model support dashboard's table says up to when everything was read, for the rows its scan started from.
-        A change to it stands on the table it was made against: git would merge it with another wherever the two
-        changed other lines, and the time would cover a row no scan read."""
-        table = "knowledge/model_support.json"
-        text = lambda read, rows: '{\n "as_of": "%s",\n "a": 1,\n "b": 2,\n "c": 3,\n "d": 4,\n "rows": [%s]\n}\n' % (read, rows)  # noqa: E731
+    TABLE = "knowledge/model_support.json"
+    READ = "2026-12-01T13:39:27Z"  # when the scans of these tests read everything
+
+    def table_on_main(self):
+        """The model support dashboard's table on main and in the checkout: the small one of ModelSupportTest."""
+        (self.inferpilot / self.TABLE).write_text(model_support.store_text(model_support.Dashboard(ModelSupportTest.TINY)), encoding="utf-8")
+        git("add", "-A", cwd=self.inferpilot)
+        git("commit", "-q", "-m", "the table", cwd=self.inferpilot)
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=self.inferpilot)
+
+    def scan(self, name="model_support.json", why="ready for review, with its test", lead=False):
+        """A scan's dashboard in the run directory. It started from the small table, read everything, and a reader set
+        one cell with a pull request GitHub gave: PD of Kimi-K3.1 on AMD, a draft that is ready. `lead`: with a
+        lead nobody decided."""
+        dash, state = model_support.start(model_support.Dashboard(json.loads(json.dumps(ModelSupportTest.TINY))))
+        model_support.set_cell(dash, state, "kimi", "amd", "pd", "open #20", why, fetch=lambda repo, number: {
+            "number": number, "title": "[Feat] [AMD] kimi-k3: PD on MI355X", "state": "open", "base": "", "at": "2026-11-29"})
+        dash.as_of = {"pulls": self.READ, "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40}, "commits_at": self.READ, "at": self.READ}
+        if lead:
+            state["leads"] = [{"id": "L1", "kind": "opened", "ref": "#62", "as": "open #62", "title": "t", "date": "", "url": "", "cells": []}]
+        model_support.write_state(str(self.run / name), dash, state)
+        return str(self.run / name)
+
+    def given(self, **cells):
+        """The table that scan gives, as the file is kept: the small table with its cell, as read when the scan read."""
+        want = json.loads(json.dumps(ModelSupportTest.TINY))
+        want["cells"]["kimi"]["amd"]["pd"] = ["open #20"]
+        want["as_of"] = {"pulls": self.READ, "commits": {"o/fw": "c" * 40, "o/mono": "b" * 40}}
+        for key, cell in cells.items():
+            m, p, f = key.split("_")
+            want["cells"][m][p][f] = cell
+        return model_support.store_text(model_support.Dashboard(want))
+
+    def status(self):
+        return subprocess.run(["git", "-C", str(self.inferpilot), "status", "--porcelain"], capture_output=True, text=True).stdout
+
+    def test_a_scans_table_is_made_on_main_and_proposed_and_the_checkout_is_not_written(self):
+        """--table, after a scan: the model support dashboard's table as the scan gives it goes into the curator's pull
+        request. It is made in the throwaway worktree, on main's table: the checkout's file, which the next scan
+        there starts from, is never written with a table that no human merged."""
+        self.table_on_main()
+        state, branch = self.scan(), "inferpilot/knowledge/%s:%s" % (self.run.name, self.TABLE)
+        before = (self.inferpilot / self.TABLE).read_text(encoding="utf-8")
+        # The table alone: the curator changed nothing, and wrote no description.
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", state], body=False)
+        self.assertEqual(rc, 0, err)
+        got = json.loads(out)
+        self.assertEqual((got["action"], got["files"], got["table"]), ("created", [self.TABLE], {
+            "proposed": True, "cells": ["PD · Kimi-K3.1 · AMD"], "read": self.READ, "time_kept_for": []}))
+        self.assertEqual(self.show(branch), self.given(), "the scan's cell, and the time and the commits it read at")
+        self.assertEqual(((self.inferpilot / self.TABLE).read_text(encoding="utf-8"), self.status()), (before, ""), "the checkout is as it was")
+        self.assertFalse((self.run / "knowledge.patch").exists(), "no patch: nothing changed under knowledge/ here")
+        link = "[#20](%s20)" % ModelSupportTest.LINK
+        said = calls[1][2]["body"]
+        self.assertTrue(said.startswith("### `knowledge/model_support.json`: the model support dashboard's table\n\nThe table as the scan "
+                                        "gives it: 1 cell changed since the table was read (2026-11-25 00:00 UTC), and it is now as "
+                                        "read 2026-12-01 13:39 UTC.\n"), said)
+        self.assertIn("| PD | Kimi-K3.1 | AMD | draft %s | open %s | %s [Feat] [AMD] kimi-k3: PD on MI355X; ready for review, with its "
+                      "test |\n\n%s\n" % (link, link, link, propose_knowledge.MARKER), said)
+        # With a change of the curator's own: one pull request, its description then the table's section.
+        (self.inferpilot / "knowledge" / "dispatch.md").write_text("dcp 8: a row\n")
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", state])
+        self.assertEqual((rc, json.loads(out)["files"] if rc == 0 else err), (0, ["knowledge/dispatch.md", self.TABLE]))
+        said = calls[1][2]["body"]
+        self.assertTrue(said.startswith("KI-001: GLM-5.3 with --dcp-size 8 on MI300X, from issue #41299.\n\n### `knowledge/model_support.json`"), said)
+        self.assertEqual((self.show(branch), self.show(branch.replace(self.TABLE, "knowledge/dispatch.md"))), (self.given(), "dcp 8: a row\n"))
+        self.assertEqual(((self.inferpilot / self.TABLE).read_text(encoding="utf-8"), self.status()), (before, ""),
+                         "the curator's own change is on the branch, as ever; the table was never in the checkout")
+        # Words from outside that name something local stay out of the description: the cell goes without them.
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", self.scan("leaky.json", why="its weights are in /data/models/x")],
+                                    body=False)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("| PD | Kimi-K3.1 | AMD | draft %s | open %s | %s |\n" % (link, link, link), calls[1][2]["body"])
+        self.assertNotIn("/data/models", calls[1][2]["body"])
+        # Nor do they go in where they take more room than the scan log gives its own section.
+        calls = []
+        with mock.patch.object(model_support, "BLOCK_MAX", 300):
+            rc, out, err = self.propose(api=self.github(calls), extra=["--table", state], body=False)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("ready for review, with its test", calls[1][2]["body"])
+        # A description is needed for changes under knowledge/, as ever; not for the table alone.
+        (self.inferpilot / "knowledge" / "dispatch.md").write_text("dcp 8: a row\n")
+        rc, out, err = self.propose(api=self.github([]), extra=["--table", state], body=False)
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("--body is needed: the description of the changes under knowledge/ (knowledge/dispatch.md)", err)
+
+    def test_a_scan_gives_no_table_where_it_did_not_read_everything_or_main_has_another_table(self):
+        self.table_on_main()
+        state, branch = self.scan(), "inferpilot/knowledge/%s:%s" % (self.run.name, self.TABLE)
+        # A lead nobody decided: no table, and with nothing else to propose, no pull request and no request at all.
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", self.scan("undecided.json", lead=True)], body=False)
+        self.assertEqual((rc, json.loads(out), calls, self.show(branch)), (0, {
+            "action": "none", "reason": "no changes under knowledge/", "table": {"proposed": False, "why": ["1 lead is undecided: L1"]}}, [], ""), err)
+        # A dashboard that is not there: the same, and the curator's own change is proposed all the same.
+        (self.inferpilot / "knowledge" / "dispatch.md").write_text("dcp 8: a row\n")
+        rc, out, err = self.propose(api=self.github([]), extra=["--table", str(self.run / "nothing.json")])
+        got = json.loads(out)
+        self.assertEqual((rc, got["files"], got["table"]["proposed"]), (0, ["knowledge/dispatch.md"], False), err)
+        self.assertIn("nothing.json cannot be read", got["table"]["why"][0])
+        # The checkout's own edit of the table, by hand: it is proposed as it is, like any change under knowledge/,
+        # and the scan gives no table over it.
+        by_hand = self.given(kimi_nvidia_pd=["#10", "#15"])
+        (self.inferpilot / self.TABLE).write_text(by_hand, encoding="utf-8")
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", state])
+        got = json.loads(out)
+        self.assertEqual((rc, got["files"], got["table"]), (0, [self.TABLE], {
+            "proposed": False, "why": ["the change under knowledge/ edits the table itself, and is proposed as it is"]}), err)
+        self.assertEqual(self.show(branch), by_hand)
+        self.assertNotIn("the model support dashboard's table", calls[1][2]["body"])
+        # Main's table moves meanwhile: another scan's table is merged. This scan started from the one before, and
+        # its checkout still has that: main's table takes nothing of it, whatever lines the two changed.
         other = self.origin.parent / "other"
         git("clone", "-q", "-b", "main", str(self.origin), str(other))
-        (other / table).write_text(text("2026-11-25", '"kimi"'))
-        git("add", "-A", cwd=other)
-        git("commit", "-q", "-m", "the table", cwd=other)
+        moved = self.given(kimi_amd_pd=["draft #20"], glm_amd_sp=["✗", "open #33"])
+        (other / self.TABLE).write_text(moved, encoding="utf-8")
+        git("commit", "-q", "-am", "the table, as another scan gave it", cwd=other)
         git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=other)
-        git("pull", "-q", "origin", "main", cwd=self.inferpilot)
-        # Made against the table main has: proposed.
-        (self.inferpilot / table).write_text(text("2026-12-01", '"kimi"'))
-        rc, out, err = self.propose(api=self.github([]))
-        self.assertEqual((rc, json.loads(out)["files"] if rc == 0 else err), (0, [table]))
-        branch = "inferpilot/knowledge/%s:%s" % (self.run.name, table)
-        self.assertEqual(self.show(branch), text("2026-12-01", '"kimi"'))
-        # Main's table gets a row by hand. A checkout behind it gives the time its scan read at: another line.
-        (other / table).write_text(text("2026-11-25", '"kimi", "glm"'))
-        git("commit", "-q", "-am", "a row", cwd=other)
-        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=other)
-        (self.inferpilot / table).write_text(text("2026-12-02", '"kimi"'))
-        rc, out, err = self.propose(api=self.github([]))
-        self.assertEqual((rc, out), (4, ""))
-        self.assertIn("git apply: knowledge/model_support.json: main has another table than the one this change was made against", err)
-        self.assertEqual(self.show(branch), text("2026-12-01", '"kimi"'), "nothing was pushed: no table with the new row as read on 2026-12-02")
-        self.assertEqual((self.inferpilot / table).read_text(), text("2026-12-02", '"kimi"'), "the change stays in the checkout")
-        # Once the checkout has main's table, its change is made against it.
-        git("checkout", "HEAD", "--", table, cwd=self.inferpilot)
-        git("pull", "-q", "origin", "main", cwd=self.inferpilot)
-        (self.inferpilot / table).write_text(text("2026-12-02", '"kimi", "glm"'))
-        rc, out, err = self.propose(api=self.github([]))
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(self.show(branch), text("2026-12-02", '"kimi", "glm"'))
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", state], body=False)
+        got = json.loads(out)
+        self.assertEqual((rc, got["action"], got["table"]["proposed"], len(calls), self.status()), (0, "none", False, 0, ""), err)
+        self.assertRegex(got["table"]["why"][0], r"^the table on main is not the table this scan started from \(it started from the "
+                                                 r"repository's table, read 2026-11-25 00:00 UTC\)")
+        self.assertEqual(self.show(branch), by_hand, "nothing was pushed: the branch is as the proposal before left it")
+        # With a change of the curator's own, that is proposed, on main's table as it is.
+        (self.inferpilot / "knowledge" / "dispatch.md").write_text("dcp 8: a row\n")
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--table", state])
+        got = json.loads(out)
+        self.assertEqual((rc, got["files"], got["table"]["proposed"], self.show(branch)), (0, ["knowledge/dispatch.md"], False, moved), err)
+        self.assertNotIn("the model support dashboard's table", calls[1][2]["body"])
+
+    def test_a_scans_table_that_cannot_be_proposed_yet_is_made_when_it_is(self):
+        """Without a token nothing is proposed, and nothing is written for the table: it is made of the scan's
+        dashboard when the command is run again."""
+        self.table_on_main()
+        state = self.scan()
+        rc, out, err = self.propose(token="", extra=["--table", state], body=False)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("GITHUB_TOKEN is not set; the table this scan gives is not proposed. It is made of %s when it is. Propose it later, "
+                      "from any InferPilot checkout, with:\n  python3 scripts/propose_knowledge.py --run-dir %s --table %s\n" % (
+                          state, self.run, state), err)
+        self.assertEqual((self.status(), sorted(f.name for f in self.run.iterdir())), ("", ["knowledge_pr.md", "model_support.json"]))
+        # With a change of the curator's own, the command that proposes its patch later carries the table.
+        (self.inferpilot / "knowledge" / "dispatch.md").write_text("dcp 8: a row\n")
+        rc, out, err = self.propose(token="", extra=["--table", state])
+        saved = self.run / "knowledge.patch"
+        self.assertEqual(rc, 2)
+        self.assertTrue(err.endswith("--run-dir %s --body %s --patch %s --table %s\n" % (self.run, self.body, saved, state)), err)
+        self.assertNotIn("model_support.json", saved.read_text(), "the patch is of the checkout's change: the table is not in it")
+        # That command, with a token: the patch and the table, in one pull request.
+        calls = []
+        rc, out, err = self.propose(api=self.github(calls), extra=["--patch", str(saved), "--table", state])
+        self.assertEqual((rc, json.loads(out)["files"] if rc == 0 else err), (0, ["knowledge/dispatch.md", self.TABLE]))
+        self.assertEqual(self.show("inferpilot/knowledge/%s:%s" % (self.run.name, self.TABLE)), self.given())
+        # A scan that gives no table has nothing to propose later either; and a dry run says what the scan gives.
+        rc, out, err = self.propose(token="", extra=["--table", self.scan("undecided.json", lead=True)], body=False)
+        self.assertEqual((rc, json.loads(out)["action"], err), (0, "none", ""))
+        rc, out, err = self.propose(token="", extra=["--table", state, "--dry-run"], body=False)
+        self.assertEqual((rc, json.loads(out)["table"], json.loads(out)["files"]), (0, {
+            "proposed": True, "cells": ["PD · Kimi-K3.1 · AMD"], "read": self.READ, "time_kept_for": []}, []), err)
 
     def test_the_patch_outlives_the_checkout_and_is_proposed_later_from_another(self):
         (self.inferpilot / "knowledge" / "known_issues.md").write_text("# Known issues\n\n## KI-001 — GLM-5.3 dcp 8\n")
