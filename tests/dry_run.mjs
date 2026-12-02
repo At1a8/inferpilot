@@ -1107,6 +1107,10 @@ const scenarios = [
     check(r.result.status === 'awaiting_design_review' && r.result.stopped_at === 'Design', `status ${r.result.status}`);
     check(!r.keys.includes('implementer:implement'), 'no implementation before review');
   }],
+  ['feature: stop_after Design', async () => {
+    const r = await run({ mode: 'feature', task: 't', stop_after: 'Design' });
+    check(r.result.status === 'stopped' && r.result.stopped_at === 'Design', `status ${r.result.status}`);
+  }],
   ['feature: a flagged design goes on by default; auto_approve_design false makes it wait', async () => {
     const flagged = {
       'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true,
