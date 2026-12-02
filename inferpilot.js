@@ -3790,7 +3790,9 @@ async function runScan() {
   C.candidates_path = col.candidates_path;
   // The model support dashboard as this scan made it (scripts/model_support.py): from the repository's table, with
   // the state GitHub has for its pull requests and what the scout decided. The dispatcher has it written into the
-  // scan log. No scan writes the repository's table, and none reads an earlier scan's.
+  // scan log. Where the scan read everything, the curator's pull request proposes it as the repository's table
+  // (scripts/propose_knowledge.py --table, which makes the table on main and writes no checkout): the table moves
+  // when a human merges that, and no scan reads an earlier scan's dashboard.
   C.model_support_path = `${col.run_dir}/model_support.json`;
   // What the scout said of its collection goes on with it: a step that failed, or read a part of its source,
   // does not stop the scan, and the scan log says in its Notes what it could not see.

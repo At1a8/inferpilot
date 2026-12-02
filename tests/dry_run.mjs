@@ -5480,15 +5480,16 @@ const scenarios = [
       const c = r.calls.find((x) => x.key === key);
       check(c && c.ins.model_support_path === at, `${key} is told where the scan's dashboard is: ${c && c.ins.model_support_path}`);
     }
+    // The curator, the one role that changes knowledge/, gives the scan's dashboard to the script that opens its pull
+    // request, which makes the repository's table of it on main: the table moves when a human merges that, the scans
+    // after it start from there, and no role writes the checkout's table.
     for (const [role, command] of [['scout', 'model_support.py refresh'], ['dispatcher', 'model_support.py render'],
-      ['director', 'model_support.py render']]) {
+      ['director', 'model_support.py render'], ['curator', 'propose_knowledge.py --run-dir RUN_DIR --table <model_support_path>']]) {
       const doc = readFileSync(path.join(INFERPILOT, 'roles', `${role}.md`), 'utf8').replace(/\s+/g, ' ');
       check(doc.includes(command), `roles/${role}.md does not give the command for its part: ${command}`);
     }
-    // No scan writes the repository's table, so the curator, the
-    // one role that changes knowledge/, has no part in it and proposes no pull request for it.
-    check(!readFileSync(path.join(INFERPILOT, 'roles', 'curator.md'), 'utf8').includes('model_support'),
-      'roles/curator.md has a part in the dashboard: a scan would write the repository\'s table, and propose it');
+    const learn = r.calls.find((c) => c.key === 'curator:learn');
+    check(learn && learn.ins.model_support_path === at, `the curator is told where the scan's dashboard is: ${learn && learn.ins.model_support_path}`);
     const phaseOf = (run_) => run_.result.phases.find((p) => p.phase === 'Dispatch') || {};
     check(String(phaseOf(r).summary).endsWith('model support dashboard: 2 cell(s) differ from the repository\'s table'), `the run's record: ${phaseOf(r).summary}`);
     check(r.result.matrix_changes === 2

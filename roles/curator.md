@@ -9,7 +9,8 @@ Read: `knowledge/feature_skills/README.md`, `knowledge/known_issues.md`, `knowle
 
 ## PHASE=learn (every outcome)
 
-Inputs: `status`, `report_path`, `phases`, `known_issues`.
+Inputs: `status`, `report_path`, `phases`, `known_issues`; after a scan, `model_support_path`, the
+scan's model support dashboard.
 
 1. **Known issues:** add every entry in `known_issues` to `knowledge/known_issues.md` (next `KI-` number;
    symptom · reproduction · excluded · workaround · status), or update the status of an existing entry
@@ -27,6 +28,8 @@ Inputs: `status`, `report_path`, `phases`, `known_issues`.
    `composability.md` only when the run proved it. A reward hack the reviewer confirmed as `new`
    (`RUN_DIR/review.md`) goes into `reward_hacks.md` with the next id: the hack, its tell, the check
    that killed it, and the run that found it.
+   **Model support dashboard:** change no cell of its table, and do not write that file: after a
+   scan, step 6 proposes the scan's dashboard as the table.
 4. **Method:** at most a few lessons that generalize, each added to the method document it belongs to.
    **Framework skills:** when a scan's `RUN_DIR/skills.json` reports drift, update
    `knowledge/frameworks/<framework>/skills.md`: drop a skill the framework removed; map a new one to a
@@ -42,6 +45,21 @@ Inputs: `status`, `report_path`, `phases`, `known_issues`.
    the change to `RUN_DIR/knowledge.patch`, with the files it was made against (`--dry-run` writes
    none). That outlives the task's container only where `RUN_DIR` does, with `exp_root` on a host
    mount: the default, `<inferpilot_dir>/exp`, goes with the container and its checkout.
+   **After a scan** the command takes the scan's dashboard as well, and is run whether you changed
+   anything or not: `python3 <inferpilot_dir>/scripts/propose_knowledge.py --run-dir RUN_DIR --table
+   <model_support_path>`, with `--body RUN_DIR/knowledge_pr.md` in it where you changed something.
+   One command, once: not the one above and then this one. Of that dashboard it makes the
+   repository's table, which every scan starts from, and proposes it in the same pull request, with
+   the cells that changed in the description. It makes the table on main as it is then, in the copy
+   of main it proposes from: the checkout's file is not written. Only a scan that read everything
+   gives a table, and the answer says what became of it under `table`: `proposed` true, with the
+   cells; or false, with `why` (a lead is undecided, a merge is not confirmed on main, GitHub or the
+   checkout was not read whole, no cell differs, main has another table than the scan started from,
+   there is no token). With `proposed` true, list the table among `updates`, by the path the answer
+   gives it under `files`; else give `why` in `notes`: the next scan gives its table again. An
+   answer with `action: none` had nothing to propose, and one with `action: kept` found this run's
+   pull request open already and left it as it is: neither is a failure, and `kept` gives the pull
+   request to return as `pr_url`, with the `files` it has.
    Exit 3: remove from your edits and the description what it lists (a line, or a file's path), then run
    it again; a `knowledge.patch` from before those edits is `knowledge.patch.earlier` by then, and not
    this change. The same when it can make no patch of the change and says why (exit 1): a file that is not

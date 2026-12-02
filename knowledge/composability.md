@@ -44,7 +44,8 @@ state cites a run.
 
 Where it is kept: the model support dashboard (`model_support.md`) holds the matrix for the roadmap
 models, each feature on its own, in every scan's log, each scan making it anew from the repository's
-table (`model_support.json` is its definition and that table). Its cells are read, not
+table (`model_support.json` is its definition and that table, which moves with the pull request a
+scan's curator opens for what the scan found). Its cells are read, not
 run: each says what the framework's main and its pull requests show (merged with what runs it,
 reachable, in a pull request, refused at startup), which a scan can keep up to date every day. A cell
 there is *available* in this section's sense only once a run on that platform has passed, which the

@@ -159,7 +159,8 @@ class ScanTemplatesTest(unittest.TestCase):
     def test_every_scan_log_carries_the_model_support_dashboard(self):
         """Section 5 of the scan log is the model support dashboard, a block scripts/model_support.py fills. The
         scout makes it, the dispatcher has it written into the log, and the director writes it again where the
-        check finds none: each with commands and flags the script takes. No role writes the repository's table."""
+        check finds none: each with commands and flags the script takes. No role writes the repository's table: the
+        curator's pull request proposes it, made on main by the script that opens it."""
         template = (ROOT / "templates" / "scan_log.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"^## (.+)$", template, re.M)[-3:], ["4. Suggested tasks", "5. Model support dashboard", "Notes"])
         section = template.split("## 5. Model support dashboard", 1)[1].split("\n## ", 1)[0]
@@ -179,13 +180,18 @@ class ScanTemplatesTest(unittest.TestCase):
                                 "roles/%s.md does not give the %s command" % (role, command))
             for g in given:
                 self.assertLessEqual(set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", g)), flags, "roles/%s.md: %s" % (role, g))
-        # A change to the table shows in a scan's log and nowhere else: `save` is for an edit by hand, no role
-        # is given it, and the curator, who alone changes knowledge/, opens no pull request for the table.
+        # No role writes the repository's table: `save` is for an edit by hand, and no role is given it. The table
+        # moves with the curator's pull request, and the script that opens it makes the table of the scan's dashboard,
+        # on main: the curator, who alone changes knowledge/, gives it the dashboard and runs no command of the
+        # dashboard's own.
         for role in sorted(p.stem for p in (ROOT / "roles").glob("*.md")):
             self.assertNotRegex((ROOT / "roles" / ("%s.md" % role)).read_text(encoding="utf-8"), r"model_support\.py\s+save",
                                 "roles/%s.md writes the repository's table" % role)
-        self.assertNotIn("model_support", (ROOT / "roles" / "curator.md").read_text(encoding="utf-8"),
-                         "the curator has a part in the dashboard: it would propose the table as a pull request")
+        curator = " ".join((ROOT / "roles" / "curator.md").read_text(encoding="utf-8").split())
+        self.assertNotIn("model_support.py", curator, "the curator decides no cell and writes no table")
+        self.assertIn("`python3 <inferpilot_dir>/scripts/propose_knowledge.py --run-dir RUN_DIR --table <model_support_path>`", curator)
+        self.assertIn("--table", argparse_flags(ROOT / "scripts" / "propose_knowledge.py"))
+        self.assertIn("the checkout's file is not written", curator)
         scout = " ".join((ROOT / "roles" / "scout.md").read_text(encoding="utf-8").split())
         dispatcher = " ".join((ROOT / "roles" / "dispatcher.md").read_text(encoding="utf-8").split())
         self.assertIn("render --state RUN_DIR/model_support.json --into RUN_DIR/scan_log.md", dispatcher)

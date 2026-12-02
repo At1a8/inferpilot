@@ -4,6 +4,7 @@
     python3 scripts/propose_knowledge.py --run-dir RUN_DIR --body RUN_DIR/knowledge_pr.md
     python3 scripts/propose_knowledge.py --run-dir RUN_DIR --body RUN_DIR/knowledge_pr.md --dry-run
     python3 scripts/propose_knowledge.py --run-dir RUN_DIR --body RUN_DIR/knowledge_pr.md --patch RUN_DIR/knowledge.patch
+    python3 scripts/propose_knowledge.py --run-dir RUN_DIR [--body RUN_DIR/knowledge_pr.md] --table RUN_DIR/model_support.json
 
 Only changes under knowledge/ go in. They are applied as a patch onto the current origin/main in a
 throwaway worktree, committed on inferpilot/knowledge/<run directory name> and pushed there, never to main;
@@ -29,6 +30,21 @@ and in every line the patch adds, by the next free one on main, and the pull req
 ("renumbered"); a file of the run named after the issue (spinoff/KI-007.md) keeps its name. New entries
 main added are kept beside this run's; an existing entry that main and the patch both changed, on the same
 lines or not, stops it (exit 4) for a human to reconcile.
+
+--table, after a scan: the model support dashboard's table (knowledge/model_support.json) as the scan's dashboard
+gives it (scripts/model_support.py, table_from) goes into the same pull request, with other changes or alone
+(--body is for those: the table gets a section of its own in the description, the cells that changed with the
+pull requests that moved, and no words from outside). The table is made in the throwaway worktree, on main's table
+as it is then, and the checkout's file is neither read nor written for it: no scan, and no other run's curator,
+reads a table that no human merged. Only a scan that read everything gives a table, and only one that started
+from the table main has; a change under knowledge/ that edits the table itself is proposed as it is, and the scan
+then gives none; nor does it where the table's new lines or its section would name something local. What became
+of it is printed under `table`: `proposed` true with the cells that changed, the time the table is read as of and
+the cells it keeps its time for, or false with `why`. A scan that gives no table, with no other change, proposes
+nothing (`action: none`); so does a run without the token, whose next scan gives its table again. Run again with
+nothing changed under knowledge/ while this run's pull request is open, it leaves that as it is and answers for
+it (`action: kept`, with its `files`, and under `table` only whether the table is among them): an earlier attempt
+of the run opened it, with what the curator had changed then.
 """
 from __future__ import annotations
 
@@ -48,12 +64,14 @@ import urllib.request
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from scan_log import default_repo, leaks, local_paths, mounted_roots, this_host  # noqa: E402
+import model_support  # noqa: E402
+from scan_log import ISSUE_LIMIT, default_repo, leaks, local_paths, mounted_roots, this_host  # noqa: E402
 
 INFERPILOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKER = "<!-- inferpilot:knowledge -->"
 AUTHOR = ["-c", "user.name=InferPilot curator", "-c", "user.email=inferpilot-curator@users.noreply.github.com"]
 KNOWN = "knowledge/known_issues.md"
+TABLE = "knowledge/model_support.json"  # the model support dashboard's table (scripts/model_support.py)
 KI_HEADING = re.compile(r"^## (KI-(\d+))\b", re.M)
 KI_REF = re.compile(r"\bKI-\d+\b")
 # What a known issue is written together with: a path, a file's name, a list of issues.
@@ -315,6 +333,13 @@ def with_renumbering(body: str, mapping: dict) -> str:
         pairs, ", ".join(mapping))
 
 
+def note_room(diff: str, body: str) -> int:
+    """The most a description grows by where known issues of the patch are numbered against main (with_renumbering):
+    the note that names them, and their numbers in the description's own words."""
+    new = [m[0] for m in KI_HEADING.findall(added(diff))]
+    return 80 + sum(3 * len(ki) + 21 for ki in new) + 2 * len(KI_REF.findall(body)) if new else 0
+
+
 def roots_of(line: str) -> tuple:
     """The directories a saved patch says the machine that made it mounts storage on."""
     try:
@@ -350,9 +375,11 @@ def auth_env(token: str) -> dict:
 
 
 def commit_branch(inferpilot: str, branch: str, diff: str, title: str, run: str, push_url: str,
-                  token: str) -> tuple[str, dict]:
+                  token: str, scan: tuple | None = None) -> tuple[str, dict, list]:
     """Apply the patch onto origin/main in a throwaway worktree, commit, push the branch; the commit, and the
-    known issues renumbered against main."""
+    known issues renumbered against main. `scan`: a scan's dashboard and its state, whose table for the model
+    support dashboard goes into the commit, made there on main's table; with it, why main's table takes none
+    (empty when it is in the commit). No commit ('') where there is neither a patch nor a table."""
     git(inferpilot, "fetch", "-q", push_url, "+refs/heads/main:refs/remotes/origin/main", env=auth_env(token))
     store_preimages(inferpilot, diff)
     pre, main_known = preimage(inferpilot, diff, KNOWN), git(inferpilot, "show", "origin/main:" + KNOWN, check=False)
@@ -373,14 +400,16 @@ def commit_branch(inferpilot: str, branch: str, diff: str, title: str, run: str,
     os.rmdir(wt)
     git(inferpilot, "worktree", "add", "-q", "--detach", wt, "origin/main")
     tmp = tempfile.mkdtemp(prefix="inferpilot-knowledge-patch-")
+    refused = []
     try:
         git(wt, "checkout", "-q", "-B", branch)
         patch_file = os.path.join(tmp, "knowledge.patch")
         with open(patch_file, "w") as f:
             f.write(diff)
         known = os.path.join(wt, KNOWN)
+        # (No patch where a scan's table is all there is to propose: git takes an empty one for an error.)
         p = subprocess.run(["git", "-C", wt, "-c", "merge.conflictStyle=diff3", "apply", "--3way", "--index", patch_file],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True) if files else subprocess.CompletedProcess([], 0, "", "")
         # Before anything below opens a file: through a symbolic link it would write outside the worktree.
         staged = git(wt, "ls-files", "-s", "-z", "--", *files).split("\0") if files else []
         links = {e.split("\t", 1)[1] for e in staged if e.startswith("120000 ")}
@@ -409,27 +438,59 @@ def commit_branch(inferpilot: str, branch: str, diff: str, title: str, run: str,
                 with open(known, "w", encoding="utf-8") as f:
                     f.write(tidy)
                 git(wt, "add", KNOWN)
+        if scan:
+            # The model support dashboard's table as the scan gives it, made here, on main's table as it is now. The
+            # checkout's file is never written for it: a scan there, or another run's curator, would else read a table
+            # that no human merged. A scan that did not start from the table main has gives none (its checkout is
+            # behind main, or the table moved meanwhile): its cells would put out what that table has got since.
+            try:
+                made, refused, _kept = model_support.table_from(
+                    model_support.load_store(os.path.join(wt, TABLE), "the table on main"), *scan)
+            except model_support.Unreadable as e:
+                made, refused = None, [str(e)]
+            if made is not None:
+                with open(os.path.join(wt, TABLE), "w", encoding="utf-8") as f:
+                    f.write(model_support.store_text(made))
+                git(wt, "add", TABLE)
         # What was staged, not what the patch's headers seemed to name (a quoted path, one with a space).
         staged = [f for f in git(wt, "diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if f]
+        if not staged and not files:  # a scan's table alone, and main's table takes none
+            return "", mapping, refused
         outside = [f for f in staged if not f.startswith("knowledge/")]
         if outside:
             raise RuntimeError("the patch changes more than knowledge/: %s" % ", ".join(outside))
         git(wt, *AUTHOR, "commit", "-q", "-m", title, "-m", "From the InferPilot run %s." % run)
         sha = git(wt, "rev-parse", "HEAD").strip()
         git(wt, "push", "-q", "--force", push_url, "HEAD:refs/heads/%s" % branch, env=auth_env(token))
-        return sha, mapping
+        return sha, mapping, refused
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         git(inferpilot, "worktree", "remove", "--force", wt, check=False)
         git(inferpilot, "branch", "-D", branch, check=False)
 
 
+def open_pull(repo: str, branch: str, token: str) -> dict | None:
+    """The repository's open pull request from this branch, when there is one."""
+    found = api("GET", "/repos/%s/pulls?state=open&head=%s:%s" % (repo, repo.split("/")[0], branch), token)
+    return found[0] if found else None
+
+
+def pull_files(repo: str, number: int, token: str) -> list:
+    """The paths a pull request changes, all of them: GitHub gives a hundred at a time."""
+    out, page = [], 1
+    while True:
+        got = api("GET", "/repos/%s/pulls/%d/files?per_page=100&page=%d" % (repo, number, page), token)
+        out += [f.get("filename", "") for f in got]
+        if len(got) < 100:
+            return sorted(out)
+        page += 1
+
+
 def open_pr(repo: str, branch: str, title: str, body: str, token: str) -> dict:
-    owner = repo.split("/")[0]
     text = body.rstrip() + "\n\n" + MARKER + "\n"
-    found = api("GET", "/repos/%s/pulls?state=open&head=%s:%s" % (repo, owner, branch), token)
+    found = open_pull(repo, branch, token)
     if found:
-        pr = api("PATCH", "/repos/%s/pulls/%d" % (repo, found[0]["number"]), token, {"body": text})
+        pr = api("PATCH", "/repos/%s/pulls/%d" % (repo, found["number"]), token, {"body": text})
         return {"action": "updated", "url": pr.get("html_url", ""), "number": pr["number"]}
     pr = api("POST", "/repos/%s/pulls" % repo, token, {"title": title, "head": branch, "base": "main", "body": text})
     return {"action": "created", "url": pr.get("html_url", ""), "number": pr["number"]}
@@ -452,13 +513,16 @@ def restore(inferpilot: str, tracked: list, untracked: list) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Propose the curator's knowledge/ changes as a pull request.")
     ap.add_argument("--run-dir", required=True, help="the run whose curator made the changes")
-    ap.add_argument("--body", required=True, help="the pull request's description, e.g. RUN_DIR/knowledge_pr.md")
+    ap.add_argument("--body", default="", help="the pull request's description, e.g. RUN_DIR/knowledge_pr.md: needed for "
+                                                "changes under knowledge/, not for a scan's table alone")
     ap.add_argument("--title", default="", help="default: knowledge: what <run> learned")
     ap.add_argument("--repo", default="", help="owner/name (default: the origin of this checkout)")
     ap.add_argument("--inferpilot-dir", default=INFERPILOT, help=argparse.SUPPRESS)
     ap.add_argument("--push-url", default="", help=argparse.SUPPRESS)
     ap.add_argument("--dry-run", action="store_true", help="show what would be proposed")
     ap.add_argument("--patch", default="", help="propose this patch of knowledge/ (a run's knowledge.patch), not the checkout's changes")
+    ap.add_argument("--table", default="", help="after a scan: its dashboard, RUN_DIR/model_support.json, of which the model "
+                                                 "support dashboard's table is made where the scan read everything")
     a = ap.parse_args(argv)
     run = os.path.basename(os.path.normpath(a.run_dir))
     branch, title = "inferpilot/knowledge/%s" % run, a.title or "knowledge: what %s learned" % run
@@ -495,7 +559,7 @@ def main(argv=None) -> int:
         else:
             try:
                 tracked, untracked = changed(a.inferpilot_dir)
-                if not tracked and not untracked:
+                if not tracked and not untracked and not a.table:
                     print(json.dumps({"action": "none", "reason": "no changes under knowledge/"}))
                     return 0
                 diff = patch(a.inferpilot_dir, tracked, untracked)
@@ -510,6 +574,10 @@ def main(argv=None) -> int:
                                 "its name, is"), file=sys.stderr)
                 return 1
             files = tracked + untracked
+        if files and not a.body:
+            print("propose_knowledge: --body is needed: the description of the changes under knowledge/ (%s)" % ", ".join(files),
+                  file=sys.stderr)
+            return 1
         if SYMLINK.search(diff):
             print("propose_knowledge: %s makes a symbolic link, which nothing under knowledge/ is" % (a.patch or "the change"),
                   file=sys.stderr)
@@ -530,21 +598,75 @@ def main(argv=None) -> int:
         # against this machine too. A dry run writes nothing.
         if bad:
             retire()
-        elif not a.patch and not a.dry_run and os.path.isdir(a.run_dir):
+        elif files and not a.patch and not a.dry_run and os.path.isdir(a.run_dir):
             saved = snapshot
             with open(saved, "w", encoding="utf-8") as f:
                 f.write(("origin %s\n" % this_host() if this_host() else "")
                         + "mounts %s\n" % json.dumps(list(mounted_roots())) + diff)
-        body = open(a.body, encoding="utf-8").read()
+        body = open(a.body, encoding="utf-8").read() if a.body else ""
         bad += named(body)
         if bad:
             print("propose_knowledge: not proposed; it names something local or internal:\n  " + "\n  ".join(bad), file=sys.stderr)
             return 3
-        if a.dry_run:
-            print(json.dumps({"dry_run": True, "branch": branch, "title": title, "files": files, "patch": saved}, indent=1))
-            return 0
         token = os.environ.get("GITHUB_TOKEN", "")
         repo = a.repo or default_repo()
+        # After a scan: what its dashboard gives for the model support dashboard's table (--table). Here by the scan's
+        # own word of the table it started from, which takes no request and reads no file of this checkout: whether
+        # it read everything, and whether the lines the table gets and its section of the description name anything
+        # local. Whether main still has the table it started from is asked once main is fetched (commit_branch),
+        # where the table is made.
+        scan, table, words = None, None, ""
+        if a.table:
+            try:
+                if TABLE in files:
+                    raise model_support.Unreadable("the change under knowledge/ edits the table itself, and is proposed as it is")
+                if not a.dry_run and not (token and repo):
+                    raise model_support.Unreadable("%s: no pull request can be opened, and the next scan gives its table again" % (
+                        "GITHUB_TOKEN is not set" if not token else "no GitHub repository"))
+                scan = model_support.read_state(a.table)
+                base = model_support.scan_base(*scan)
+                given, why, kept = model_support.table_from(base, *scan)
+                if given is not None:
+                    # A description has a length (GitHub's, for an issue and for a pull request): the section takes
+                    # what the curator's words leave of it, with the mark and the most a note on renumbered known
+                    # issues can come to, so that nothing is pushed for a description GitHub then refuses.
+                    words = model_support.table_words(*scan, kept, min(
+                        model_support.BLOCK_MAX, ISSUE_LIMIT - len(body) - len(MARKER) - 8 - note_room(diff, body)))
+                    adds = set(model_support.store_text(given).splitlines()) - set(model_support.store_text(base).splitlines())
+                    local = named("\n".join(sorted(adds)) + "\n" + words)
+                    if not words:
+                        why = ["the description leaves no room for the table's section"]
+                    elif local:
+                        why = ["the table, or its section of the description, names something local or internal: %s" % "; ".join(local)]
+            except model_support.Unreadable as e:
+                why = [str(e)]
+            if why:
+                scan, table = None, {"proposed": False, "why": why}
+            else:
+                table = {"proposed": True, "cells": [model_support.cell_name(scan[0], c["key"]) for c in model_support.changes(scan[1], scan[0])],
+                         "read": given.as_of["pulls"], "time_kept_for": kept}
+        if a.table and not files and not a.dry_run and token and repo:
+            # Nothing changed under knowledge/, and this run's pull request is open: an earlier attempt of the run
+            # opened it (the curator's call is tried again when its answer fails), and what the curator had changed
+            # then has been put back in the checkout since. It is left as it is and answered for, with what it has:
+            # a table pushed alone over its branch would take those changes out of it, and an answer of `none`
+            # would lose the pull request for the run's result. Of the table it says whether the pull request has
+            # it, and no more: what that table holds was not read again, and may be an edit by hand.
+            found = open_pull(repo, branch, token)
+            if found:
+                had = pull_files(repo, found["number"], token)
+                print(json.dumps({"action": "kept", "url": found.get("html_url", ""), "number": found["number"], "branch": branch,
+                                  "files": had, "table": {"proposed": True} if TABLE in had else {
+                                      "proposed": False, "why": table.get("why") or ["this run's pull request is open without "
+                                                                                     "the table, and is left as it is"]}}, indent=1))
+                return 0
+        if not files and not scan:  # nothing under knowledge/, and a scan that gives no table
+            print(json.dumps({"action": "none", "reason": "no changes under knowledge/", "table": table}))
+            return 0
+        if a.dry_run:
+            print(json.dumps({"dry_run": True, "branch": branch, "title": title, "files": files, "patch": saved,
+                              **({"table": table} if table else {})}, indent=1))
+            return 0
         if not token or not repo:
             where = saved if a.patch else "%s/knowledge%s" % (a.inferpilot_dir, " and in %s" % saved if saved else "")
             later = " --patch %s" % shlex.quote(saved) if saved else ""
@@ -555,11 +677,19 @@ def main(argv=None) -> int:
                       ", from any InferPilot checkout," if saved else ", from this checkout,", shlex.quote(a.run_dir),
                       shlex.quote(a.body), later), file=sys.stderr)
             return 2
-        sha, mapping = commit_branch(a.inferpilot_dir, branch, diff, title, run, a.push_url or "https://github.com/%s.git" % repo, token)
-        pr = open_pr(repo, branch, title, with_renumbering(body, mapping), token)
+        sha, mapping, refused = commit_branch(a.inferpilot_dir, branch, diff, title, run,
+                                              a.push_url or "https://github.com/%s.git" % repo, token, scan)
+        if refused:
+            table = {"proposed": False, "why": refused}
+        if not sha:
+            print(json.dumps({"action": "none", "reason": "no changes under knowledge/", "table": table}))
+            return 0
+        proposed = bool(table and table["proposed"])
+        text = with_renumbering(body, mapping)
+        pr = open_pr(repo, branch, title, (text.rstrip() + "\n\n" if text.strip() else "") + words if proposed else text, token)
         restore(a.inferpilot_dir, tracked, untracked)
-        print(json.dumps({**pr, "branch": branch, "commit": sha, "files": files, **({"renumbered": mapping} if mapping else {})},
-                         indent=1))
+        print(json.dumps({**pr, "branch": branch, "commit": sha, "files": files + ([TABLE] if proposed else []),
+                          **({"renumbered": mapping} if mapping else {}), **({"table": table} if table else {})}, indent=1))
         return 0
     except urllib.error.HTTPError as e:
         print("propose_knowledge: HTTP %d from GitHub%s; the changes stay where they are" % (
