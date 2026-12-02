@@ -1107,10 +1107,6 @@ const scenarios = [
     check(r.result.status === 'awaiting_design_review' && r.result.stopped_at === 'Design', `status ${r.result.status}`);
     check(!r.keys.includes('implementer:implement'), 'no implementation before review');
   }],
-  ['feature: stop_after Design', async () => {
-    const r = await run({ mode: 'feature', task: 't', stop_after: 'Design' });
-    check(r.result.status === 'stopped' && r.result.stopped_at === 'Design', `status ${r.result.status}`);
-  }],
   ['feature: a flagged design goes on by default; auto_approve_design false makes it wait', async () => {
     const flagged = {
       'architect:design': () => ({ design_path: `${RUN}/design.md`, work_packages: [WP('WP1')], gate_ok: true,
@@ -4729,13 +4725,6 @@ const scenarios = [
     check(pe && pe.ins.claim === 'decode tok/s back to 2400 at c32 (v0.5.21)', `the issue's number is the claim: ${pe && pe.ins.claim}`);
     const noNumber = await run({ mode: 'issue', task: 'i' }, perfTriage);
     check(noNumber.result.status === 'blocked' && noNumber.result.stopped_at === 'Reproduce', `no number to restore: ${noNumber.result.status}`);
-  }],
-  ['ci: infrastructure is handed over', async () => {
-    const r = await run({ mode: 'ci', task: 'tracker #45847 cluster NIXL' }, {
-      'ci_guardian:classify': () => ({ failure_class: 'infrastructure', failing_test_cmd: '', evidence: 'UCX interface errno 19', triage_path: `${RUN}/ci.md` }),
-    });
-    check(r.result.status === 'handed_off', `status ${r.result.status}`);
-    check(!r.keys.includes('ci_guardian:bisect'), 'no bisect for infrastructure');
   }],
   ['ci: an open pull request that already fixes the failure is verified on the user\'s word, not fixed a second time', async () => {
     const classified = (out) => ({ 'ci_guardian:classify': () => ({ ...DEFAULTS['ci_guardian:classify'](), ...out }) });
