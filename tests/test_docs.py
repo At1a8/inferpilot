@@ -280,6 +280,9 @@ class CiExistingFixTest(unittest.TestCase):
         self.assertIn("existing_prs: arr(S({ pr: str, repo: str, author: str, association: str, head: str, state: str, fixes: bool }, ['pr'])),", body,
                       "the classification cannot say who wrote an open fix, which repository and commit it is at, or whether it is still open")
         for said, why in (
+                # the user's word is what the caller gave: the field or, where it is blank, the answer; not the Intake's reading
+                ("const field = prWords(RAW.apply_prs);\n  const said = field.length ? field : prWords(asObject(RAW.answers).apply_prs);\n"
+                 "  return { said, read: said.length ? [] : prWords(A.apply_prs) };", "what the Intake read into a request passes for the user's word"),
                 ("const isPr = (p) => /^#\\d+$/.test(p);", "a pull request of another repository is applied to this tree"),
                 ("const bare = /^(?:pr\\s*|pull request\\s*)?#?(\\d+)$/i.exec(p);", "an answer that gives the bare number is dropped"),
                 # the word decides when it names a pull request or says none, and one of the two only
@@ -476,6 +479,7 @@ class ExistingFixFailsTest(unittest.TestCase):
                  "a pull request prepared before the fall-back is still reported as the run's"),
                 # what the comment phase says besides the path is kept with the result
                 ("if (summary) C.existing_pr_result.comment_summary = summary.slice(0, 600);", "what the comment says is dropped"),
+                ("C.existing_pr_result.branch_findings = found;", "what the leak scan found on the pull request's branch never reaches the report"),
                 ("ROLLBACK, 'implementer:rollback:existing');", "the pull request stays on the branch the run's own fix is made on"),
                 ("async function verifyLoop(extraGates, existing) {", "the verify loop does not know that the fix is someone else's"),
                 # only what is shown to be the pull request's counts against it
@@ -589,6 +593,9 @@ class ExistingFixFailsTest(unittest.TestCase):
                 ("priority_without_pr: { type: 'string', enum: ['P0', 'P1', 'P2', ''] },", "Triage cannot say the priority without the pull request"),
                 ("const without = String(tri.priority_without_pr || '').trim();\n    if (!without || without === C.priority) return;",
                  "a failure that was P1 only for its open fix PR stays P1 once that PR has failed"),
+                # the triage's priority holds while a pull request it lists as a fix is open and has not failed here
+                ("if ([...theirs.others, ...theirs.foreign].some((p) => p.state === 'open' && p.fixes)) return;",
+                 "the priority changes while another fix is open, or a pull request that was only looked up keeps it"),
                 # the pull request that failed, listed a second time, is no other fix: one entry for one pull request
                 ("const i = kept.findIndex((q) => q.pr === p.pr && (!q.repo || !p.repo || q.repo === p.repo));",
                  "a pull request listed twice is two candidates, and the one that failed keeps the priority under its second entry"),
@@ -628,7 +635,8 @@ class ExistingFixFailsTest(unittest.TestCase):
                  "a result that does not hold at the held-out point is said as a missed number, or left out next to one"),
                 # a ci task takes the same path: the pull request is verified as someone else's, and the run's own fix follows a bisect
                 ("const tried = await deliver([wp], gates, ciClaim, perfFailure ? true : 'fix', pr);",
-                 "a ci task's existing fix is repaired on top, or the run stops, where it does not pass")):
+                 "a ci task's existing fix is repaired on top, or the run stops, where it does not pass"),
+                ("  C.existing_prs = [];\n  delete C.existing_pr;", "the roles after the comment are still told of a pull request under verification")):
             self.assertIn(said, src, why)
         self.assertEqual(src.count("if (tried !== EXISTING_FAILED) return tried;"), 2, "an issue and a ci task both go on to a fix of their own")
         issue = src[src.index("async function runIssue() {"):src.index("async function runCi() {")]
@@ -1265,6 +1273,9 @@ class StressGateTest(unittest.TestCase):
         # the word itself, however it was written: an answer that copied " true " would fail the schema as a whole,
         # and the reading of the request would be lost with it. A value that is no such word is not handed to it.
         for line, broken in (
+                ("  const worded = (def) => {\n    if (stressWord(def.stress) !== null) def.stress = stressWord(def.stress);\n"
+                 "    return def;\n  };\n  worded(given);\n  worded(answers);\n",
+                 "the caller's word on the gate is handed on as it was written, which the Intake's schema refuses when copied"),
                 ("{ request, given: toIntake(given), answers: toIntake(answers), inferpilot_dir: INFERPILOT },\n",
                  "the Intake is given the caller's fields with a stress its schema refuses"),
                 ("const read = worded(res && res.task_def ? pick(res.task_def, TASK_KEYS.filter((k) => k !== 'text_model')) : {});",
@@ -1322,6 +1333,8 @@ class StressGateTest(unittest.TestCase):
                 # nor does the Intake ask against the caller's word: its question, put again by every rerun, would never be settled
                 ("  const put = asked.filter((q) => !(stressWord({ ...answers, ...given }.stress) !== null && q && q.field === 'stress'));\n",
                  "the Intake's question on the gate is put against the caller's word, and the rerun asks again for good"),
+                ("  const questions = [...put, ...missingFields(merged).filter((q) => !put.some((a) => a.field === q.field))];\n",
+                 "the questions the run returns are not the ones left after the caller's word"),
                 # nor is the gate a scan's to turn on: a field offered with a task reaches the run it starts as the caller's own
                 ("        args: { inferpilot_dir: INFERPILOT, ...unasked(offered(t.task_def)) } }));\n",
                  "the tasks a scan offers are not passed through it"),
@@ -1370,6 +1383,10 @@ class StressGateTest(unittest.TestCase):
         report is given it. The documents a user and the roles read say the same."""
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         for line, broken in (
+                # whose word it is follows the order the definition is put together in: the field, an answer, the Intake's reading
+                ("const stressFrom = (def, given, answers) => (!('stress' in def) ? '' : 'stress' in given ? 'given' : 'stress' in answers "
+                 "? 'user' : 'inferred');\n",
+                 "whose word the definition's stress is is read in another order than the definition takes its fields in"),
                 # the run's word stands in the place of the Intake's, and the rest of the Intake's account is kept
                 ("const sourced = (provenance, def, given, answers) => {\n"
                  "  const from = stressFrom(def, given, answers);\n"
@@ -1986,6 +2003,7 @@ class ComponentCauseTest(unittest.TestCase):
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         for said in ("function componentCause(found, said) {",
                      "C.component_issue = R.component_issue = { component, draft_path: draft, summary: String(said || '').trim().slice(0, 1200) };",
+                     "if (C.component_issue && C.priority !== 'P0') {",
                      "file the issue draft in ${R.component_issue.component}'s repository"):
             self.assertIn(said, src)
         self.assertIn("const COMPONENTS = ['aiter', 'mori', 'rocm', 'pytorch_rocm'];", src)
@@ -2359,6 +2377,7 @@ class FixAccuracyTest(unittest.TestCase):
         self.assertIn("  if (rerun.stop_after !== '' || asObject(answers).stop_after == null) return rerun;\n"
                       "  rerun.answers = { ...(typeof answers === 'string' ? asObject(answers) : {}), ...(rerun.answers || {}), stop_after: null };",
                       src, "a stop an earlier answer named comes back in the rerun, or answers given as a string are lost with it")
+        self.assertIn("  return withoutAnsweredStop(rerun, RAW.answers);", src)
         # the Intake's questions come before the run exists: their rerun hands the stop on as well
         self.assertIn("rerun_with: intakeStopHandedOn({ ...rejected, answers: Object.fromEntries(questions.map((q) => [q.field, null])) },\n"
                       "          merged.stop_after, raw.answers, questions) },", src,
@@ -2454,8 +2473,7 @@ class OutputComparisonTest(unittest.TestCase):
             self.assertIn("text_model: bool,", body, "%s cannot say that the model answers no text questions" % who)
         self.assertIn("const setupSays = s.text_model !== false;\n  if (BEFORE_A_FIX[MODE]) C.text_model = MODEL_WORD === null ? setupSays : MODEL_WORD;", src,
                       "what Setup says of the model does not reach the roles; left out, the model answers text questions")
-        # Asked after Setup of a task that can reach a fix, at the fix of a run whose stop before it was lifted, and
-        # a round that finds such a model without the script passes nothing.
+        # Asked after Setup of a task that can reach a fix, and a round that finds such a model without the script passes nothing.
         self.assertRegex(src, r"if \(stopHere\('Setup'\)\) return finish\('stopped', 'Setup'\);\n(?:\s*//.*\n)*\s*const stop = liveStopAfter\(\);\n"
                               r"\s*const lacking = BEFORE_A_FIX\[MODE\] && stop !== 'now' && !BEFORE_A_FIX\[MODE\]\.includes\(stop\) \? outputsLacking\(\) : null;",
                          "a task that can reach a fix is not asked for the script after Setup")
@@ -2628,7 +2646,12 @@ class ModelWordTest(unittest.TestCase):
         for said, why in (
                 # only what the caller gave counts, as a field or as an answer: not what the Intake read into a request
                 ("const MODEL_WORD = callersModelWord(RAW);", "the word is read from somewhere else than the caller's arguments"),
-                # a value that is neither true nor false is asked about
+                ("const callersModelWord = (raw) => (modelWord(raw.text_model) === null ? modelWord(asObject(raw.answers).text_model)\n"
+                 "  : modelWord(raw.text_model));", "the word is read from somewhere else than the caller's field or answer"),
+                # a word is a boolean or a string: a list or an object that reads "true" as a string is not one
+                ("  const said = typeof v === 'boolean' || typeof v === 'string' ? String(v).trim().toLowerCase() : '';\n"
+                 "  return said === 'true' ? true : said === 'false' ? false : null;",
+                 "a value that is neither true nor false, or no word at all, is read as one of them"),
                 ("if (BEFORE_A_FIX[mode] && a.text_model != null && a.text_model !== '' && modelWord(a.text_model) === null) {",
                  "a value that is neither is not asked about, and Setup's word stands without a word of it"),
                 # only the caller gives the word: not a task a scan offers
@@ -2728,6 +2751,10 @@ class FixPerformanceTest(unittest.TestCase):
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         self.assertIn("if ((g3 || fixes) && gaps.length) {\n    ask('workload',", src,
                       "InferPilot's client would measure a fix on lengths or a concurrency nobody chose")
+        # Intake asks nothing about the template's workload of a task that stops before its fix: where that stop
+        # is lifted, the fix must not be measured on what Setup rendered from a part of a workload.
+        self.assertIn("  const gaps = isTemplate(A.client_script) ? templateLoadGaps(A) : [];\n  if (gaps.length) lacks.push('workload');\n",
+                      src, "a fix can start on InferPilot's client with lengths or a concurrency nobody chose")
         self.assertIn("const partial = R.questions.some((q) => q.field === 'workload') && A.workload ? { workload: '' } : {};\n"
                       "    out.rerun_with = { ...partial, answers:", src,
                       "the part of a workload the task gave wins over the answer on the next run")

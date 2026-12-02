@@ -4730,6 +4730,13 @@ const scenarios = [
     const noNumber = await run({ mode: 'issue', task: 'i' }, perfTriage);
     check(noNumber.result.status === 'blocked' && noNumber.result.stopped_at === 'Reproduce', `no number to restore: ${noNumber.result.status}`);
   }],
+  ['ci: infrastructure is handed over', async () => {
+    const r = await run({ mode: 'ci', task: 'tracker #45847 cluster NIXL' }, {
+      'ci_guardian:classify': () => ({ failure_class: 'infrastructure', failing_test_cmd: '', evidence: 'UCX interface errno 19', triage_path: `${RUN}/ci.md` }),
+    });
+    check(r.result.status === 'handed_off', `status ${r.result.status}`);
+    check(!r.keys.includes('ci_guardian:bisect'), 'no bisect for infrastructure');
+  }],
   ['ci: an open pull request that already fixes the failure is verified on the user\'s word, not fixed a second time', async () => {
     const classified = (out) => ({ 'ci_guardian:classify': () => ({ ...DEFAULTS['ci_guardian:classify'](), ...out }) });
     const ended = (r) => `${r.result.status} at ${r.result.stopped_at}`;
