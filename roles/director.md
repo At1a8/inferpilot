@@ -289,8 +289,18 @@ Return:
  "branch": "inferpilot/<slug>", "worktree": "/sgl-workspace/sglang", "base_commit": "<full sha>",
  "origin_repo": "<owner>/<repo>", "gpu_ids": "0,1,2,3",
  "server_script": "/abs/RUN_DIR/scripts/server.sh", "client_script": "/abs/RUN_DIR/scripts/perf.sh",
- "accuracy_script": "/abs/RUN_DIR/scripts/accuracy.sh", "notes": "<pinned commit, image, versions>"}
+ "accuracy_script": "/abs/RUN_DIR/scripts/accuracy.sh", "started_utc": "<YYYYMMDDTHHMMSSZ>",
+ "notes": "<pinned commit, image, versions>"}
 ```
+
+`started_utc` is the moment this call began: read it with your first command (`date -u
++%Y%m%dT%H%M%SZ`) and give it in every answer that names a run directory. A run started through
+Claude Code's Workflow tool has no clock of its own, which that tool keeps from a workflow, and names
+what this invocation writes by yours: the record that the check of a fix on the latest main makes of
+the image (`RUN_DIR/recheck_env.<moment>.txt`), which a retry of the task in the same run directory
+must not take for its own. An issue or a ci run without a clock stops at Setup where the answer
+gives no date and time of day for it, or gives them without the `Z` that says they are UTC: give the
+line the command prints, as it prints it.
 
 An issue or a ci task with a `model_path` adds `"text_model": true | false` (step 4). A feature or a
 perf task adds `"baseline_accuracy": [{"set": "gsm8k", "score": 0.901, "questions": 1319}]`, one entry

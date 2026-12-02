@@ -937,7 +937,23 @@ class RecheckOnMainTest(unittest.TestCase):
                 ("inputs({ extra_gates: extraGates, claim: claim || '', time_limit_min: minutes(timeoutFor('verify_engineer', 'recheck')),\n"
                  "      env_record: envRecord }),", "the check is not given the fix's gate, the number to restore, its limit or where to record the image"),
                 # the record of the image's packages is this invocation's, and the cleanup after the check is given the same one
-                ("const RECHECK_ENV_ID = Date.now().toString(36);", "a retry of the task in another container restores the old image's packages"),
+                ("let RECHECK_ENV_ID = STARTED_MS === null ? '' : STARTED_MS.toString(36);",
+                 "a retry of the task in another container restores the old image's packages"),
+                # a run without a clock (Claude Code's Workflow tool keeps it from a workflow) names it by Setup's start
+                ("const STARTED_MS = clockMs();", "the script reads a clock the Workflow tool refuses, and does not start there"),
+                ("const needsStart = STARTED_MS === null && !!BEFORE_A_FIX[MODE];", "a run without a clock does not ask Setup when it began"),
+                # the moment is asked for after the run directory is kept, not as a field the answer must have
+                ("    image_ok: IMAGE_OK }), SETUP);\n  if (s && s.lock === 'skipped')",
+                 "an answer without the moment is discarded whole: no run directory, no report, and the lock Setup took stays"),
+                ("  started_utc: any,\n}, ['lock', 'run_dir', 'baseline_status', 'gpu_ids']);",
+                 "an answer that gives null, a number or a list for the moment is discarded whole, as one without it was, also in a run with a clock"),
+                ("const any = { type: ['string', 'number', 'boolean', 'object', 'array', 'null'] };", "a value of the type left out discards the answer"),
+                # a moment is a string, in UTC: its digits alone would name another moment's record
+                ("  if (typeof v !== 'string' || v.length > 64) return '';", "a number or a list is read as a moment by its digits"),
+                ("(?:[.,]\\d+)?[^0-9A-Za-z+-]*(?:Z|UTC|GMT|[+-]00(?:[^0-9A-Za-z]?00)?)[^0-9A-Za-z]*$/i",
+                 "a moment that says another zone, or none, is read by its digits, and takes the record of the moment those are in UTC"),
+                ("started_utc: ${said.length > 120 ? `${said.slice(0, 117)}...` : said}), `", "a long value for the moment cuts the reason short"),
+                ("    RECHECK_ENV_ID = stampOf(s.started_utc);\n    if (!RECHECK_ENV_ID) {", "a record without a name of its own is taken for another invocation's"),
                 ("const envRecord = `${C.run_dir}/recheck_env.${RECHECK_ENV_ID}.txt`;", "the record is not this invocation's"),
                 ("RECHECK, label, ONE_SESSION);", "an answer that cannot be used is asked for again under what is left of the same limit"),
                 ("const rc = await recheckOnMain(extraGates, runPerf === true ? perfClaim : '');", "main is not held to the number a performance problem must restore"),
