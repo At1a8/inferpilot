@@ -298,12 +298,17 @@ class CiExistingFixTest(unittest.TestCase):
                  "a URL of the pull request that came back without its repository is recorded as one that was not found"),
                 ("filter((ref) => !unplaced.includes(ref) && !usable.some((p) => samePr(ref, p)))",
                  "the pull request the run asks about is also recorded as refused"),
+                ("const usable = here.filter((p) => p.state === 'open' && (p.head || !needHead));",
+                 "a closed or a merged pull request is applied, or a ci run applies one at no known commit"),
                 # an issue's triage may give a pull request by its number alone: it lists the open ones, and the implementer records the head
                 ("function existingFix(found, needHead = true) {", "a ci run takes a pull request without the commit its branch is at"),
                 ("const apply = decided ? byUser.map((ref) => usable.find((p) => samePr(ref, p))).find(Boolean) || null : null;",
                  "a pull request the user did not name is applied, or several are applied together"),
+                ("if (!decided && candidates.length) {", "the user is not asked, is asked again after deciding, or is not asked again after an "
+                                                         "answer that decides nothing"),
                 ("named_prs: MODE === 'ci' || MODE === 'issue' ? [...namedPrs().said, ...namedPrs().read].map((p) => prRef(p)).filter(Boolean) : [],",
                  "Classify or Triage is not told which pull requests the task names, with their repositories, to look them up"),
+                ("out.rerun_with = { apply_prs: '', answers: { apply_prs: null } };", "a field the task left blank wins over the answer, and the run asks again"),
                 ("const offered = (def) => Object.fromEntries(Object.entries(pick(def, TASK_KEYS))\n"
                  "      .filter(([k]) => k !== 'text_model' && !(k === 'apply_prs' && ['ci', 'issue'].includes(String(def.mode).trim().toLowerCase()))));",
                  "a scan offers a ci task with a pull request to apply, as a field or as an answer a model wrote"),
@@ -313,6 +318,7 @@ class CiExistingFixTest(unittest.TestCase):
                 ("if (theirs && theirs.ask && stopAt !== 'now' && !BEFORE_A_FIX.issue.includes(stopAt)) return askWhich('Triage');",
                  "an issue is asked after the reproduction, which the answer then costs again, or a run that stops before its fix is asked"),
                 ("    if (theirs.ask) return askWhich('Reproduce');", "a stop the control file lifted lets an issue's pull request be applied without the word"),
+                ("const { pr: prs, head } = theirs.apply;\n    C.existing_prs = [prs];", "an issue's verification ends in a push command, or applies several"),
                 # a follow-up on another problem of the report asks for itself
                 ("!['stop_after', 'resume_from', 'run_dir', 'apply_prs'].includes(k)", "the word given for one problem is handed to the run on another")):
             self.assertIn(said, src, why)
@@ -320,6 +326,8 @@ class CiExistingFixTest(unittest.TestCase):
         ci = src[src.index("async function runCi() {"):src.index("async function runPerf() {")]
         for said, why in (
                 ("const fix = existingFix(cl.existing_prs);", "the open fix is applied without the user's word"),
+                ("if (stopHere('Bisect')) {", "a stop named for the phase an existing fix skips does not hold"),
+                ("R.questions = [fix.ask.question];", "the run does not ask before it runs another author's code"),
                 ("const lacking = askForFix('Classify');", "an existing fix is applied without the model and the client its gates need"),
                 ("C.existing_prs = [pr];", "the roles after Classify do not know which pull request is under verification"),
                 ("kind: 'apply_pr', goal: `apply the existing fix ${pr} at ${head} and complete what verification needs`",
@@ -608,6 +616,9 @@ class ExistingFixFailsTest(unittest.TestCase):
                 ("priority_without_pr: { type: 'string', enum: ['P0', 'P1', 'P2', ''] },", "Triage cannot say the priority without the pull request"),
                 ("const without = String(tri.priority_without_pr || '').trim();\n    if (!without || without === C.priority) return;",
                  "a failure that was P1 only for its open fix PR stays P1 once that PR has failed"),
+                ("if (tried !== EXISTING_FAILED) return tried;\n    // The existing fix did not pass: its comment is drafted, the task branch is "
+                 "back at the base, and the run goes\n    // on to a fix of its own from here, as for an issue nobody had opened a pull request "
+                 "for.\n    withoutUsablePr(`${prs} was open`);", "a failure that was P1 only for its open fix PR stays P1 once that PR has failed"),
                 # the triage's priority holds while a pull request it lists as a fix is open and has not failed here
                 ("if ([...theirs.others, ...theirs.foreign].some((p) => p.state === 'open' && p.fixes)) return;",
                  "the priority changes while another fix is open, or a pull request that was only looked up keeps it"),
@@ -619,6 +630,7 @@ class ExistingFixFailsTest(unittest.TestCase):
                  "a pull request an entry gives as closed, or as no fix, is applied or counted as a fix on its number alone"),
                 (".map((p) => (typeof p === 'string' && !needHead ? { pr: p, state: 'open' } : p)).filter((p) => p && typeof p === 'object')",
                  "an issue's pull request given by its number is dropped, or a ci run takes a bare number for an open pull request"),
+                ("fixes: p.fixes !== false }))", "a pull request the triage does not find to fix the problem counts as an open fix"),
                 ("      + `requests the run may apply (apply_prs: ${theirs.said.join(', ')}), and none of these. The run fixes the problem itself`);\n"
                  "    withoutUsablePr('the triage took a fix PR for open');",
                  "a problem whose only open pull requests were declined and are no fixes keeps the priority of one with a fix open"),
@@ -631,8 +643,11 @@ class ExistingFixFailsTest(unittest.TestCase):
                 # no score is read out of the words of an accepted round: it attributes nothing
                 ("return { ok: false, reason: 'the round was accepted without the score the fix must restore' };",
                  "an accepted round without the score gets someone else's pull request a failure comment"),
+                # the repository goes with the package, and the user's own word with the reproduction
+                ("const placedIn = (p) => (p.repo ? { repo: p.repo } : {});", "the implementer is not told which repository the pull request is in"),
                 # Setup says which repository origin is, and a pull request is placed by it before any package is made
                 ("origin_repo: str,", "Setup cannot say which repository the checkout fetches from"),
+                ("C.origin_repo = repoName(s.origin_repo);", "the run does not keep which repository origin is"),
                 ("return p.repo && p.repo !== origin ? { ...p, pr: `${p.repo}${p.pr}` } : { ...p, repo: origin };",
                  "a pull request placed in another repository is fetched from origin under its number, or a bare number is placed nowhere"),
                 ("files: [], depends_on: [], ...placedIn(theirs.apply) };", "an issue's package names no repository"),
@@ -640,7 +655,8 @@ class ExistingFixFailsTest(unittest.TestCase):
                 ("approved_prs: MODE === 'issue' ? approvedPrs() : [],", "the reproduction is not told the user's word"),
                 ("return said.some((w) => /^\"?none\"?$/i.test(w)) ? [] : said.map((p) => prRef(p)).filter(Boolean);",
                  "the reproduction is told the Intake's reading for the user's word, or a word that says none as well approves a pull request"),
-                # the user is told what the run had run when it asks
+                # the user is told what the triage found of a pull request, and what the run had run when it asks
+                ("if (!lookedUp.length) return `open, and said to fix this ${what}`;", "a pull request that is no fix by the triage is put to the user as one"),
                 ("const before = at === 'Reproduce' ? 'before it applied any pull request' : 'before it ran any code that is not on main';",
                  "a run that asks after the reproduction says that nothing but main has run"),
                 ("${status === 'ready_for_review' ? \"; once the run's own pull request is open, add its link to that comment\" : ''}",
@@ -654,6 +670,8 @@ class ExistingFixFailsTest(unittest.TestCase):
                 ("judged && HELD_OUT && p.held_out_ok !== true && 'the result does not hold at the held-out operating point',",
                  "a result that does not hold at the held-out point is said as a missed number, or left out next to one"),
                 ("p.guards_ok !== true && 'on a guard workload it is slower than the baseline beyond the noise band',", "the run cannot tell a guard that failed"),
+                ("return existingFailed(existing, 'Performance', `${perf.failed.join('; ')}${perf.summary ? ` (${perf.summary})` : ''}`);",
+                 "the comment is written from a reason that names a check which did not fail"),
                 ("const tried = await deliver([wp], gates, issueClaim, runPerf, prs);", "an issue's existing fix is not verified as someone else's"),
                 # a ci task takes the same path: the pull request is verified as someone else's, and the run's own fix follows a bisect
                 ("const tried = await deliver([wp], gates, ciClaim, perfFailure ? true : 'fix', pr);",
@@ -920,6 +938,7 @@ class RecheckOnMainTest(unittest.TestCase):
                 ("const RECHECK_ENV_ID = Date.now().toString(36);", "a retry of the task in another container restores the old image's packages"),
                 ("const envRecord = `${C.run_dir}/recheck_env.${RECHECK_ENV_ID}.txt`;", "the record is not this invocation's"),
                 ("RECHECK, label, ONE_SESSION);", "an answer that cannot be used is asked for again under what is left of the same limit"),
+                ("const rc = await recheckOnMain(extraGates, runPerf === true ? perfClaim : '');", "main is not held to the number a performance problem must restore"),
                 ("const granted = GRANTED_MS['issue_triager:reproduce'] || 0;", "a reproduction that was granted more time is run again with less"),
                 ("const left = String(rc.left_running || '').trim();", "the pull request is prepared next to what the check could not stop"),
                 ("const inTree = (p) => p.startsWith(`${C.run_dir}/recheck/`) && !/(^|\\/)\\.\\.(\\/|$)/.test(p);",
@@ -927,6 +946,7 @@ class RecheckOnMainTest(unittest.TestCase):
                 ("ownTest && !inTree(test) &&", "a failing test collected from the task worktree passes for main's"),
                 ("const lacks = [!sha && 'the commit of main it ran on', !evidence && 'the runs it rests on',", "a bare answer drops a verified fix"),
                 ("C.recheck = R.recheck = {", "the report and the reply have only a note's 600 characters of the check"),
+                ("if (TIMED_OUT_CALLS.has(label)) {", "the pull request is prepared next to a check that may still be running"),
                 ("const gpus = await call('verify_engineer', 'gpus', inputs({ round: 'recheck', env_record: envRecord }), RECHECK_CLEANUP,\n"
                  "      'verify_engineer:gpus#recheck');", "what a check without an answer left on the GPUs is not stopped, or its record is not "
                                                            "the one the cleanup reads"),
@@ -1097,6 +1117,7 @@ class G2NumbersTest(unittest.TestCase):
                  "a budget is recorded as judged for a set that was compared with nothing"),
                 ("if (total && b.questions !== total) return `${set}: ${b.questions} questions, and the set has ${total}`;",
                  "a part of a set of the harness passes for its baseline"),
+                ("return ourAccuracy && !seen.has('gsm8k') ? 'gsm8k is not among its sets' : '';", "a baseline of the harness without gsm8k"),
                 # a set is G2's or an accuracy item of the acceptance matrix's: by name, not by exclusion
                 ("const ACCURACY_GATE = /^(G2|ACC-[\\w.-]+)$/i;", "a set can be reported under a gate that says nothing of accuracy"),
                 ("if (!ACCURACY_GATE.test(gate)) {", "a stability failure that does not block excuses a loss of accuracy"),
@@ -1106,6 +1127,7 @@ class G2NumbersTest(unittest.TestCase):
                 # the change is judged against the score Setup measured, not the round's copy of it
                 ("const base = setup ? setup.score : s.base;\n    if (s.fix < base - budget - 1e-9 && !excused.has(gate)) {",
                  "a baseline rounded down in the round's copy lets a loss past the budget through"),
+                ("if (!fix && noBase) return", "a feature is accepted without the baseline Setup measured"),
                 ("if (!fix) return `${name}: it gives no score of the baseline, which Setup measured`;", "a feature's set is accepted without a baseline score"),
                 ("if (s.base_answered != null) {", "a baseline that was cut short passes for a fix without one"),
                 ("if (noBase) return `${name}: it gives a score of the baseline, and says that there is none (${noBase})`;",
@@ -1123,6 +1145,7 @@ class G2NumbersTest(unittest.TestCase):
                 # a blocking failure stands whatever all_pass says
                 ("const contradicted = v.all_pass === true ? (v.failures || []).filter((f) => f.blocking !== false).map((f) => f.gate) : [];",
                  "a round is accepted over a gate it reports as failed"),
+                ("      v.all_pass = false;\n", "a round is accepted over a gate it reports as failed"),
                 ("const excused = new Set((failures || []).filter((f) => f.blocking === false).map((f) => String(f.gate || '').trim()));",
                  "a blocking failure excuses a set below its budget"),
                 ("if (baseCommit && sameCommit(baseCommit, commit)) return `the baseline it names is the change's own commit (${commit})`;",
@@ -1375,6 +1398,9 @@ class StressGateTest(unittest.TestCase):
         Intake's without a request is not taken, and what the Intake assumed is in the log before the run starts."""
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         for line, broken in (
+                # fields win over answers, answers over what the Intake read; and the Intake reads the gate from a request
+                ("  if (!request) delete read.stress;\n  const merged = { ...read, ...answers, ...given };\n",
+                 "without a request to read, the Intake's word turns the gate on, or the caller's word no longer wins over the Intake's"),
                 # nor does the Intake ask against the caller's word: its question, put again by every rerun, would never be settled
                 ("  const put = asked.filter((q) => !(stressWord({ ...answers, ...given }.stress) !== null && q && q.field === 'stress'));\n",
                  "the Intake's question on the gate is put against the caller's word, and the rerun asks again for good"),
@@ -1444,9 +1470,21 @@ class StressGateTest(unittest.TestCase):
                  "a run the Intake defined records the Intake's word on where stress came from"),
                 ("  if (!request && missingFields(whole).length === 0) return { args: { ...raw, ...whole }, provenance: sourced({}, whole, "
                  "given, answers) };\n", "a run that starts without the Intake records nothing of whose word its stress is"),
+                # what the run says of each word; the Intake's reading is said as a model's
+                ("const STRESS_SAID = {\n"
+                 "  given: 'set in the call',\n"
+                 "  user: 'set by an answer',\n"
+                 "  inferred: \"read by the Intake from the request, a model's reading and not the user's word\",\n"
+                 "};\n", "the line does not say whose word it is, or takes the Intake's reading for the user's"),
                 # only in a run that has a Verify to run G3 in: a scan says nothing of a stress it was given
                 ("const STRESS_FROM = STRESS && (ROUTES[MODE] || []).includes('Verify') ? START.provenance.stress : '';\n",
                  "the word is not the one the run's record has, or a run without a Verify says that Verify runs G3"),
+                ("if (STRESS_FROM) {\n"
+                 "  log(`[inferpilot] stress is on, ${STRESS_SAID[STRESS_FROM]}: Verify runs G3, the workload stress test, the client kept "
+                 "up for more `\n"
+                 "    + `than 48 hours against one server${STRESS_FROM === 'inferred' ? '. stress=false, in the call or as an answer, "
+                 "runs the task without it' : ''}`);\n"
+                 "}\n", "a run with stress on does not say so, or does not say how a task runs without a gate a model read"),
                 ("        ...(STRESS_FROM ? { stress_from: STRESS_FROM } : {}),\n", "the report is not given whose word turned the gate on")):
             self.assertIn(line, src, broken)
         # before anything starts: after the route, which names Verify, and before the mode's runner
@@ -1757,7 +1795,9 @@ class StressGateTest(unittest.TestCase):
                  "test plan, and '\n        + 'stress is off in this run: Verify would not run the test, and would report it as not asked. "
                  "Run again with stress: true, or '\n        + `bring the rows of G3 to \"not run: not asked\" and approve them again: "
                  "${C.spec_path}, ${C.design_path}`);\n      return finish('blocked', 'Design');\n",
-                 "the stop does not say what was approved, what the run would do, and the two ways on")):
+                 "the stop does not say what was approved, what the run would do, and the two ways on"),
+                ("      + (STRESS && !criterion ? '; stress is on, and neither the approved spec nor the test plan has a criterion for G3: "
+                 "the test runs '\n", "stress on without an approved criterion runs G3 without a word")):
             self.assertIn(line, resumed, broken)
         # after the criteria of the gates before G3 and the design's own gate, before anything is delivered
         self.assertLess(resumed.index("if (legacy.length) {"), resumed.index("if (criterion && !STRESS) {"))
@@ -1973,6 +2013,7 @@ class StressGateTest(unittest.TestCase):
         # lock's idle window follows the longest call the run can make.
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         for line, broken in (
+                ("const STRESS_ROUND_MS = 7 * 24 * 3600 * 1000;", "a round with G3 has another most than the documents say"),
                 # the seven days are the whole of it: a later round's limit is the days it was given, and twice that is no cap
                 ("const most = mostMs > 0 ? minutes(mostMs) : MAX_GRANT * limit;",
                  "the limit a round with G3 may ask for is not used, or a later round may ask for twice the days it was given"),
@@ -1986,6 +2027,7 @@ class StressGateTest(unittest.TestCase):
                  "a call's own grant no longer comes before the role's"),
                 ("if (again || TIMEOUT_GIVEN) return { r, earlier, needs, limit, short: again ? 'the limit it asked for' : "
                  "'agent_timeout_ms' };", "a timeout the user gave no longer stays the limit, or more time is given twice"),
+                ("mostMs: STRESS ? STRESS_ROUND_MS : 0,", "the Verify round does not get G3's days with stress on, or gets them without"),
                 ("const MAX_CALL_MS = TIMEOUT_GIVEN ? AGENT_TIMEOUT_MS : STRESS ? STRESS_ROUND_MS : MAX_GRANT * 2 * AGENT_TIMEOUT_MS;",
                  "the lock's idle window does not cover a round with G3, or no longer follows a timeout the user gave")):
             self.assertIn(line, src, broken)
@@ -2469,8 +2511,10 @@ class FixAccuracyTest(unittest.TestCase):
                       "the rerun after a model mismatch keeps the stop the task started with")
         self.assertIn("  const asked = 'stop_after' in rerun || questions.some((q) => q.field === 'stop_after');", src,
                       "a question about the stop itself is overruled by the control file")
-        # every result of nextSteps that offers a rerun goes through it
-        self.assertIn("  if (out.rerun_with) stopHandedOn(out.rerun_with);", src, "a result of nextSteps does not hand the stop on")
+        # every result that offers a rerun goes through it: the two written where they arise as well
+        for said, why in (("  if (out.rerun_with) stopHandedOn(out.rerun_with);", "a result of nextSteps does not hand the stop on"),
+                          ("rerun_with: stopHandedOn({ answers: { image_ok: true } }) } });", "the image question does not hand the stop on")):
+            self.assertIn(said, src, why)
         self.assertIn("  if (typeof raw.stop_after === 'string' && !raw.stop_after.trim() && !('stop_after' in answers)) given.stop_after = '';", src,
                       "a stop the request's words name comes back over one the caller cleared, or the cleared field beats an answer")
         self.assertIn("An empty `stop_after` in `given` is set as well: the stop of an earlier run was lifted, and the run stops nowhere, "
@@ -2751,7 +2795,9 @@ class ModelWordTest(unittest.TestCase):
                  "an Intake that takes the model for the wrong kind stops the run before Setup hears the user's word"),
                 # on the word alone no comparison was asked for: the round is accepted only with gsm8k's result
                 ("  wordAgainstSetup = !!BEFORE_A_FIX[MODE] && MODEL_WORD === true && !setupSays;", "the run does not know that the word stands against Setup's"),
-                # whoever launches the model says which it is
+                # whoever launches the model says which it is: the verify engineer is told while the word is unconfirmed
+                ("  if (wordAgainstSetup) C.text_model_unconfirmed = true;", "the verify engineer is not told that the user's word stands "
+                                                                              "against Setup's"),
                 ("    if (typeof v.text_model === 'boolean') delete C.text_model_unconfirmed;", "the verify engineer's word on the model settles "
                                                                                                  "nothing"),
                 # a round is accepted only once one has said it, and with a G2 that ran; no scores are read out of prose
@@ -2848,6 +2894,9 @@ class FixPerformanceTest(unittest.TestCase):
         self.assertIn("if ((g3 || fixes) && !a.client_script) {\n", src, "a fix G5 will measure may start without a client")
         self.assertIn("if ((g3 || fixes) && gaps.length) {\n    ask('workload',", src,
                       "InferPilot's client would measure a fix on lengths or a concurrency nobody chose")
+        self.assertIn("const FIX_NEEDS = { model_path: 'the model', client_script: 'the client', "
+                      "workload: \"the whole workload of InferPilot's client\" };", src,
+                      "a run that reaches its fix without a client is not asked for one")
         # Intake asks nothing about the template's workload of a task that stops before its fix: where that stop
         # is lifted, the fix must not be measured on what Setup rendered from a part of a workload.
         self.assertIn("  const gaps = isTemplate(A.client_script) ? templateLoadGaps(A) : [];\n  if (gaps.length) lacks.push('workload');\n",
@@ -2892,6 +2941,7 @@ class FixPerformanceTest(unittest.TestCase):
                 ("const issueClaim = perfIssue ? String(rep.perf_claim || '').trim() : NO_SLOWER;\n  const runPerf = perfIssue ? true : 'fix';",
                  "an issue's fix is not measured on the right claim"),
                 ("const ciClaim = perfFailure ? String(cl.perf_claim || '').trim() : NO_SLOWER;", "a ci fix is not measured on the right claim"),
+                ("ciClaim, perfFailure ? true : 'fix');", "a performance failure is not measured whatever its fix changes"),
                 ("const unjudged = trusted && BEFORE_A_FIX[MODE] && claim === NO_SLOWER ? String(p.no_baseline || '').trim() : '';",
                  "no baseline excuses more than a fix that claims no gain")):
             self.assertIn(said, src, why)
@@ -3262,6 +3312,7 @@ class CiOnMainTest(unittest.TestCase):
         self.assertNotIn("'failing_test_cmd'", body.group(2), "nor a command to verify a fix with: the answer would be rejected for lacking it")
         for said, why in (
                 ("const onMain = String(cl.on_main || 'fails').trim().toLowerCase();", "an answer without on_main is not a failure of main"),
+                ("return finish(fixedBy ? 'fixed_on_main' : 'not_reproduced', 'Classify');", "a test that passes on main still goes on to a fix"),
                 ("if (onMain === 'not_run' && !handOver) {", "a lane this machine cannot be is classified from a run elsewhere"),
                 ("if (onMain === 'passes' && !handOver) {", "a green rerun here ends a failure of the CI's own as nothing to fix"),
                 ("if (unchecked) C.unchecked = R.unchecked = unchecked;", "an exit before the fix loses the part of the task that was not run"),
@@ -3867,6 +3918,7 @@ class TriageCasesTest(unittest.TestCase):
         src = (ROOT / "inferpilot.js").read_text(encoding="utf-8")
         for said, why in (
                 ("const issue = issueOf(def.task);", "a follow-up of a follow-up names two problems"),
+                ("const task = p.task || `${issue}: ${p.problem}`;", "a follow-up takes the task as it stands"),
                 ("args: { inferpilot_dir: INFERPILOT, ...pick(RAW, OPERATOR_KEYS), ...own, mode: 'issue', task, ...words } };",
                  "a follow-up loses the operator's settings, or the model the report names for it"),
                 ("  'gpu_ids', 'output_script', 'text_model'];", "a problem on another configuration is pinned to this run's GPUs, or takes "
@@ -3885,11 +3937,12 @@ class TriageCasesTest(unittest.TestCase):
                 ("  } else if (status === 'needs_input' && R.model_mismatch) {\n", "the result of a mismatch on what a task pins (its GPUs alone) "
                                                                                  "does not say what to give, or how to run again"),
                 ("if (R.model_mismatch) afterMismatch(out, at, last, report);", "the rerun after a mismatch brings the old configuration back"),
-                # the rerun clears what the task measured with as a field and as an earlier answer
+                # the rerun clears what the task measured with as a field and as an earlier answer, and names the problem's configuration
                 ("Object.fromEntries(MEASURED_WITH.filter((k) => A[k] != null && A[k] !== '').map((k) => [k, ''])),",
                  "the rerun keeps the task's own model, scripts or GPUs, or a word on the model that is false"),
                 ("out.rerun_with.answers = { ...Object.fromEntries(MEASURED_WITH.filter((k) => k in earlier).map((k) => [k, null])), "
                  "...out.rerun_with.answers };", "an earlier answer brings the old configuration back into the rerun"),
+                ("{ request: `${R.task_def.task}. The report puts this problem on ${R.model_mismatch}: ", "the rerun keeps the request of the old configuration"),
                 # the configuration is a field of its own too, which Setup is given: it works before Triage
                 ("\"this task are that configuration's, not those of the run that stopped.\", reported_on: R.model_mismatch });",
                  "a Setup left to choose again is not told the configuration, and takes the same GPUs"),
