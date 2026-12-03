@@ -330,6 +330,15 @@ class Dashboard:
             raise Unreadable("%s: a feature names a repository the dashboard does not have" % self.where)
         self.model_re = {m["id"]: phrases(m.get("aliases", [])) for m in self.models}
         self.model_not = {m["id"]: phrases(m.get("not", [])) for m in self.models}
+        boundaries = [a for m in self.models for a in m.get("aliases", []) + m.get("scope", {}).get("names", [])]
+        self.model_scopes = {}
+        for m in self.models:
+            if scope := m.get("scope"):
+                names, qualifiers = phrases(scope["names"]), phrases(scope["with"])
+                if not names or not qualifiers:
+                    raise Unreadable("%s: a model scope needs names and qualifiers" % self.where)
+                self.model_scopes[m["id"]] = (names, qualifiers, phrases(boundaries + scope.get("until", [])))
+        self.checkpoint_re = phrases(sorted({s for m in self.models for s in (m["name"], m.get("checked_as", "")) if "/" in s}))
         self.feature_re = {f["id"]: phrases(f.get("keywords", [])) for f in self.features}
         self.platform_re = {p["id"]: phrases(p.get("keywords", [])) for p in self.platforms}
         # pulls: when the pull requests were last read. commits: the commit of each repository that was read up to,
@@ -1001,6 +1010,25 @@ def said(patterns: dict, ids: list, title: str, files=(), but=None) -> tuple:
     return in_title, [i for i in ids if i in in_title or any(found(i, f) for f in files)]
 
 
+def model_mentions(dash: Dashboard, text: str) -> set:
+    """Resolve a family prefix qualified later in the same title or path, without borrowing a sibling's
+    qualifier. Remove only the resolved family mention before looking for the other rows' aliases."""
+    found, spans = set(), []
+    for model, (names, qualifiers, boundary) in dash.model_scopes.items():
+        for name in names.finditer(text):
+            end = boundary.search(text, name.end())
+            if qualifiers.search(text, name.end(), end.start() if end else len(text)):
+                found.add(model)
+                spans.append(name.span())
+    if spans:
+        rest = list(text)
+        for a, b in spans:
+            rest[a:b] = " " * (b - a)
+        text = "".join(rest)
+    found.update(said(dash.model_re, list(dash.model_re), text, but=dash.model_not)[0])
+    return found
+
+
 def elsewhere(dash: Dashboard, title: str) -> bool:
     """Whether a title is tagged for a platform the dashboard has no row for ([NPU], [XPU])."""
     tags = _TAGS.match(title)
@@ -1015,15 +1043,25 @@ def names(dash: Dashboard, title: str, files=(), repo_key: str = "") -> dict:
     if elsewhere(dash, title):
         return {}
     features = [f["id"] for f in dash.features if f.get("repo", "") == repo_key]
-    said_m, any_m = said(dash.model_re, [m["id"] for m in dash.models], title, files, dash.model_not)
+    models = model_mentions(dash, title)
     said_f, any_f = said(dash.feature_re, features, title, files)
     if repo_key:
         said_f = any_f = features
-    if not (said_m and any_f) and not (said_f and any_m):
+    if models and any_f:
+        features = any_f
+    elif said_f:
+        models = {m for f in files for m in model_mentions(dash, f)}
+        features = said_f
+    else:
         return {}
-    said_p, any_p = said(dash.platform_re, [p["id"] for p in dash.platforms[1:]], title, files)
+    if not models:
+        return {}
+    # In a title the owner in a known checkpoint ID (amd/...) is not a hardware tag. Repository paths,
+    # e.g. test/registered/amd/, are real platform evidence and are still read as written.
+    platform_title = dash.checkpoint_re.sub(lambda m: m[0].partition("/")[2], title) if dash.checkpoint_re else title
+    said_p, any_p = said(dash.platform_re, [p["id"] for p in dash.platforms[1:]], platform_title, files)
     platforms = [p["id"] for p in dash.platforms] if repo_key else said_p or [dash.platforms[0]["id"]] + any_p
-    return {"models": said_m if said_m and any_f else any_m, "features": any_f if said_m else said_f, "platforms": platforms}
+    return {"models": [m for m in dash.model_re if m in models], "features": features, "platforms": platforms}
 
 
 def cell_of(dash: Dashboard, key) -> dict:
@@ -1122,7 +1160,6 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
     `revert`: the commits whose subject begins with Revert and names a pull request that a cell cites as merged on
     main, for those cells: main may not have what the cell says it has."""
     leads, checks, reverts = [], {}, {}
-    models = [m["id"] for m in dash.models]
     for c in commits:
         pr = _PR.search(c["subject"])
         entry = {"kind": "merged", "repo": "", "number": int(pr.group(1))} if pr else {"kind": "merged", "repo": "", "sha": c["sha"][:10]}
@@ -1134,7 +1171,7 @@ def commit_leads(dash: Dashboard, commits: list) -> list:
                 reverts.setdefault(n, []).append(c)
         if elsewhere(dash, c["subject"]):
             continue
-        about = said(dash.model_re, models, c["subject"], (), dash.model_not)[0]
+        about = model_mentions(dash, c["subject"])
         for f in dash.features:
             if set(c["files"]) & set(f.get("checks", [])) and said(dash.feature_re, [f["id"]], c["subject"])[0]:
                 checks.setdefault(f["id"], []).append((c, about))

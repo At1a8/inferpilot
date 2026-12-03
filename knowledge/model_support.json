@@ -17,7 +17,7 @@
   {"id": "kimi-k3.1", "name": "Kimi-K3.1", "checked_as": "Kimi-K3.1-Pro", "aliases": ["kimi k3*"]},
   {"id": "qwen3.8-flash", "name": "Qwen3.8 Flash", "checked_as": "Qwen3.8-Flash-Next", "aliases": ["qwen 3.8*", "qwen38*", "qwen4*", "qsa"], "not": ["qwen 3.8 27b*"]},
   {"id": "glm-5.3-flash", "name": "GLM-5.3-Flash", "checked_as": "GLM-5.3-Flash", "aliases": ["glm 5.3*", "glm53*", "glm5 next*", "glm5"], "not": ["glm 5.3 quark mxfp4", "glm53 quark mxfp4", "glm 5.3 mxfp4", "glm53 mxfp4", "glm 5.3 mi355x mxfp4"]},
-  {"id": "glm-5.3-quark-mxfp4-attnfp8", "name": "amd/GLM-5.3-Quark-MXFP4-AttnFP8", "checked_as": "amd/GLM-5.3-Quark-MXFP4-AttnFP8", "aliases": ["glm 5.3 quark mxfp4", "glm53 quark mxfp4", "glm 5.3 mxfp4", "glm53 mxfp4", "glm 5.3 mi355x mxfp4"]}
+  {"id": "glm-5.3-quark-mxfp4-attnfp8", "name": "amd/GLM-5.3-Quark-MXFP4-AttnFP8", "checked_as": "amd/GLM-5.3-Quark-MXFP4-AttnFP8", "aliases": ["glm 5.3 quark mxfp4", "glm53 quark mxfp4", "glm 5.3 mxfp4", "glm53 mxfp4", "glm 5.3 mi355x mxfp4"], "scope": {"names": ["glm 5.3", "glm53"], "with": ["mxfp4", "mi355x agentx"], "until": ["flash*", "glm 5.2*", "glm52*", "fp8", "bf16"]}}
  ],
  "groups": [
   {"title": "Serving mode and parallelism", "features": ["aggregated", "pd", "tp", "dp", "ep", "pp"]},
@@ -26,7 +26,7 @@
   {"title": "EPD, FP4 weights, LoRA and the AMD monokernel", "features": ["epd", "fp4-weights", "lora", "amd-monokernel"]}
  ],
  "features": [
-  {"id": "aggregated", "name": "Aggregated", "keywords": ["support*", "serve*", "serving", "day0", "day 0"]},
+  {"id": "aggregated", "name": "Aggregated", "keywords": ["support*", "serve*", "serving", "day0", "day 0"], "checks": ["python/sglang/srt/layers/quantization/quark/schemes/quark_w4a4_mxfp4_moe.py", "python/sglang/srt/layers/moe/glm_mxfp4_gluon.py"]},
   {"id": "pd", "name": "PD", "keywords": ["pd", "prefill decode", "disaggregat*"]},
   {"id": "tp", "name": "TP", "keywords": ["tp#", "tensor parallel*"]},
   {"id": "dp", "name": "DP", "keywords": ["dp#", "dp attention", "attention dp", "attn dp*"]},
@@ -44,7 +44,7 @@
   {"id": "dflash", "name": "DFlash", "keywords": ["dflash*"], "checks": ["python/sglang/srt/arg_groups/deepseek_v4_hook.py", "python/sglang/srt/arg_groups/model_overrides/minimax_m3.py"]},
   {"id": "prefill-cuda-graph", "name": "Prefill CUDA graph", "keywords": ["prefill cuda graph*", "prefill graph*", "breakable*", "bcg"]},
   {"id": "epd", "name": "EPD", "keywords": ["epd", "encoder prefill decode", "encoder language disaggregat*", "encoder disaggregat*", "encoder only", "language only"], "checks": ["python/sglang/srt/arg_groups/pd_disaggregation_hook.py"]},
-  {"id": "fp4-weights", "name": "FP4 weights", "keywords": ["fp4", "mxfp4", "nvfp4"]},
+  {"id": "fp4-weights", "name": "FP4 weights", "keywords": ["fp4", "mxfp4", "nvfp4"], "checks": ["python/sglang/srt/layers/quantization/quark/schemes/quark_w4a4_mxfp4_moe.py", "python/sglang/srt/layers/moe/glm_mxfp4_gluon.py"]},
   {"id": "lora", "name": "LoRA", "keywords": ["lora"]},
   {"id": "amd-monokernel", "name": "AMD monokernel", "keywords": ["monokernel*", "amd mono*"], "repo": "mono"}
  ],

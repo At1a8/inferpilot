@@ -219,7 +219,13 @@ again. `scripts/model_support.py` does what needs no judgement:
 The store names what `refresh` searches titles and paths for: a model's `aliases` (and under `not` the
 words of a sibling they would also match: MiniMax-H3 is no MiniMax-M3.1), a feature's `keywords`, the
 `keywords` of a platform after the first, and `other_platforms`, the title tags of platforms without a
-row. Each is words as a title or a path writes them, in any case; a space stands for `-`, `_`, a space
+row. A model's optional `scope` recognizes a family `names` entry followed by a `with` qualifier in the
+same title or file path: `glm53: Serve the MXFP4 checkpoint` and `GLM-5.3 MI355X AgentX TP4` name the
+Quark row. A new model mention or a word in `until` ends that scope, so a Flash or GLM-5.2 checkpoint's
+MXFP4 does not qualify an earlier `glm53`. When choosing platforms, the publisher in a known checkpoint
+ID in the title is not a hardware tag; `[CUDA]` with `amd/GLM-5.3-Quark-MXFP4-AttnFP8` targets NVIDIA,
+while `[AMD]`, MI355X and an AMD test directory remain hardware evidence.
+Each phrase is words as a title or a path writes them, in any case; a space stands for `-`, `_`, a space
 or nothing, a trailing `*` takes the letters and digits that follow (`kimi k3*` matches Kimi-K3.1
 and `kimi_k31_pro`, not Kimi-K2.5), and a trailing `#` the digits that follow, the size a title gives a
 parallelism with (`pp#` matches PP2 and PP16, not PPO). A new row or column is added there, with its

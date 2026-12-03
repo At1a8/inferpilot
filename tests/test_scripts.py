@@ -763,18 +763,59 @@ class ModelSupportTest(unittest.TestCase):
                 (f"[AMD] MTP for {checkpoint}", (), [quark]),
                 ("[AMD] GLM-5.3 MXFP4 MI355X monokernel command", (), [quark]),
                 ("[AMD] GLM-5.3 MI355X MXFP4 AgentX deployment", (), [quark]),
+                ("[Doc] [AMD] cookbook: Run the GLM-5.3 MI355X AgentX TP4 command with write-back HiCache", (), [quark]),
+                ("[Feat] [MI355X] glm53: Serve the MXFP4 checkpoint", (), [quark]),
+                ("[Fix] glm53: Define check_layer.py's --mxfp4 once", (), [quark]),
                 ("[AMD] Add HiCache coverage", ("test/amd/test_glm53_mxfp4.py",), [quark]),
                 ("[AMD] GLM-5.3-Flash-Quark-MXFP4: TP4", (), [flash]),
+                ("[AMD] GLM-5.3-Flash: serve the MXFP4 checkpoint", (), [flash]),
                 (f"[AMD] TP4 for GLM-5.3-Flash and {checkpoint}", (), [flash, quark]),
+                ("[AMD] GLM-5.3-Flash and glm53: Serve the MXFP4 checkpoint", (), [flash, quark]),
+                ("[AMD] GLM-5.3 and GLM-5.3-Flash: serve the MXFP4 checkpoint", (), [flash]),
                 ("[AMD] GLM-5.2 MXFP4: TP4", (), [])):
             with self.subTest(title=title):
                 self.assertCountEqual(model_support.names(store, title, files).get("models", []), expected)
+        # mono#123 uses the same component prefix as mono#126 but explicitly serves the 5.2 checkpoint.
+        self.assertNotIn(quark, model_support.names(store, "[MI355X] glm53: Serve GLM-5.2's Quark MXFP4 checkpoint",
+                                                    repo_key="mono").get("models", []))
         dash, state = model_support.start(store)
         block = model_support.render(state, dash)
         self.assertEqual(block.count(f"| **{checkpoint}** |"), len(store.groups))
         seen = model_support.read_report(block, store)["seen"]
         self.assertEqual({(p, f) for m, p, f in seen if m == quark},
                          {(p["id"], f["id"]) for p in store.platforms for f in store.features})
+
+    def test_a_checkpoint_publisher_is_not_a_platform_tag(self):
+        dash = model_support.load_store()
+        name = "amd/GLM-5.3-Quark-MXFP4-AttnFP8"
+        model = dash.named("model", name)["id"]
+        for title, files, platforms in (
+                (f"[CUDA] Support FP4 for {name}", (), ["nvidia"]),
+                (f"Support FP4 for https://huggingface.co/{name}", (), ["nvidia"]),
+                (f"[AMD] Support FP4 for {name}", (), ["amd"]),
+                (f"MTP for {name} on MI355X", (), ["amd"]),
+                (f"Support FP4 for {name}", ["test/registered/amd/test_quark.py"], ["nvidia", "amd"])):
+            with self.subTest(title=title, files=files):
+                self.assertEqual(model_support.names(dash, title, files)["platforms"], platforms)
+        # Even with an already supported AMD cell, the CUDA PR must survive the supported-cell filter.
+        for platform, cell in (("amd", "#11"), ("nvidia", "✗")):
+            dash.put((model, platform, "fp4-weights"), model_support.parse_cell(cell))
+        hit = model_support.names(dash, f"[CUDA] Support FP4 for {name}")
+        cells = model_support.open_cells(dash, hit, {"kind": "open", "repo": "", "number": 12})
+        self.assertIn((model, "nvidia", "fp4-weights"), [(c["model"], c["platform"], c["feature"]) for c in cells])
+
+    def test_a_quark_runner_change_rechecks_refused_fp4_cells_without_naming_a_model(self):
+        dash = model_support.load_store()
+        model = dash.named("model", "amd/GLM-5.3-Quark-MXFP4-AttnFP8")["id"]
+        dash.put((model, "nvidia", "fp4-weights"), model_support.parse_cell("✗"))
+        path = "python/sglang/srt/layers/quantization/quark/schemes/quark_w4a4_mxfp4_moe.py"
+        commit = {"subject": "Add CUDA MXFP4 MoE runner", "sha": "a" * 40, "date": "2026-11-28", "files": [path]}
+        leads = {l["ref"]: l for l in model_support.commit_leads(dash, [commit])}
+        check = leads["check:fp4-weights"]
+        self.assertIn((model, "nvidia"), [(c["model"], c["platform"]) for c in check["cells"]])
+        self.assertEqual(check["commits"][0]["files"], [path])
+        for unrelated in (dict(commit, files=["unrelated.py"]), dict(commit, subject="Tidy imports")):
+            self.assertNotIn("check:fp4-weights", [l["ref"] for l in model_support.commit_leads(dash, [unrelated])])
 
     def test_the_dashboard_in_a_report_reads_back_whole(self):
         dash, state = model_support.start(self.tiny())
