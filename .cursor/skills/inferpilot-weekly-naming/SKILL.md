@@ -1,6 +1,6 @@
 ---
 name: inferpilot-weekly-naming
-description: Naming conventions for InferPilot's weekly report (周报) in Chinese and English - the report title, its time range (scripts/weekly_report.py) and file names, the section headings (English in both versions), and the bold short titles of the Highlights. Use when writing, updating or reviewing an InferPilot weekly report or its templates (templates/weekly_release.md, templates/weekly_release.zh-CN.md), or when naming a new section of it.
+description: Naming conventions for InferPilot's weekly report (周报) in Chinese and English - the report title, its time range (scripts/weekly_report.py) and file names, the section headings (English in both versions), and the topic labels in Highlights and Full Notes. Use when writing, updating or reviewing an InferPilot weekly report or its templates (templates/weekly_release.md, templates/weekly_release.zh-CN.md), or when naming a new section of it.
 ---
 
 # InferPilot 周报命名规范
@@ -49,7 +49,7 @@ description: Naming conventions for InferPilot's weekly report (周报) in Chine
 | Kernels | 在 AMD 上支持的 kernel；feature 本身不算 kernel 优化 |
 | Runtime & Backend | runner、运行角色的 agent（Claude Code、claude -p、Cursor）、日志、控制、结果 |
 | Workflow & Gate | 各模式共用的阶段、gate、harness |
-| Task mode optimization | 只改某一种模式（feature、issue、ci、perf）的 PR |
+| Task mode optimization | feature、issue、ci、perf 各自怎样处理任务；多个模式共用的一条处理规则只写一次 |
 | Daily community updates | scan、scan log 和它的分享 |
 | Container & environment setup | run_docker.sh、镜像、bootstrap |
 | Tests & GitHub CI | InferPilot 自己的测试和 CI |
@@ -59,6 +59,14 @@ description: Naming conventions for InferPilot's weekly report (周报) in Chine
 | Contributors | 编写、推送、review、合入的人 |
 
 Upstream pull requests 表里的每一行，都按类型（feature、issue、ci、perf）放进 Full Notes 里对应的一节。
+
+## Full Notes 栏目内的主题
+
+从 Runtime & Backend 到 Knowledge，保留原来的英文章节名；栏目内用正文语言的加粗短标题标出主题，不增设固定子栏目。
+回答同一个读者问题的 PR 合成一条。例如，压测的开关、时限和启用来源可以合写为「G3 长上下文与稳定性压测」/ “G3 long-context and stability testing”。
+先写最终生效的行为，再写有用的条件或实测数据，最后链接这条涉及的全部 PR。按读者使用顺序排，不按 PR 编号排。
+一周有哪些主题取决于实际改动，单项改动可以直接写。中英文的主题、顺序和 PR 归属一一对应；
+对照 `inferpilot.merged` 核对，每个已合入 PR 在这些栏目里归到一个主题。统计仍数 PR，不数主题。
 
 ## 亮点的小标题
 

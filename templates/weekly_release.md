@@ -6,7 +6,7 @@
      same sections under the same English names, the same tables, inline code, numbers and links, as
      `tests/test_templates.py` checks. It is written
      from the repositories, not from any machine's runs: InferPilot's pull requests of the range, merged,
-     closed or still open at its end, whose merged ones the notes list, and the sglang pull requests from its
+     closed or still open at its end, whose merged ones the notes cover, and the sglang pull requests from its
      work, pushed from `inferpilot/<slug>` branches or recorded by its pull requests as its ports. Every line
      links to its pull request or issue. The title gives the range, by default from 7 days before the request
      at 00:00 to the request's time, in UTC+8: `scripts/weekly_report.py` works it out and collects what the
@@ -38,7 +38,16 @@
 
 # Full Notes
 
-<!-- By area: what the week's sglang pull requests bring to AMD first, then InferPilot's own pull requests. -->
+<!-- By area: what the week's sglang pull requests bring to AMD first, then InferPilot's own changes.
+     In the InferPilot sections (Runtime & Backend through Knowledge), write one bullet per topic, not per
+     pull request. Put changes that answer the same reader question together, including follow-ups that
+     replaced an earlier design. Order topics as a reader would use them, not by merge time or PR number.
+     Open with a short bold topic label in the report's language. Say what is in effect at the end of the
+     week, then give any condition, exception or measured result that matters. End with links to all the
+     contributing PRs. A lone change can stand on its own without a label; the week determines the topics.
+     Check these sections against `inferpilot.merged`: each merged PR belongs to one topic, even if cited
+     again in Highlights, upgrade notes or Contributors. Use the same groups, order and links in both
+     languages. Numbers counts PRs, not topics. -->
 
 ## AMD feature porting
 
@@ -77,45 +86,46 @@
 <!-- InferPilot's runner and the agents that run its roles (Claude Code, claude -p, Cursor): the run's log, its
      control and its result. -->
 
-* <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* <what the runner or backend now does for the user> ([#<n>](https://github.com/At1a8/inferpilot/pull/<n>)).
 
 ## Workflow & Gate
 
 <!-- What every mode passes, from Setup to PR: the phases, the gates and how they are measured, the harness. -->
 
-* <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<workflow step or gate>:** <what it now checks and when it runs> ([#<a>](https://github.com/At1a8/inferpilot/pull/<a>), [#<b>](https://github.com/At1a8/inferpilot/pull/<b>)).
 
 ## Task mode optimization
 
-<!-- What changed in one mode, feature, issue, ci or perf, its title naming the mode. -->
+<!-- Name the affected modes (feature, issue, ci or perf). If issue and ci now verify an existing fix
+     the same way, describe that rule once for both. -->
 
-* <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<mode and task>:** <how the task is handled now, including any exception> ([#<a>](https://github.com/At1a8/inferpilot/pull/<a>), [#<b>](https://github.com/At1a8/inferpilot/pull/<b>)).
 
 ## Daily community updates
 
 <!-- The scan, its scan log on AMD CI, user issues, upstream changes and the model support dashboard, and
      the log's sharing. -->
 
-* <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<scan topic>:** <what the scan now records or shares, and under what conditions> ([#<n>](https://github.com/At1a8/inferpilot/pull/<n>)).
 
 ## Container & environment setup
 
 <!-- run_docker.sh, the image and the bootstrap. -->
 
-* <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* <what changed for someone setting up this environment> ([#<n>](https://github.com/At1a8/inferpilot/pull/<n>)).
 
 ## Tests & GitHub CI
 
 <!-- InferPilot's own tests and the CI that runs them on every pull request. -->
 
-* <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<test or CI outcome>:** <what the checks now cover or do differently> ([#<n>](https://github.com/At1a8/inferpilot/pull/<n>)).
 
 ## Knowledge
 
 <!-- What changes InferPilot's knowledge: feature skills, known issues, sglang skills indexed, ROCm notes,
      reward hacks. -->
 
-* knowledge: <title>: [#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<lesson or knowledge area>:** <what a later run can reuse, and where it applies> ([#<n>](https://github.com/At1a8/inferpilot/pull/<n>)).
 
 ## Breaking Changes & Upgrade Notes
 

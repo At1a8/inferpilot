@@ -739,6 +739,10 @@ InferPilot's pull requests merged, closed or still open in a range, by default f
 to now in UTC+8, or between `--since` and `--until`, main at its start and end with the change between,
 and the sglang pull requests from InferPilot's work. It only reads.
 
+The script returns individual PRs as JSON. In the [English](templates/weekly_release.md) and
+[Chinese](templates/weekly_release.zh-CN.md) weekly reports, Full Notes groups merged InferPilot PRs by
+topic: each note leads with the final behavior and links all the PRs that contributed to it.
+
 ## Tests
 
 Before you push, run `tests/run_all.sh`: offline, without a GPU, in a minute or two (Python 3.10+ and
