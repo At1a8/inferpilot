@@ -250,6 +250,28 @@ class WeeklyReleaseTest(unittest.TestCase):
             self.assertIn(section, notes)
         self.assertTrue(self.body.rstrip().splitlines()[-1].startswith("**Full Changelog**: "))
 
+    def test_own_full_notes_show_one_topic_with_all_its_pr_links(self):
+        pull_url = "https://github.com/At1a8/inferpilot/pull/"
+        pr = re.compile(r"\[#(<[^>]+>|\d+)\]\(" + re.escape(pull_url) + r"\1\)")
+        groups = []
+        for text, colon in ((self.body, ":"), (self.zh, "：")):
+            full = text.split("\n# Full Notes\n", 1)[1]
+            own = full.split("## Runtime & Backend\n", 1)[1].split("## Breaking Changes & Upgrade Notes\n", 1)[0]
+            notes = [item for item in items(re.sub(r"<!--.*?-->", "", own, flags=re.S)) if item.startswith("* ")]
+            refs = [pr.findall(note) for note in notes]
+            groups.append(refs)
+            with self.subTest(colon=colon):
+                self.assertIn("`inferpilot.merged`", full.split("\n## ", 1)[0],
+                              "the writer has no source to check for missing merged PRs")
+                for note, ids in zip(notes, refs):
+                    self.assertTrue(ids, note)
+                    self.assertEqual(len(ids), note.count(pull_url), "PR label and URL must agree: " + note)
+                    if len(set(ids)) > 1:
+                        self.assertRegex(note, rf"^\* \*\*[^*]+{colon}\*\* \S.+?[（(]\[#")
+                self.assertTrue(any(len(ids) == 1 for ids in refs), "one change can stand alone")
+                self.assertTrue(any(len(set(ids)) > 1 for ids in refs), "one topic can cite several distinct PRs")
+        self.assertEqual(groups[0], groups[1], "the same PRs support the same topics in both languages")
+
     def test_the_chinese_one_says_the_same(self):
         self.assertTrue(self.zh.startswith("# InferPilot 周报 <起 YYYY-MM-DD HH:MM> 至 <止 YYYY-MM-DD HH:MM>（UTC+8）\n"))
         self.assertTrue(self.zh.rstrip().splitlines()[-1].startswith("**完整变更记录**："))

@@ -4,7 +4,7 @@
      然后是 Breaking Changes & Upgrade Notes、Contributors 和完整变更记录。这是一份进度汇报，不发到 GitHub，英文版
      （`weekly_release.md`）和中文版（`weekly_release.zh-CN.md`）各一份：章节和章节名相同（两份都用英文章节名，中文版只
      翻译正文），表格、行内代码、数字和链接也相同，`tests/test_templates.py` 会检查。它依据的是仓库，而不是哪台机器上的
-     运行：这个时间范围里 InferPilot 的 PR（已合入、没有合入就关闭、或者到范围结束时仍开着的，Full Notes 只列已合入的），
+     运行：这个时间范围里 InferPilot 的 PR（已合入、没有合入就关闭、或者到范围结束时仍开着的，Full Notes 只汇报其中已合入的），
      以及来自 InferPilot 工作的 sglang PR，即从 `inferpilot/<slug>` 分支推送的、或者 InferPilot 的 PR 记为它自己移植的。
      每一行都链接到对应的 PR 或 issue。标题写明时间范围，默认从请求时间往前 7 天的 00:00 到请求的时间点，UTC+8：
      `scripts/weekly_report.py` 算出这个范围并收集周报要统计的内容，用 `--since` 和 `--until` 可以指定别的范围。某一节在
@@ -32,7 +32,13 @@
 
 # Full Notes
 
-<!-- 按领域分：先写本周的 sglang PR 给 AMD 带来的，再写 InferPilot 自己的 PR。 -->
+<!-- 按领域分：先写本周 sglang PR 给 AMD 带来的改动，再写 InferPilot 自己的改动。
+     在 InferPilot 自身的栏目（Runtime & Backend 至 Knowledge）里，一条写一个主题，不是一条写一个 PR。
+     回答读者同一个问题的改动合在一起；后续 PR 取代了早期方案时也合在同一条。按读者使用这些功能的顺序排列主题，
+     不按合入时间或 PR 编号排序。用正文语言的加粗短标题开头，先说本周结束时实际生效的行为，再给出有用的适用条件、
+     例外或实测结果，末尾链接所有促成该结果的 PR。只有一项改动时可以直接写，不必加标签；主题根据本周内容来定。
+     对照 `inferpilot.merged` 核对这些栏目：每个已合入 PR 都归到一个主题，不因合并描述而遗漏；Highlights、升级说明和
+     Contributors 可以再次引用。中英文使用相同的分组、顺序和链接。Numbers 仍按 PR 计数，不按主题计数。 -->
 
 ## AMD feature porting
 
@@ -69,43 +75,43 @@
 
 <!-- InferPilot 的 runner，以及运行各个角色的 agent（Claude Code、claude -p、Cursor）：运行的日志、控制和结果。 -->
 
-* <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* <runner 或 backend 现在能为用户做什么>（[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)）。
 
 ## Workflow & Gate
 
 <!-- 每种模式都要经过的部分，从 Setup 到 PR：各个阶段、gate 和它们的测量方式、harness。 -->
 
-* <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<流程步骤或 Gate>：** <现在检查什么，在什么条件下运行>（[#<a>](https://github.com/At1a8/inferpilot/pull/<a>)、[#<b>](https://github.com/At1a8/inferpilot/pull/<b>)）。
 
 ## Task mode optimization
 
-<!-- 只改了某一种模式（feature、issue、ci 或 perf）的 PR，标题里写明是哪种模式。 -->
+<!-- 写明涉及的模式（feature、issue、ci 或 perf）。例如 issue 和 ci 验证已有修复的做法相同时，这条规则只写一次。 -->
 
-* <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<模式与任务>：** <现在怎样处理这项任务，有什么例外>（[#<a>](https://github.com/At1a8/inferpilot/pull/<a>)、[#<b>](https://github.com/At1a8/inferpilot/pull/<b>)）。
 
 ## Daily community updates
 
 <!-- scan、它关于 AMD CI、用户 issue、上游改动和 model support dashboard 的 scan log，以及 scan log 的分享。 -->
 
-* <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<扫描主题>：** <现在会在什么条件下记录或分享什么>（[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)）。
 
 ## Container & environment setup
 
 <!-- run_docker.sh、镜像和 bootstrap。 -->
 
-* <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* <搭建这个环境的人会看到什么变化>（[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)）。
 
 ## Tests & GitHub CI
 
 <!-- InferPilot 自己的测试，以及在每个 PR 上运行它们的 CI。 -->
 
-* <标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<测试或 CI 的改进>：** <检查现在覆盖什么，或怎样运行>（[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)）。
 
 ## Knowledge
 
 <!-- 改动 InferPilot 知识库的 PR：feature skill、已知问题、编入索引的 sglang skill、ROCm 说明、reward hack。 -->
 
-* knowledge：<标题>：[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)
+* **<经验或知识领域>：** <后续运行可复用的结论及其适用范围>（[#<n>](https://github.com/At1a8/inferpilot/pull/<n>)）。
 
 ## Breaking Changes & Upgrade Notes
 
