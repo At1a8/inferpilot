@@ -651,7 +651,7 @@ class ModelSupportTest(unittest.TestCase):
         --state), which changes knowledge/ alone and has to pass these tests as it is: what holds here is what no scan
         moves."""
         store = model_support.load_store()
-        self.assertEqual((len(store.models), len(store.platforms), len(store.features), len(store.keys())), (6, 2, 21, 252))
+        self.assertEqual((len(store.models), len(store.platforms), len(store.features), len(store.keys())), (7, 2, 21, 294))
         self.assertEqual({self.text(store, "%s_nvidia_amd-monokernel" % m["id"]) for m in store.models}, {"–"},
                          "the AMD monokernel does not apply to an NVIDIA row")
         self.assertRegex(store.as_of["pulls"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", "when its pull requests were read")
@@ -751,6 +751,30 @@ class ModelSupportTest(unittest.TestCase):
                 ("[Feat] unified_cache: Support MiniMax-M3.1 in the direct external linker", "minimax-m3.1", "linker", "nvidia")):
             hit = model_support.names(store, title)
             self.assertTrue(model in hit["models"] and feature in hit["features"] and hit["platforms"] == [platform], "%s: %s" % (title, hit))
+
+    def test_glm53_quark_checkpoint_is_a_row_not_a_flash_alias(self):
+        store = model_support.load_store()
+        checkpoint = "amd/GLM-5.3-Quark-MXFP4-AttnFP8"
+        model = store.named("model", checkpoint)
+        quark, flash = model["id"], "glm-5.3-flash"
+        self.assertNotEqual(quark, flash)
+        self.assertEqual(model["checked_as"], checkpoint)
+        for title, files, expected in (
+                (f"[AMD] MTP for {checkpoint}", (), [quark]),
+                ("[AMD] GLM-5.3 MXFP4 MI355X monokernel command", (), [quark]),
+                ("[AMD] GLM-5.3 MI355X MXFP4 AgentX deployment", (), [quark]),
+                ("[AMD] Add HiCache coverage", ("test/amd/test_glm53_mxfp4.py",), [quark]),
+                ("[AMD] GLM-5.3-Flash-Quark-MXFP4: TP4", (), [flash]),
+                (f"[AMD] TP4 for GLM-5.3-Flash and {checkpoint}", (), [flash, quark]),
+                ("[AMD] GLM-5.2 MXFP4: TP4", (), [])):
+            with self.subTest(title=title):
+                self.assertCountEqual(model_support.names(store, title, files).get("models", []), expected)
+        dash, state = model_support.start(store)
+        block = model_support.render(state, dash)
+        self.assertEqual(block.count(f"| **{checkpoint}** |"), len(store.groups))
+        seen = model_support.read_report(block, store)["seen"]
+        self.assertEqual({(p, f) for m, p, f in seen if m == quark},
+                         {(p["id"], f["id"]) for p in store.platforms for f in store.features})
 
     def test_the_dashboard_in_a_report_reads_back_whole(self):
         dash, state = model_support.start(self.tiny())

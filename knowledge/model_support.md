@@ -22,10 +22,13 @@ A model has a row when it is either:
   Flash, GLM-5.3 and GLM-5.3-Flash); or
 - a SOTA model released within the last 6 months. Rows for the models this rule adds are still to come.
 
-GLM-5.3 and GLM-5.3-Flash are one entry of that roadmap and one row here, GLM-5.3-Flash, the one sglang
-puts more of its work into; GLM-5.3 shares GLM-5.2's architecture and code path. The rows were checked
+GLM-5.3 and GLM-5.3-Flash share a roadmap entry. The original rows were checked
 as Muse Spark Open 816B-A42B, DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Kimi-K3.1-Pro, Qwen3.8-Flash-Next
 (its hosted variant is served as `qwen3.8-flash`) and GLM-5.3-Flash (`checked_as` in the store).
+Track [amd/GLM-5.3-Quark-MXFP4-AttnFP8](https://huggingface.co/amd/GLM-5.3-Quark-MXFP4-AttnFP8)
+separately: it is the non-Flash `GlmMoeDsaForCausalLM` checkpoint with MXFP4 experts and block-FP8 attention.
+It uses the DeepSeek weight loader, not Flash's `glm5_next` loader. Neither Flash results nor a recipe for
+the native FP8 checkpoint establish support for this one.
 
 Each model has a row per platform. The first is sglang main on NVIDIA (CUDA), where these features land
 first; `↳ AMD` is ROCm on MI35x (gfx950, the platform `rocm-gfx950` of the feature skills). A CUDA
@@ -245,22 +248,23 @@ changes one of these cells gives the reason in its report.
   CP on HIP for `DeepseekV4ForCausalLM` only, and `validate_deepseek_v4_cp` then excludes DeepSeek-V4.1
   by name.
 - **SP**: `SP_SUPPORTED_ARCHITECTURES` in `layers/layernorm_sp.py` has Muse Spark, Kimi-K3 and K3.1,
-  GLM-5.3-Flash, Qwen4-Exp and Qwen3, and not DeepSeek-V4.1 or MiniMax-M3.1. On AMD, Muse Spark's SP
-  needs SM100 kernels (its cookbook page).
+  GLM-5.3-Flash, Qwen4-Exp and Qwen3, but not DeepSeek-V4.1, MiniMax-M3.1 or `GlmMoeDsaForCausalLM`.
+  On AMD, Muse Spark's SP needs SM100 kernels (its cookbook page).
 - **Linker**, Qwen3.8-Flash-Next: `mem_cache/hybrid_cache/linker_pool_assembler.py` takes a
   full-attention pool beside recurrent state only when it is plain MLA or DSA, and Qwen4-Exp's is QSA.
 - **HiSparse**: `validate_hisparse` in `arg_groups/hisparse_hook.py` takes DSA models, DeepSeek-V4 and
   MiniMax-M3 only, so neither Muse Spark nor Qwen3.8-Flash-Next; DeepSeek-V4.1 is refused by
   `validate_deepseek_v41_features`.
 - **Unified memory**: `_kv_layer_decls` in `mem_cache/kv_cache_configurator.py` takes hybrid Mamba or
-  sliding-window models only and excludes DeepSeek-V4, so not DeepSeek-V4.1 or MiniMax-M3.1. Qwen4-Exp
-  is refused by its model override, GLM-5.3-Flash for its pooled indexer keys (`index_kpool` is 4).
+  sliding-window models only and excludes DeepSeek-V4, so not DeepSeek-V4.1, MiniMax-M3.1 or the non-Flash
+  GLM-5.3 DSA model. Qwen4-Exp is refused by its model override, GLM-5.3-Flash for its pooled indexer keys
+  (`index_kpool` is 4).
 - **DCP**, GLM-5.3-Flash: `docs/docs/advanced_features/dcp.mdx` excludes `index_kpool > 1`.
 - **MTP and DFlash**: DeepSeek-V4.1 takes DSpark only (`validate_deepseek_v41_features`). MiniMax-M3.1
   (NVFP4) takes DSpark or DFlash only, and DFlash on Blackwell only
   (`arg_groups/model_overrides/minimax_m3.py`).
 - **EPD**: the list of architectures in `handle_encoder_disaggregation`
-  (`arg_groups/pd_disaggregation_hook.py`) has neither DeepSeek-V4.1 nor Qwen4-Exp.
+  (`arg_groups/pd_disaggregation_hook.py`) omits DeepSeek-V4.1, Qwen4-Exp and `GlmMoeDsaForCausalLM`.
 
 Notes on single cells, of the same day:
 
@@ -273,9 +277,17 @@ Notes on single cells, of the same day:
   cache has not been validated on ROCm for this model yet".
 - **LoRA.** No row model had a merged LoRA pull request of its own, and three of the four open ones
   target the `sglang-miles` branches, not main.
-- **AMD monokernel.** sglang installs the plugin at a pinned commit, which registers a spec for all six
+- **AMD monokernel.** sglang installs the plugin at a pinned commit, which registers a spec for the six original
   models. sglang's own cookbook or nightly runs it for Muse Spark Open, DeepSeek-V4.1, Kimi-K3.1 and
   Qwen3.8-Flash-Next; for MiniMax-M3.1 and GLM-5.3-Flash only the plugin's tests do.
+- **GLM-5.3 Quark MXFP4 / FP8 attention.** On MI355X, [the loader fix](https://github.com/sgl-project/sglang/pull/40776)
+  serves this checkpoint. The [measured recipe](https://github.com/sgl-project/sglang/pull/46825)
+  runs aggregated serving and EAGLE MTP at TP4/EP4 with HiCache and TP8/EP1 without it.
+  [The TP4 update](https://github.com/sgl-project/sglang/pull/50678) adds write-back HiCache and breakable
+  prefill graphs; TP8 keeps eager prefill. The [MXFP4 monokernel](https://github.com/sgl-project/sgl-amd-mono/pull/126)
+  is in the plugin `32a1220` pinned by the table's sglang commit, despite the older FP8-only cookbook note.
+  On NVIDIA, the checkpoint cannot serve with its native FP4 experts: `QuarkW4A4MXFp4MoE` in
+  `layers/quantization/quark/schemes/quark_w4a4_mxfp4_moe.py` has no CUDA runner (AITER, gfx950 Gluon or consumer RDNA).
 - **Two feature skills are cells of this table**, `dsv41-prefill-cp` (PCP on DeepSeek-V4.1-Flash) and
   `hisparse-v2` (HiSparse V2 on DeepSeek-V4.1), both on `rocm-gfx950`. Both were validated on a branch
   that main does not have, so both cells are ✗, with the open and the closed pull request of those
